@@ -1,5 +1,7 @@
 """Incremental Markdown project index for tags, tasks, wikilinks, and broken links."""
 
+from __future__ import annotations
+
 import hashlib
 import os
 import pathlib
@@ -377,7 +379,11 @@ class ProjectIndex:
                 full_file = os.path.join(current_root, fname)
                 if os.path.islink(full_file):
                     resolved = os.path.realpath(full_file)
-                    if not _is_within_root(root_real, resolved) or not os.path.isfile(resolved):
+                    if (
+                        not _is_within_root(root_real, resolved)
+                        or not os.path.isfile(resolved)
+                        or os.path.splitext(resolved)[1].lower() not in MARKDOWN_EXTENSIONS
+                    ):
                         continue
                 try:
                     st = os.stat(full_file)

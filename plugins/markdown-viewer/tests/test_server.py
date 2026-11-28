@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import json
 import os
 import pathlib
@@ -1212,6 +1214,97 @@ class ServerTests(unittest.TestCase):
             )
             self.assertEqual([f["path"] for f in res_combo["structuredContent"]["replacedFiles"]], ["docs/example.md"])
             self.assertIn("replace_me", (scoped_root / "notes" / "example.md").read_text(encoding="utf-8"))
+
+    def test_symlink_to_non_markdown_rejected_for_save_and_replace(self):
+        """Symlinks with .md names pointing to non-Markdown files must never be read, saved, or batch-replaced."""
+        with tempfile.TemporaryDirectory() as sym_dir:
+            sym_root = pathlib.Path(sym_dir)
+            (sym_root / "docs").mkdir()
+            normal_md = sym_root / "docs" / "normal.md"
+            normal_md.write_text("# Normal\n\nsecret_token stays replaceable.\n", encoding="utf-8")
+            config_json = sym_root / "config.json"
+            original_cfg = '{"token": "secret_token", "env": "prod"}\n'
+            config_json.write_text(original_cfg, encoding="utf-8")
+
+            alias_md = sym_root / "docs" / "alias.md"
+            os.symlink(os.path.join("..", "config.json"), alias_md)
+
+            import sys as _sys
+            _sys.path.insert(0, str(PLUGIN_DIR))
+            try:
+                import server as md_server
+            finally:
+                _sys.path.pop(0)
+
+            # 1. list & search exclude docs/alias.md
+            listed = md_server.handle_request(
+                {"jsonrpc": "2.0", "id": 301, "method": "tools/call", "params": {"name": "list_markdown_files", "arguments": {"includeDocs": True}}},
+                str(sym_root),
+            )
+            listed_paths = [f["path"] for f in listed["structuredContent"]["files"]]
+            self.assertIn("docs/normal.md", listed_paths)
+            self.assertNotIn("docs/alias.md", listed_paths)
+
+            searched = md_server.handle_request(
+                {"jsonrpc": "2.0", "id": 302, "method": "tools/call", "params": {"name": "search_markdown_files", "arguments": {"query": "secret_token"}}},
+                str(sym_root),
+            )
+            self.assertEqual([f["path"] for f in searched["structuredContent"]["files"]], ["docs/normal.md"])
+
+            # 2. Single-file read & save on docs/alias.md are rejected with error; config.json untouched
+            read_alias = md_server.handle_request(
+                {"jsonrpc": "2.0", "id": 303, "method": "tools/call", "params": {"name": "read_markdown_file", "arguments": {"path": "docs/alias.md"}}},
+                str(sym_root),
+            )
+            self.assertTrue(read_alias.get("isError"))
+
+            save_alias = md_server.handle_request(
+                {"jsonrpc": "2.0", "id": 304, "method": "tools/call", "params": {"name": "save_markdown_file", "arguments": {"path": "docs/alias.md", "content": "# overwritten"}}},
+                str(sym_root),
+            )
+            self.assertTrue(save_alias.get("isError"))
+            self.assertEqual(config_json.read_text(encoding="utf-8"), original_cfg)
+
+            # 3. Unscoped, pathPrefix-scoped, and explicit paths=[] batch replace only modify docs/normal.md
+            repl_unscoped = md_server.handle_request(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 305,
+                    "method": "tools/call",
+                    "params": {"name": "replace_in_markdown_files", "arguments": {"query": "secret_token", "replacement": "redacted_1"}},
+                },
+                str(sym_root),
+            )
+            self.assertEqual([f["path"] for f in repl_unscoped["structuredContent"]["replacedFiles"]], ["docs/normal.md"])
+            self.assertEqual(config_json.read_text(encoding="utf-8"), original_cfg)
+
+            repl_scoped = md_server.handle_request(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 306,
+                    "method": "tools/call",
+                    "params": {"name": "replace_in_markdown_files", "arguments": {"query": "redacted_1", "replacement": "redacted_2", "pathPrefix": "docs/"}},
+                },
+                str(sym_root),
+            )
+            self.assertEqual([f["path"] for f in repl_scoped["structuredContent"]["replacedFiles"]], ["docs/normal.md"])
+            self.assertEqual(config_json.read_text(encoding="utf-8"), original_cfg)
+
+            repl_explicit = md_server.handle_request(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 307,
+                    "method": "tools/call",
+                    "params": {
+                        "name": "replace_in_markdown_files",
+                        "arguments": {"query": "redacted_2", "replacement": "redacted_3", "paths": ["docs/normal.md", "docs/alias.md"]},
+                    },
+                },
+                str(sym_root),
+            )
+            self.assertEqual([f["path"] for f in repl_explicit["structuredContent"]["replacedFiles"]], ["docs/normal.md"])
+            self.assertIn("redacted_3", normal_md.read_text(encoding="utf-8"))
+            self.assertEqual(config_json.read_text(encoding="utf-8"), original_cfg)
 
 
 if __name__ == "__main__":

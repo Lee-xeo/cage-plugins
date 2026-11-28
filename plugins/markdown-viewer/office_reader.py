@@ -1,5 +1,7 @@
 """Pure Python standard-library offline reader for Excel, Word, PowerPoint, PDF, and CSV files."""
 
+from __future__ import annotations
+
 import base64
 import csv
 import io

@@ -1,5 +1,7 @@
 """Stdio JSON-RPC 2.0 MCP server for discovering, searching, reading, and saving Markdown files."""
 
+from __future__ import annotations
+
 import base64
 import errno
 import hashlib
@@ -90,7 +92,11 @@ def _iter_markdown_files(root_real: str, allowed_exts: set[str] | None = None):
             full_file = os.path.join(current_root, fname)
             if os.path.islink(full_file):
                 resolved = os.path.realpath(full_file)
-                if not _is_within_root(root_real, resolved) or not os.path.isfile(resolved):
+                if (
+                    not _is_within_root(root_real, resolved)
+                    or not os.path.isfile(resolved)
+                    or os.path.splitext(resolved)[1].lower() not in exts
+                ):
                     continue
             if not os.path.isfile(full_file):
                 continue
@@ -139,6 +145,11 @@ def _resolve_markdown_path(
 
     if target_real == root_real or not _is_within_root(root_real, target_real):
         raise ValueError("Requested path resolves outside the project root.")
+
+    if os.path.splitext(target_real)[1].lower() not in exts:
+        if exts is MARKDOWN_EXTENSIONS:
+            raise ValueError("Only Markdown files (.md, .markdown, .mdx) are supported.")
+        raise ValueError("Unsupported document file extension.")
 
     if must_exist and not os.path.isfile(target_real):
         raise ValueError(f"Document file not found: {posix_path.as_posix()}")
