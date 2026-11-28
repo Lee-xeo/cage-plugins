@@ -134,31 +134,158 @@ function parseNodeToken(token) {
   return null;
 }
 
+function matchEdgeOpAt(line, idx) {
+  // Linear O(1)-amortized matcher for flowchart edge operators (avoids nested whitespace ReDoS)
+  const n = line.length;
+  let pos = idx;
+  while (pos < n && (line[pos] === " " || line[pos] === "\t")) pos++;
+  if (pos >= n) return null;
+
+  let opEnd = -1;
+  let inlineLabel = "";
+  const ch = line[pos];
+
+  if (ch === "<") {
+    // <--+>, <==+>, <-.+->
+    if (line.startsWith("<--", pos)) {
+      let j = pos + 3;
+      while (j < n && line[j] === "-") j++;
+      if (j < n && line[j] === ">") opEnd = j + 1;
+    } else if (line.startsWith("<==", pos)) {
+      let j = pos + 3;
+      while (j < n && line[j] === "=") j++;
+      if (j < n && line[j] === ">") opEnd = j + 1;
+    } else if (line.startsWith("<-.", pos)) {
+      let j = pos + 3;
+      while (j < n && line[j] === ".") j++;
+      if (line.startsWith("->", j)) opEnd = j + 2;
+    }
+  } else if (ch === "=") {
+    // ==+>
+    if (line.startsWith("==", pos)) {
+      let j = pos + 2;
+      while (j < n && line[j] === "=") j++;
+      if (j < n && line[j] === ">") opEnd = j + 1;
+    }
+  } else if (ch === "-") {
+    // -.+->
+    if (line.startsWith("-.", pos)) {
+      let j = pos + 2;
+      while (j < n && line[j] === ".") j++;
+      if (line.startsWith("->", j)) opEnd = j + 2;
+    } else if (line.startsWith("--", pos)) {
+      // Check inline label form: -- "lbl" --> / -- 'lbl' --> / -- lbl -->
+      let j = pos + 2;
+      if (j < n && (line[j] === " " || line[j] === "\t")) {
+        while (j < n && (line[j] === " " || line[j] === "\t")) j++;
+        if (j < n && (line[j] === '"' || line[j] === "'")) {
+          const quote = line[j];
+          const closeQ = line.indexOf(quote, j + 1);
+          if (closeQ !== -1) {
+            let k = closeQ + 1;
+            if (k < n && (line[k] === " " || line[k] === "\t")) {
+              while (k < n && (line[k] === " " || line[k] === "\t")) k++;
+              if (line.startsWith("-->", k)) {
+                inlineLabel = line.slice(j + 1, closeQ).trim();
+                opEnd = k + 3;
+              }
+            }
+          }
+        } else if (j < n && line[j] !== "-") {
+          const arrowIdx = line.indexOf("-->", j);
+          if (arrowIdx > j) {
+            const rawMid = line.slice(j, arrowIdx);
+            if (!rawMid.includes("-") && (rawMid.endsWith(" ") || rawMid.endsWith("\t"))) {
+              const trimmedMid = rawMid.trim();
+              if (trimmedMid) {
+                inlineLabel = trimmedMid;
+                opEnd = arrowIdx + 3;
+              }
+            }
+          }
+        }
+      }
+      // Fallback: --+> or ---+
+      if (opEnd === -1) {
+        let k = pos + 2;
+        while (k < n && line[k] === "-") k++;
+        if (k < n && line[k] === ">") {
+          opEnd = k + 1;
+        } else if (k - pos >= 3) {
+          opEnd = k;
+        }
+      }
+    }
+  }
+
+  if (opEnd === -1) return null;
+  const op = line.slice(pos, opEnd);
+  let after = opEnd;
+  while (after < n && (line[after] === " " || line[after] === "\t")) after++;
+  let pipeLabel = "";
+  if (after < n && line[after] === "|") {
+    const closePipe = line.indexOf("|", after + 1);
+    if (closePipe > after + 1) {
+      pipeLabel = line.slice(after + 1, closePipe).trim();
+      after = closePipe + 1;
+      while (after < n && (line[after] === " " || line[after] === "\t")) after++;
+    }
+  }
+  return { start: idx, opStart: pos, end: after, op, label: pipeLabel || inlineLabel };
+}
+
 function splitFlowEdges(line) {
   // Parse one or more edges on a line: A --> B, A <--> B, A -- "lbl" --> B, A -->|lbl| B
-  const edgeOpRe = /\s*(<--+>|<==+>|<-\.+->|--\s+(?:"[^"]*"|'[^']*'|[^-\n]+?)\s+-->|--+>|==+>|-\.+->|---+)\s*(?:\|([^|]+)\|\s*)?/g;
   const parts = [];
   let lastIdx = 0;
-  let m;
-  while ((m = edgeOpRe.exec(line)) !== null) {
-    const left = line.slice(lastIdx, m.index).trim();
-    const op = m[1].trim();
-    let label = (m[2] || "").trim();
-    const inlineLabel = op.match(/^--\s+(.+?)\s+-->$/);
-    if (inlineLabel && !label) {
-      label = unquote(inlineLabel[1]);
+  let scan = 0;
+  const n = line.length;
+  let inQuote = "";
+  let bracketDepth = 0;
+
+  while (scan < n) {
+    const c = line[scan];
+    if (inQuote) {
+      if (c === inQuote) inQuote = "";
+      scan++;
+      continue;
     }
-    const kind = op.startsWith("<")
-      ? "both"
-      : op.includes(".")
-        ? "dashed"
-        : op.startsWith("=")
-          ? "thick"
-          : op.endsWith(">")
-            ? "arrow"
-            : "line";
-    parts.push({ nodeText: left, op: { kind, label } });
-    lastIdx = m.index + m[0].length;
+    if (c === '"' || c === "'") {
+      inQuote = c;
+      scan++;
+      continue;
+    }
+    if (c === "[" || c === "(" || c === "{") {
+      bracketDepth++;
+      scan++;
+      continue;
+    }
+    if ((c === "]" || c === ")" || c === "}") && bracketDepth > 0) {
+      bracketDepth--;
+      scan++;
+      continue;
+    }
+    if (bracketDepth === 0 && (c === "-" || c === "=" || c === "<")) {
+      const m = matchEdgeOpAt(line, scan);
+      if (m) {
+        const left = line.slice(lastIdx, m.opStart).trim();
+        const op = m.op;
+        const kind = op.startsWith("<")
+          ? "both"
+          : op.includes(".")
+            ? "dashed"
+            : op.startsWith("=")
+              ? "thick"
+              : op.endsWith(">")
+                ? "arrow"
+                : "line";
+        parts.push({ nodeText: left, op: { kind, label: m.label } });
+        lastIdx = m.end;
+        scan = m.end;
+        continue;
+      }
+    }
+    scan++;
   }
   if (parts.length === 0) return null;
   const tail = line.slice(lastIdx).trim();
@@ -187,6 +314,7 @@ function parseFlowchart(lines) {
   subgraphs.set("__root__", rootGroup);
 
   const stack = [rootGroup];
+  let skippedSubgraphDepth = 0;
   const currentGroup = () => stack[stack.length - 1];
 
   const ensureNode = (parsed, group) => {
@@ -241,7 +369,8 @@ function parseFlowchart(lines) {
         id = `${base}_${suffix}`;
       }
       if (parent.depth >= MAX_MERMAID_SUBGRAPH_DEPTH) {
-        // Ignore excessively deep subgraph nesting to avoid call stack overflow
+        // Ignore excessively deep subgraph nesting while tracking matching `end` tokens
+        skippedSubgraphDepth++;
         continue;
       }
       const grp = {
@@ -259,7 +388,11 @@ function parseFlowchart(lines) {
       continue;
     }
     if (/^end$/i.test(line)) {
-      if (stack.length > 1) stack.pop();
+      if (skippedSubgraphDepth > 0) {
+        skippedSubgraphDepth--;
+      } else if (stack.length > 1) {
+        stack.pop();
+      }
       continue;
     }
 

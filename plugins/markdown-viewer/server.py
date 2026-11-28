@@ -1104,7 +1104,8 @@ def rename_markdown_file(
                         rebuilt += "#" + heading_rest[0]
                     if alias_rest:
                         rebuilt += "|" + alias_rest[0]
-                    changed = True
+                    if rebuilt != inner:
+                        changed = True
                     return f"[[{rebuilt}]]"
 
                 def _replace_md_link(match):
@@ -1229,6 +1230,10 @@ def save_exported_file(
         allowed_exts=EXPORT_EXTENSIONS,
         reject_symlink=True,
     )
+    _, local_rel = _split_scoped_norm(normalized, scope)
+    local_parts = pathlib.PurePosixPath(local_rel).parts
+    if len(local_parts) < 2 or local_parts[0] != "exports":
+        raise ValueError("Exported files must be written under the 'exports/' directory.")
     if not isinstance(content, str) or not content:
         raise ValueError("Parameter 'content' must be a non-empty string.")
     encoded = content.encode("utf-8")
@@ -1280,6 +1285,7 @@ def replace_in_markdown_files(
     pattern = compile_search_pattern(query, bool(case_sensitive), bool(whole_word), bool(regex))
 
     norm_prefix = _strip_leading_dot_slash((path_prefix or "").strip())
+    norm_prefix_low = norm_prefix.lower()
     clean_tags = [t for t in (tags or []) if isinstance(t, str) and t.strip()]
 
     target_paths: list[str] = []
@@ -1290,20 +1296,15 @@ def replace_in_markdown_files(
         if norm_prefix or clean_tags:
             entries = _refresh_scoped_entries(root_dir, scope=scope)
             allowed_keys = set(filter_entries_by_scope(entries, path_prefix=norm_prefix, tags=clean_tags).keys())
-            allowed_real: set[str] = set()
-            for k in allowed_keys:
-                try:
-                    _, k_real, _ = _resolve_scoped_markdown_path(root_dir, k, scope=scope, must_exist=True)
-                    allowed_real.add(k_real)
-                except ValueError:
-                    continue
             for rel_path in candidate_paths:
                 try:
-                    _, c_real, normalized = _resolve_scoped_markdown_path(root_dir, rel_path, scope=scope, must_exist=True)
+                    _, _, normalized = _resolve_scoped_markdown_path(root_dir, rel_path, scope=scope, must_exist=True)
                 except ValueError:
                     continue
-                if normalized in allowed_keys or c_real in allowed_real:
-                    target_paths.append(rel_path)
+                if norm_prefix_low and not normalized.lower().startswith(norm_prefix_low):
+                    continue
+                if normalized in allowed_keys:
+                    target_paths.append(normalized)
             if not target_paths:
                 return {"replacedFiles": [], "totalReplacements": 0, "conflicts": []}
         else:
@@ -1319,6 +1320,16 @@ def replace_in_markdown_files(
         target_paths = sorted(entries.keys())
 
     etags_map = expected_etags if isinstance(expected_etags, dict) else {}
+    etags_by_real: dict[str, str] = {}
+    for k, v in etags_map.items():
+        if not isinstance(k, str) or not isinstance(v, str) or not v:
+            continue
+        try:
+            _, k_real, _ = _resolve_scoped_markdown_path(root_dir, k, scope=scope, must_exist=True)
+            etags_by_real[k_real] = v
+        except ValueError:
+            continue
+
     replaced_files = []
     conflicts = []
     total_replacements = 0
@@ -1327,6 +1338,8 @@ def replace_in_markdown_files(
     for rel_path in target_paths:
         try:
             _, target_real, normalized = _resolve_scoped_markdown_path(root_dir, rel_path, scope=scope, must_exist=True)
+            if norm_prefix_low and not normalized.lower().startswith(norm_prefix_low):
+                continue
             if target_real in seen_real:
                 continue
             seen_real.add(target_real)
@@ -1335,7 +1348,7 @@ def replace_in_markdown_files(
             if len(raw) > MAX_READ_BYTES or b"\x00" in raw:
                 continue
             disk_etag = _compute_etag(raw)
-            expected = etags_map.get(normalized) or etags_map.get(rel_path)
+            expected = etags_map.get(normalized) or etags_map.get(rel_path) or etags_by_real.get(target_real)
             if expected and expected != disk_etag:
                 conflicts.append({"path": normalized, "diskEtag": disk_etag})
                 continue
@@ -1512,11 +1525,13 @@ def handle_request(message: dict, root_dir: str | None) -> dict | None:
                     "structuredContent": result,
                 }
             if name == "toggle_markdown_task":
+                if "checked" not in args or not isinstance(args.get("checked"), bool):
+                    raise ValueError("Parameter 'checked' is required and must be a boolean.")
                 result = toggle_markdown_task(
                     root_dir,
                     args.get("path", ""),
                     args.get("line"),
-                    bool(args.get("checked", False)),
+                    args["checked"],
                     args.get("expectedEtag", ""),
                     scope=scope,
                 )
@@ -1592,10 +1607,12 @@ def handle_request(message: dict, root_dir: str | None) -> dict | None:
                     "structuredContent": result,
                 }
             if name == "replace_in_markdown_files":
+                if "replacement" not in args or not isinstance(args.get("replacement"), str):
+                    raise ValueError("Parameter 'replacement' is required and must be a string.")
                 result = replace_in_markdown_files(
                     root_dir,
                     args.get("query", ""),
-                    args.get("replacement", ""),
+                    args["replacement"],
                     paths=args.get("paths"),
                     case_sensitive=bool(args.get("caseSensitive", False)),
                     whole_word=bool(args.get("wholeWord", False)),
@@ -1617,6 +1634,17 @@ def handle_request(message: dict, root_dir: str | None) -> dict | None:
     return None
 
 
+def _write_json_line(payload: dict) -> None:
+    try:
+        encoded = json.dumps(payload, ensure_ascii=False)
+        # Ensure the serialized text can be encoded as UTF-8 (rejects lone UTF-16 surrogates)
+        encoded.encode("utf-8")
+    except UnicodeEncodeError:
+        encoded = json.dumps(payload, ensure_ascii=True)
+    sys.stdout.write(encoded + "\n")
+    sys.stdout.flush()
+
+
 def main(argv: list[str] | None = None) -> int:
     args = sys.argv[1:] if argv is None else argv
     if not args or not args[0].strip():
@@ -1634,12 +1662,11 @@ def main(argv: list[str] | None = None) -> int:
         try:
             request = json.loads(line)
         except json.JSONDecodeError:
-            sys.stdout.write(json.dumps({
+            _write_json_line({
                 "jsonrpc": "2.0",
                 "id": None,
                 "error": {"code": -32700, "message": "parse error"},
-            }) + "\n")
-            sys.stdout.flush()
+            })
             continue
 
         if not isinstance(request, dict) or "id" not in request:
@@ -1653,8 +1680,7 @@ def main(argv: list[str] | None = None) -> int:
                 "id": request["id"],
                 "error": {"code": -32603, "message": f"internal error: {exc}"},
             }
-            sys.stdout.write(json.dumps(reply, ensure_ascii=False) + "\n")
-            sys.stdout.flush()
+            _write_json_line(reply)
             continue
 
         reply = {"jsonrpc": "2.0", "id": request["id"]}
@@ -1662,8 +1688,7 @@ def main(argv: list[str] | None = None) -> int:
             reply["error"] = {"code": -32601, "message": "method not found"}
         else:
             reply["result"] = result
-        sys.stdout.write(json.dumps(reply, ensure_ascii=False) + "\n")
-        sys.stdout.flush()
+        _write_json_line(reply)
 
     return 0
 

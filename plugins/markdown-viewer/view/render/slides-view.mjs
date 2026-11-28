@@ -342,14 +342,17 @@ export function renderSlidesDeck(containerEl, markdownText, options = {}) {
     frame.className = "slides-canvas";
     const bodyEl = doc.createElement("article");
     bodyEl.className = "markdown-body slides-markdown-body";
+    frame.appendChild(bodyEl);
+    stageWrap.appendChild(frame);
     renderMarkdown(slide.markdown, bodyEl, {
       document: doc,
       onCopy: options.onCopy,
       onAssetMount: options.onAssetMount,
       onDataview: options.onDataview,
     });
-    frame.appendChild(bodyEl);
-    stageWrap.appendChild(frame);
+    if (typeof options.onAfterRender === "function") {
+      options.onAfterRender(bodyEl);
+    }
 
     if (showNotes) {
       const notesBox = doc.createElement("div");
@@ -387,6 +390,17 @@ export function renderSlidesDeck(containerEl, markdownText, options = {}) {
   notesBtn.addEventListener("click", () => {
     showNotes = !showNotes;
     draw();
+  });
+
+  // Intercept all link clicks inside Slides to prevent sandbox iframe navigation hijacking
+  stageWrap.addEventListener("click", (event) => {
+    const tgt = event.target;
+    const anchor = tgt && typeof tgt.closest === "function" ? tgt.closest("a") : null;
+    if (!anchor) return;
+    event.preventDefault();
+    if (typeof options.onLinkClick === "function") {
+      options.onLinkClick(anchor, event);
+    }
   });
 
   const onKeyDown = (event) => {

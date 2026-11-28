@@ -15,10 +15,20 @@ export function isVisible() {
   return visible;
 }
 
-export function request(method, params) {
+const DEFAULT_REQUEST_TIMEOUT_MS = 30000;
+
+export function request(method, params, timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS) {
   return new Promise((resolve, reject) => {
     const id = nextId++;
-    waiting.set(id, { resolve, reject });
+    let timer = null;
+    if (Number.isFinite(timeoutMs) && timeoutMs > 0) {
+      timer = setTimeout(() => {
+        if (!waiting.has(id)) return;
+        waiting.delete(id);
+        reject(new Error(`Host request '${method}' timed out after ${timeoutMs}ms`));
+      }, timeoutMs);
+    }
+    waiting.set(id, { resolve, reject, timer });
     window.parent.postMessage({ jsonrpc: "2.0", id, method, params }, "*");
   });
 }
@@ -120,6 +130,7 @@ if (typeof window !== "undefined" && typeof window.addEventListener === "functio
     const pending = waiting.get(message.id);
     if (!pending) return;
     waiting.delete(message.id);
+    if (pending.timer) clearTimeout(pending.timer);
     if (message.error) {
       pending.reject(new Error(message.error.message || "request failed"));
     } else {

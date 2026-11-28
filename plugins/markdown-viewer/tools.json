@@ -619,7 +619,7 @@
   {
     "name": "save_exported_file",
     "title": "Save Exported HTML or SVG File",
-    "description": "Atomically save an exported standalone HTML (.html) or knowledge-graph SVG (.svg) file inside the project root (max 512 KiB).",
+    "description": "Atomically save an exported standalone HTML (.html) or knowledge-graph SVG (.svg) file under the project's exports/ directory (max 512 KiB).",
     "_meta": {
       "ui": {
         "visibility": [
@@ -632,7 +632,7 @@
       "properties": {
         "path": {
           "type": "string",
-          "description": "Relative POSIX target path ending in .html or .svg inside the project root."
+          "description": "Relative POSIX target path under exports/ ending in .html or .svg (e.g. exports/report.html)."
         },
         "content": {
           "type": "string",

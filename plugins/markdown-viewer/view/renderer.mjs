@@ -214,8 +214,10 @@ function renderInline(doc, parent, text, ctx, depth = 0, inLink = false) {
   let i = 0;
   let buffer = "";
   let noBracketClose = false;
+  let noParenClose = false;
   let noItalicStarClose = false;
   let noItalicUnderClose = false;
+  const failedBacktickRuns = new Set();
 
   const flush = () => {
     if (buffer) {
@@ -257,7 +259,7 @@ function renderInline(doc, parent, text, ctx, depth = 0, inLink = false) {
     if (ch === "`") {
       let run = 0;
       while (i + run < text.length && text[i + run] === "`") run++;
-      const close = findClosingBackticks(text, i + run, run);
+      const close = failedBacktickRuns.has(run) ? -1 : findClosingBackticks(text, i + run, run);
       if (close !== -1) {
         flush();
         let codeText = text.slice(i + run, close);
@@ -270,6 +272,7 @@ function renderInline(doc, parent, text, ctx, depth = 0, inLink = false) {
         i = close + run;
         continue;
       }
+      failedBacktickRuns.add(run);
       buffer += text.slice(i, i + run);
       i += run;
       continue;
@@ -383,9 +386,11 @@ function renderInline(doc, parent, text, ctx, depth = 0, inLink = false) {
       const closeBracket = findMatchingBracket(text, i + 1);
       if (closeBracket === -1) {
         noBracketClose = true;
-      } else if (text[closeBracket + 1] === "(") {
+      } else if (text[closeBracket + 1] === "(" && !noParenClose) {
         const closeParen = findClosingParen(text, closeBracket + 1);
-        if (closeParen !== -1) {
+        if (closeParen === -1) {
+          noParenClose = true;
+        } else {
           flush();
           const alt = text.slice(i + 2, closeBracket);
           const target = parseLinkTarget(text.slice(closeBracket + 2, closeParen));
@@ -435,9 +440,11 @@ function renderInline(doc, parent, text, ctx, depth = 0, inLink = false) {
       const closeBracket = findMatchingBracket(text, i);
       if (closeBracket === -1) {
         noBracketClose = true;
-      } else if (text[closeBracket + 1] === "(") {
+      } else if (text[closeBracket + 1] === "(" && !noParenClose) {
         const closeParen = findClosingParen(text, closeBracket + 1);
-        if (closeParen !== -1) {
+        if (closeParen === -1) {
+          noParenClose = true;
+        } else {
           flush();
           const label = text.slice(i + 1, closeBracket);
           const target = parseLinkTarget(text.slice(closeBracket + 2, closeParen));
@@ -468,7 +475,7 @@ function renderInline(doc, parent, text, ctx, depth = 0, inLink = false) {
       if (close !== -1 && close > i + 2) {
         flush();
         const mark = doc.createElement("mark");
-        renderInline(doc, mark, text.slice(i + 2, close), ctx);
+        renderInline(doc, mark, text.slice(i + 2, close), ctx, depth + 1, inLink);
         parent.appendChild(mark);
         i = close + 2;
         continue;
@@ -481,7 +488,7 @@ function renderInline(doc, parent, text, ctx, depth = 0, inLink = false) {
       if (close !== -1 && close > i + 2) {
         flush();
         const del = doc.createElement("del");
-        renderInline(doc, del, text.slice(i + 2, close), ctx);
+        renderInline(doc, del, text.slice(i + 2, close), ctx, depth + 1, inLink);
         parent.appendChild(del);
         i = close + 2;
         continue;
@@ -496,7 +503,7 @@ function renderInline(doc, parent, text, ctx, depth = 0, inLink = false) {
         flush();
         const strong = doc.createElement("strong");
         const em = doc.createElement("em");
-        renderInline(doc, em, text.slice(i + 3, close), ctx);
+        renderInline(doc, em, text.slice(i + 3, close), ctx, depth + 1, inLink);
         strong.appendChild(em);
         parent.appendChild(strong);
         i = close + 3;
@@ -682,7 +689,9 @@ function setSourceRange(el, lineMap, startIdx, endIdx) {
   el.dataset.sourceEndLine = String(endLine);
 }
 
-function renderList(doc, lines, startIndex, baseIndent, ctx, lineMap) {
+const MAX_LIST_DEPTH = 32;
+
+function renderList(doc, lines, startIndex, baseIndent, ctx, lineMap, depth = 0) {
   const first = matchListLine(lines[startIndex]);
   const listEl = doc.createElement(first.ordered ? "ol" : "ul");
   if (first.ordered && first.start !== 1) {
@@ -694,16 +703,16 @@ function renderList(doc, lines, startIndex, baseIndent, ctx, lineMap) {
     const info = matchListLine(lines[i]);
     if (!info) break;
     if (info.indent < baseIndent) break;
-    if (info.indent > baseIndent) {
+    if (info.indent > baseIndent && depth < MAX_LIST_DEPTH) {
       const lastLi = listEl.lastElementChild;
       if (lastLi) {
-        const sub = renderList(doc, lines, i, info.indent, ctx, lineMap);
+        const sub = renderList(doc, lines, i, info.indent, ctx, lineMap, depth + 1);
         lastLi.appendChild(sub.element);
         i = sub.nextIndex;
         continue;
       }
     }
-    if (info.ordered !== first.ordered) break;
+    if (info.ordered !== first.ordered && depth < MAX_LIST_DEPTH) break;
 
     const liStart = i;
     const li = doc.createElement("li");
@@ -750,10 +759,10 @@ function renderList(doc, lines, startIndex, baseIndent, ctx, lineMap) {
 
     renderInline(doc, li, textLines.join("\n"), ctx);
 
-    if (i < lines.length) {
+    if (i < lines.length && depth < MAX_LIST_DEPTH) {
       const nested = matchListLine(lines[i]);
       if (nested && nested.indent > baseIndent) {
-        const sub = renderList(doc, lines, i, nested.indent, ctx, lineMap);
+        const sub = renderList(doc, lines, i, nested.indent, ctx, lineMap, depth + 1);
         li.appendChild(sub.element);
         i = sub.nextIndex;
       }
@@ -911,6 +920,7 @@ function renderBlocks(doc, container, lines, options, ctx, lineMap, depth = 0) {
         dvHost.className = "md-dataview-host";
         dvHost.dataset.dataviewQuery = codeText;
         setSourceRange(dvHost, lineMap, blockStart, i - 1);
+        container.appendChild(dvHost);
         if (typeof options.onDataview === "function") {
           options.onDataview(doc, dvHost, codeText);
         } else {
@@ -919,7 +929,6 @@ function renderBlocks(doc, container, lines, options, ctx, lineMap, depth = 0) {
           ph.textContent = "📊 正在计算 Dataview 动态查询…";
           dvHost.appendChild(ph);
         }
-        container.appendChild(dvHost);
         continue;
       }
 

@@ -1890,8 +1890,8 @@
       "runtime": "python3",
       "icon": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/plugins/markdown-viewer/icon.svg",
       "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/markdown-viewer-1.10.0.tar.gz",
-      "sha256": "e6f01e261de120bee7ccd3d9b7b26ec4f650b6c9eb77891850d199378eca693f",
-      "bytes": 229090
+      "sha256": "1669ef73f8499c63f7209f739bbe74ece52436a5510959dcef14631886a753ef",
+      "bytes": 234160
     },
     {
       "name": "powerpoint-slides",

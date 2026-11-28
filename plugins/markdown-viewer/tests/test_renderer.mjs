@@ -1372,4 +1372,112 @@ test("sibling audit regressions: ReDoS, recursion caps, dataview, math, mermaid,
   ], { document: doc });
   const fills = kbRoot.querySelectorAll("div.kanban-subtasks-fill");
   assert.equal(fills[0].style.width, "100%");
+
+  // 9. Mermaid splitFlowEdges linear-time (no cubic ReDoS) + valid inline edge labels + deep subgraph end balancing
+  const mReDoSStart = Date.now();
+  const mReDoSRoot = doc.createElement("div");
+  renderMarkdown(
+    "```mermaid\nflowchart TD\n  A -- " + " ".repeat(3000) + "x\n  A -- \"yes\" --> B\n  B -- ok --> C\n```",
+    mReDoSRoot,
+    { document: doc },
+  );
+  assert.ok(Date.now() - mReDoSStart < 500, "Mermaid edge parsing must not suffer cubic ReDoS");
+  assert.equal(mReDoSRoot.querySelectorAll("svg").length, 1);
+
+  // 10. Deeply indented list does not overflow call stack & highlight inside link does not create nested <a>
+  const deepListRoot = doc.createElement("div");
+  const deepListMd = Array.from({ length: 1500 }, (_, idx) => `${" ".repeat(idx * 2)}- item ${idx}`).join("\n");
+  renderMarkdown(deepListMd, deepListRoot, { document: doc });
+  assert.ok(deepListRoot.querySelectorAll("li").length >= 100);
+
+  const nestedLinkRoot = doc.createElement("div");
+  renderMarkdown("[outer ==[inner](https://example.com)==](https://example.org)", nestedLinkRoot, { document: doc });
+  assert.equal(nestedLinkRoot.querySelectorAll("a").length, 1);
+
+  // 11. Slides intercepts <a> clicks without navigation & invokes onAfterRender after DOM mount
+  const slidesHost = doc.createElement("div");
+  let clickedHref = "";
+  let afterRenderHasDv = false;
+  const sHandle = renderSlidesDeck(
+    slidesHost,
+    "# Slide 1\n\n[Ext](https://example.com)\n\n```dataview\nTASK\n```",
+    {
+      document: doc,
+      bindKeyboard: false,
+      onAfterRender: (bodyEl) => {
+        afterRenderHasDv = bodyEl.querySelectorAll(".md-dataview-host").length === 1;
+      },
+      onLinkClick: (anchor) => {
+        clickedHref = anchor.getAttribute("href") || "";
+      },
+    },
+  );
+  assert.equal(afterRenderHasDv, true);
+  const slideStage = slidesHost.querySelectorAll("div.slides-stage-wrap")[0];
+  const slideAnchor = slidesHost.querySelectorAll("a")[0];
+  let prevented = false;
+  for (const fn of slideStage.listeners.get("click") || []) {
+    fn({
+      type: "click",
+      target: { closest: (sel) => (sel === "a" ? slideAnchor : null) },
+      preventDefault: () => { prevented = true; },
+    });
+  }
+  assert.equal(prevented, true);
+  assert.equal(clickedHref, "https://example.com");
+  sHandle.destroy();
+
+  // 12. bridge.mjs request() rejects cleanly on timeout
+  const { request: bridgeRequest } = await import("../view/bridge.mjs");
+  const origWin = globalThis.window;
+  globalThis.window = { parent: { postMessage() {} } };
+  try {
+    await assert.rejects(
+      () => bridgeRequest("ui/ping", {}, 30),
+      /timed out/i,
+    );
+  } finally {
+    globalThis.window = origWin;
+  }
+
+  // 13. app.js loads without top-level TDZ / ReferenceError in a minimal browser stub
+  const { execFileSync } = await import("node:child_process");
+  const appUrl = new URL("../view/app.js", import.meta.url).href;
+  const bootScript = `
+    const makeEl = () => ({
+      style: new Proxy({}, { get: () => "", set: () => true }),
+      classList: { add(){}, remove(){}, toggle(){}, contains(){ return false; } },
+      dataset: {}, children: [], hidden: false, value: "", textContent: "",
+      checked: false, disabled: false, firstChild: null, parentElement: null,
+      addEventListener(){}, removeEventListener(){}, setAttribute(){},
+      getAttribute(){ return ""; }, removeAttribute(){},
+      appendChild(c){ return c; }, removeChild(c){ return c; },
+      querySelector(){ return null; }, querySelectorAll(){ return []; }, closest(){ return null; },
+      focus(){}, select(){}, setSelectionRange(){},
+      getBoundingClientRect(){ return { top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0 }; },
+    });
+    globalThis.window = {
+      parent: { postMessage(){} },
+      addEventListener(){}, removeEventListener(){},
+      matchMedia(){ return { matches: false, addEventListener(){} }; },
+      requestAnimationFrame(){ return 0; }, cancelAnimationFrame(){},
+      getComputedStyle(){ return { getPropertyValue(){ return ""; } }; },
+    };
+    globalThis.document = {
+      documentElement: makeEl(), head: makeEl(), body: makeEl(),
+      getElementById(){ return makeEl(); }, createElement(){ return makeEl(); },
+      createElementNS(){ return makeEl(); }, createTextNode(t){ return { textContent: t }; },
+      createDocumentFragment(){ return makeEl(); },
+      querySelector(){ return null; }, querySelectorAll(){ return []; },
+      addEventListener(){}, removeEventListener(){},
+    };
+    await import(${JSON.stringify(appUrl)});
+    process.stdout.write("BOOT_OK");
+    process.exit(0);
+  `;
+  const bootOut = execFileSync(process.execPath, ["--input-type=module", "-e", bootScript], {
+    encoding: "utf-8",
+    timeout: 10000,
+  });
+  assert.equal(bootOut, "BOOT_OK");
 });

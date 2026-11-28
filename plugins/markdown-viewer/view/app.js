@@ -303,6 +303,7 @@ let discoveredWorkspaces = [];
 let currentProjectName = "";
 let currentFilePath = "";
 let savedFileContent = "";
+let currentFileUsesCrlf = false;
 let currentBaseEtag = "";
 let currentFileBytes = 0;
 let currentFileTruncated = false;
@@ -326,6 +327,22 @@ let searchReqSeq = 0;
 let backlinksReqSeq = 0;
 
 const LEGACY_SCHEMA_ERR_RE = /additionalProperties|Unexpected (?:property|parameter|field)|unknown (?:property|parameter|field)/i;
+const READ_ONLY_SCOPED_TOOLS = new Set([
+  "list_markdown_files",
+  "read_markdown_file",
+  "read_office_document",
+  "read_markdown_asset",
+  "search_markdown_files",
+  "get_backlinks",
+  "list_project_tags",
+  "list_project_tasks",
+  "inspect_project_links",
+  "get_project_graph",
+]);
+
+function normalizeLineEndings(text) {
+  return typeof text === "string" ? text.replace(/\r\n/g, "\n") : "";
+}
 
 function parseToolJson(res, fallback = {}) {
   if (!res) return fallback;
@@ -456,6 +473,7 @@ async function callScopedTool(name, args = {}) {
   const res = await request("tools/call", { name, arguments: scopedArgs });
   if (
     getActiveScope() === "all" &&
+    READ_ONLY_SCOPED_TOOLS.has(name) &&
     res &&
     res.isError &&
     LEGACY_SCHEMA_ERR_RE.test(res.content?.[0]?.text || "")
@@ -2720,7 +2738,9 @@ async function openProjectFile(path, options = {}) {
     if (prevPath !== currentFilePath) {
       collapsedDocHeadings.clear();
     }
-    savedFileContent = data.content || "";
+    const rawContent = data.content || "";
+    currentFileUsesCrlf = rawContent.includes("\r\n");
+    savedFileContent = normalizeLineEndings(rawContent);
     currentBaseEtag = data.etag || "";
     currentFileBytes = data.bytes || 0;
     currentFileTruncated = Boolean(data.truncated);
@@ -2799,15 +2819,24 @@ async function saveCurrentFile(force = false) {
 
   const reqPath = currentFilePath;
   const reqContent = docEditor.value;
+  const wireContent = currentFileUsesCrlf ? reqContent.replace(/\r?\n/g, "\r\n") : reqContent;
+  const wireBytes = encoder.encode(wireContent).length;
+  if (wireBytes > MAX_READ_BYTES) {
+    showBanner(`保存失败: 文档内容超过 512 KiB 上限（当前 ${(wireBytes / 1024).toFixed(1)} KiB），请精简后再保存。`, true);
+    return false;
+  }
   const reqBaseEtag = currentBaseEtag;
   saveBtn.disabled = true;
   try {
-    const result = await callScopedTool("save_markdown_file", {
+    const saveArgs = {
       path: reqPath,
-      content: reqContent,
-      expectedEtag: reqBaseEtag || undefined,
+      content: wireContent,
       force,
-    });
+    };
+    if (reqBaseEtag) {
+      saveArgs.expectedEtag = reqBaseEtag;
+    }
+    const result = await callScopedTool("save_markdown_file", saveArgs);
     if (result.isError) throw new Error(result.content?.[0]?.text || "保存失败");
     const data = parseToolJson(result, {});
 
@@ -3016,8 +3045,6 @@ for (const [modal, onClose] of [
   [leaveModal, () => { leaveModal.hidden = true; pendingLeaveAction = null; }],
   [conflictModal, () => { conflictModal.hidden = true; }],
   [lightboxModal, closeLightbox],
-  [newDocModal, () => { if (newDocModal) newDocModal.hidden = true; }],
-  [renameDocModal, () => { if (renameDocModal) renameDocModal.hidden = true; }],
 ]) {
   if (!modal) continue;
   modal.addEventListener("click", (event) => {
@@ -5009,6 +5036,13 @@ const batchReplaceBtn = el("batch-replace-btn");
 const kanbanModeBoardBtn = el("kanban-mode-board");
 const kanbanModeCalBtn = el("kanban-mode-calendar");
 
+for (const modal of [newDocModal, renameDocModal]) {
+  if (!modal) continue;
+  modal.addEventListener("click", (event) => {
+    if (event.target === modal) modal.hidden = true;
+  });
+}
+
 function renderDocTabs() {
   if (!docTabsList) return;
   while (docTabsList.firstChild) docTabsList.removeChild(docTabsList.firstChild);
@@ -5316,30 +5350,52 @@ if (batchReplaceBtn) {
           pathPrefix: searchPathPrefix,
           tags: [...selectedTags],
         });
-        if (currentFilePath && currentBaseEtag && !isDirty) {
+        if (currentFilePath && currentBaseEtag) {
           args.expectedEtags = { [currentFilePath]: currentBaseEtag };
         }
         const res = await callScopedTool("replace_in_markdown_files", args);
         if (res.isError) throw new Error(res.content?.[0]?.text || "批量替换失败");
         const out = parseToolJson(res, { replacedFiles: [], totalReplacements: 0, conflicts: [] });
         const replacedFiles = Array.isArray(out.replacedFiles) ? out.replacedFiles : [];
+        const conflictFiles = Array.isArray(out.conflicts) ? out.conflicts : [];
         transcludeCache.clear();
         cachedGraphData = null;
         cachedAllTasks = [];
         cachedTags = [];
         cachedLinksData = null;
-        showToast(
-          out.totalReplacements > 0
-            ? `已替换 ${replacedFiles.length} 个文件，共 ${out.totalReplacements} 处`
-            : "当前搜索范围内未找到可替换内容",
-        );
+        if (conflictFiles.length > 0) {
+          showBanner(
+            `批量替换已完成 ${out.totalReplacements} 处，另有 ${conflictFiles.length} 个文件因外部修改冲突被跳过。`,
+            true,
+          );
+        } else {
+          showToast(
+            out.totalReplacements > 0
+              ? `已替换 ${replacedFiles.length} 个文件，共 ${out.totalReplacements} 处`
+              : "当前搜索范围内未找到可替换内容",
+          );
+        }
         await loadFiles();
         await runFulltextSearch(query);
-        if (currentFilePath && replacedFiles.some((f) => f.path === currentFilePath)) {
-          clearTimeout(draftTimer);
-          draftTimer = null;
-          removeDraftFor(currentFilePath);
-          await openProjectFile(currentFilePath, { ignoreDraft: true, preserveView: true });
+        const replacedCurrent = currentFilePath
+          ? replacedFiles.find((f) => f.path === currentFilePath)
+          : null;
+        if (replacedCurrent) {
+          if (!isDirty) {
+            clearTimeout(draftTimer);
+            draftTimer = null;
+            removeDraftFor(currentFilePath);
+            await openProjectFile(currentFilePath, { ignoreDraft: true, preserveView: true });
+          } else {
+            // User explicitly chose to keep their draft; surface conflict instead of discarding edits
+            conflictInfo = {
+              path: currentFilePath,
+              diskEtag: replacedCurrent.etag || "",
+              diskBytes: 0,
+            };
+            updateDirtyState();
+            showBanner("当前文件已在磁盘被批量替换，你的未保存草稿已保留；请点击「处理冲突」对比后决定。", true);
+          }
         }
       } catch (err) {
         showBanner(`批量替换失败: ${err.message}`, true);
@@ -5511,9 +5567,41 @@ function openSlidesModal() {
     onAssetMount: (figureEl, assetHref, alt) => {
       assetLoader.mountProjectImage(figureEl, currentFilePath, assetHref, alt, openLightbox);
     },
-    onDataview: (doc, hostEl, queryText) => {
+    onAfterRender: (bodyEl) => {
       const token = renderHydrateToken;
-      hydrateDataviewBlocks(hostEl.parentElement || slidesModal, token);
+      hydrateDataviewBlocks(bodyEl, token);
+    },
+    onLinkClick: async (anchor) => {
+      const wiki = anchor.dataset && anchor.dataset.mdWikilink;
+      if (wiki) {
+        closeSlidesModal();
+        const heading = anchor.dataset.mdHeading || "";
+        const target = resolveWikilinkTarget(wiki);
+        if (target) {
+          guardUnsavedAction(() => openProjectFile(target, { heading }));
+        } else {
+          showToast(`未找到双向链接目标: ${wiki}`);
+        }
+        return;
+      }
+      const href = (anchor.dataset && anchor.dataset.mdHref) || anchor.getAttribute("href") || "";
+      if (!href) return;
+      if (href.startsWith("#")) {
+        const headingEl = findHeadingInContainer(slidesModal, href.slice(1));
+        if (headingEl) headingEl.scrollIntoView({ behavior: "smooth" });
+        return;
+      }
+      if (/^(https?|mailto):/i.test(href)) {
+        await copyWithToast(href, "外部链接已拦截并复制地址", "已复制外部链接地址");
+        return;
+      }
+      if (isRelativeMarkdownHref(href)) {
+        const { relPath, hash } = resolveRelativePath(currentFilePath, href);
+        closeSlidesModal();
+        guardUnsavedAction(() => openProjectFile(relPath, { heading: hash }));
+        return;
+      }
+      showToast("演示模式下已拦截页面跳转");
     },
     onClose: closeSlidesModal,
   });

@@ -1533,6 +1533,85 @@ class ServerTests(unittest.TestCase):
         )
         self.assertTrue(csv_res.get("isError"))
 
+        # 9. save_exported_file rejects paths outside exports/
+        outside_exp = md_server.handle_request(
+            {
+                "jsonrpc": "2.0",
+                "id": 415,
+                "method": "tools/call",
+                "params": {"name": "save_exported_file", "arguments": {"path": "index.html", "content": "<html></html>"}},
+            },
+            str(self.root),
+        )
+        self.assertTrue(outside_exp.get("isError"))
+        self.assertFalse((self.root / "index.html").exists())
+
+        # 10. replace_in_markdown_files does not escape pathPrefix through in-repo symlink & checks symlink-keyed ETag
+        secret_dir = self.root / "secret"
+        secret_dir.mkdir(exist_ok=True)
+        secret_doc = secret_dir / "target.md"
+        secret_doc.write_text("TOKEN_KEEP\n", encoding="utf-8")
+        docs_link = self.root / "docs" / "link_to_secret.md"
+        if not docs_link.exists() and not docs_link.is_symlink():
+            os.symlink("../secret/target.md", docs_link)
+        md_server._INDEX.invalidate()
+        rep_pref = md_server.replace_in_markdown_files(
+            str(self.root), "TOKEN_KEEP", "MUTATED", path_prefix="docs/"
+        )
+        self.assertEqual(rep_pref["totalReplacements"], 0)
+        self.assertEqual(secret_doc.read_text(encoding="utf-8"), "TOKEN_KEEP\n")
+        rep_pref_explicit = md_server.replace_in_markdown_files(
+            str(self.root), "TOKEN_KEEP", "MUTATED", paths=["secret/target.md"], path_prefix="docs/"
+        )
+        self.assertEqual(rep_pref_explicit["totalReplacements"], 0)
+        self.assertEqual(secret_doc.read_text(encoding="utf-8"), "TOKEN_KEEP\n")
+        rep_etag = md_server.replace_in_markdown_files(
+            str(self.root),
+            "TOKEN_KEEP",
+            "MUTATED",
+            paths=["secret/target.md", "docs/link_to_secret.md"],
+            expected_etags={"docs/link_to_secret.md": "stale-etag"},
+        )
+        self.assertEqual(rep_etag["totalReplacements"], 0)
+        self.assertEqual(len(rep_etag["conflicts"]), 1)
+        self.assertEqual(secret_doc.read_text(encoding="utf-8"), "TOKEN_KEEP\n")
+
+        # 11. Required write params reject omitted/invalid values
+        bad_toggle_missing = md_server.handle_request(
+            {"jsonrpc": "2.0", "id": 416, "method": "tools/call", "params": {"name": "toggle_markdown_task", "arguments": {"path": "README.md", "line": 1, "expectedEtag": "x"}}},
+            str(self.root),
+        )
+        self.assertTrue(bad_toggle_missing.get("isError"))
+        bad_toggle_str = md_server.handle_request(
+            {"jsonrpc": "2.0", "id": 417, "method": "tools/call", "params": {"name": "toggle_markdown_task", "arguments": {"path": "README.md", "line": 1, "checked": "false", "expectedEtag": "x"}}},
+            str(self.root),
+        )
+        self.assertTrue(bad_toggle_str.get("isError"))
+        bad_rep_missing = md_server.handle_request(
+            {"jsonrpc": "2.0", "id": 418, "method": "tools/call", "params": {"name": "replace_in_markdown_files", "arguments": {"query": "Hello"}}},
+            str(self.root),
+        )
+        self.assertTrue(bad_rep_missing.get("isError"))
+
+        # 12. Unsafe regex (a?)+ & Unicode line separator in task cleanText rejected
+        with self.assertRaises(ValueError):
+            md_server.compile_search_pattern("(a?)+", False, False, True)
+        with self.assertRaises(ValueError):
+            md_server.format_task_metadata("task", clean_text="line1\u2028line2")
+
+        # 13. Lone UTF-16 surrogate in JSON-RPC request does not crash stdio server
+        proc = subprocess.run(
+            [sys.executable, str(SERVER_PATH), str(self.root)],
+            input='{"jsonrpc":"2.0","id":"\\ud800","method":"ping"}\n',
+            text=True,
+            capture_output=True,
+            timeout=10,
+        )
+        self.assertEqual(proc.returncode, 0, f"server crashed on lone surrogate: {proc.stderr}")
+        reply = json.loads(proc.stdout.strip())
+        self.assertEqual(reply["id"], "\ud800")
+        self.assertEqual(reply["result"], {})
+
 
 if __name__ == "__main__":
     unittest.main()

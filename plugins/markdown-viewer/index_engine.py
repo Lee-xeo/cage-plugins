@@ -95,7 +95,7 @@ def _detect_unsafe_regex(pattern_str: str) -> bool:
                 group_has_repeat[-1] = True
             i += 1
             continue
-        if ch in ("+", "*"):
+        if ch in ("+", "*", "?"):
             if group_has_repeat:
                 group_has_repeat[-1] = True
             i += 1
@@ -214,7 +214,7 @@ def format_task_metadata(
     if clean_text is not None:
         if not isinstance(clean_text, str):
             raise ValueError("Parameter 'cleanText' must be a string.")
-        if any(ord(ch) < 32 or ord(ch) == 127 for ch in clean_text):
+        if any(ord(ch) < 32 or ord(ch) == 127 or ch in ("\x85", "\u2028", "\u2029") for ch in clean_text):
             raise ValueError("Parameter 'cleanText' cannot contain line breaks or control characters.")
         base = clean_text.strip() or existing["cleanText"]
     else:

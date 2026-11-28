@@ -58,6 +58,26 @@ export function buildStandaloneHtml(filePath, contentEl) {
     if (btn.classList.contains("md-tag")) continue;
     btn.remove();
   }
+  // Rewrite manual #slug links to match namespaced heading IDs (md-h-slug) so anchors work offline without JS
+  const slugToId = new Map();
+  for (const h of clone.querySelectorAll("[data-heading-slug]")) {
+    const slug = h.getAttribute("data-heading-slug");
+    if (slug && h.id && !slugToId.has(slug)) {
+      slugToId.set(slug, h.id);
+    }
+  }
+  if (slugToId.size > 0) {
+    for (const a of clone.querySelectorAll('a[href^="#"]')) {
+      const rawHash = (a.getAttribute("href") || "").slice(1);
+      if (!rawHash) continue;
+      let decoded = rawHash;
+      try { decoded = decodeURIComponent(rawHash); } catch {}
+      const targetId = slugToId.get(decoded) || slugToId.get(rawHash);
+      if (targetId) {
+        a.setAttribute("href", `#${targetId}`);
+      }
+    }
+  }
   doc.body.appendChild(clone);
 
   const htmlBody = typeof doc.documentElement.outerHTML === "string"
