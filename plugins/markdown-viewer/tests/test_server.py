@@ -1306,6 +1306,233 @@ class ServerTests(unittest.TestCase):
             self.assertIn("redacted_3", normal_md.read_text(encoding="utf-8"))
             self.assertEqual(config_json.read_text(encoding="utf-8"), original_cfg)
 
+    def test_sibling_audit_backend_and_office_regressions(self):
+        """Regression tests for sibling bugs across server.py, index_engine.py, and office_reader.py."""
+        import base64 as _b64
+        import sys as _sys
+        import time as _time
+        import unittest.mock as _mock
+        import zipfile as _zipfile
+
+        _sys.path.insert(0, str(PLUGIN_DIR))
+        try:
+            import server as md_server
+            import office_reader as md_office
+        finally:
+            _sys.path.pop(0)
+
+        # 1. update_markdown_task_meta preserves omitted metadata on partial update & rejects bad cleanText
+        tasks_md = self.root / "tasks.md"
+        tasks_md.write_text(
+            "- [ ] Ship release P1 📅 2026-12-01 @alice group:core color:red status:doing\n",
+            encoding="utf-8",
+        )
+        t_read = md_server.read_markdown_file(str(self.root), "tasks.md")
+        renamed_task = md_server.handle_request(
+            {
+                "jsonrpc": "2.0",
+                "id": 401,
+                "method": "tools/call",
+                "params": {
+                    "name": "update_markdown_task_meta",
+                    "arguments": {
+                        "path": "tasks.md",
+                        "line": 1,
+                        "expectedEtag": t_read["etag"],
+                        "cleanText": "Ship v2 release",
+                    },
+                },
+            },
+            str(self.root),
+        )
+        self.assertFalse(renamed_task.get("isError", False))
+        task_line = tasks_md.read_text(encoding="utf-8")
+        self.assertIn("Ship v2 release", task_line)
+        self.assertIn("P1", task_line)
+        self.assertIn("2026-12-01", task_line)
+        self.assertIn("@alice", task_line)
+        self.assertIn("group:core", task_line)
+        self.assertIn("color:red", task_line)
+        self.assertIn("status:doing", task_line)
+
+        bad_clean = md_server.handle_request(
+            {
+                "jsonrpc": "2.0",
+                "id": 402,
+                "method": "tools/call",
+                "params": {
+                    "name": "update_markdown_task_meta",
+                    "arguments": {
+                        "path": "tasks.md",
+                        "line": 1,
+                        "expectedEtag": renamed_task["structuredContent"]["etag"],
+                        "cleanText": "ok\n- [ ] injected",
+                    },
+                },
+            },
+            str(self.root),
+        )
+        self.assertTrue(bad_clean.get("isError"))
+
+        # 2. save_exported_file rejects existing and dangling symlinks before realpath
+        real_html = self.root / "real.html"
+        real_html.write_text("<h1>Original</h1>", encoding="utf-8")
+        exports_dir = self.root / "exports"
+        exports_dir.mkdir(exist_ok=True)
+        (exports_dir / "link.html").symlink_to(real_html)
+        (exports_dir / "dangling.html").symlink_to(self.root / "ghost.html")
+        exp_link = md_server.handle_request(
+            {"jsonrpc": "2.0", "id": 403, "method": "tools/call", "params": {"name": "save_exported_file", "arguments": {"path": "exports/link.html", "content": "<h1>Hacked</h1>"}}},
+            str(self.root),
+        )
+        exp_dangling = md_server.handle_request(
+            {"jsonrpc": "2.0", "id": 404, "method": "tools/call", "params": {"name": "save_exported_file", "arguments": {"path": "exports/dangling.html", "content": "<h1>Hacked</h1>"}}},
+            str(self.root),
+        )
+        self.assertTrue(exp_link.get("isError"))
+        self.assertTrue(exp_dangling.get("isError"))
+        self.assertEqual(real_html.read_text(encoding="utf-8"), "<h1>Original</h1>")
+        self.assertFalse((self.root / "ghost.html").exists())
+
+        # 3. save_markdown_file rejects missing content and protects >512 KiB files when force=False
+        missing_content = md_server.handle_request(
+            {"jsonrpc": "2.0", "id": 405, "method": "tools/call", "params": {"name": "save_markdown_file", "arguments": {"path": "README.md"}}},
+            str(self.root),
+        )
+        self.assertTrue(missing_content.get("isError"))
+        self.assertIn("Hello", (self.root / "README.md").read_text(encoding="utf-8"))
+
+        big_md = self.root / "big.md"
+        big_md.write_text("A" * (600 * 1024), encoding="utf-8")
+        big_read = md_server.read_markdown_file(str(self.root), "big.md")
+        self.assertTrue(big_read["readOnly"])
+        big_save = md_server.handle_request(
+            {
+                "jsonrpc": "2.0",
+                "id": 406,
+                "method": "tools/call",
+                "params": {
+                    "name": "save_markdown_file",
+                    "arguments": {"path": "big.md", "content": big_read["content"], "expectedEtag": big_read["etag"], "force": False},
+                },
+            },
+            str(self.root),
+        )
+        self.assertTrue(big_save.get("isError"))
+        self.assertEqual(big_md.stat().st_size, 600 * 1024)
+
+        # 4. replace_in_markdown_files: NUL check, dedup duplicate paths, ReDoS/empty-regex rejection, wholeWord C++
+        cpp_md = self.root / "cpp.md"
+        cpp_md.write_text("Use C++ and foo here.\n", encoding="utf-8")
+        nul_repl = md_server.handle_request(
+            {"jsonrpc": "2.0", "id": 407, "method": "tools/call", "params": {"name": "replace_in_markdown_files", "arguments": {"query": "foo", "replacement": "a\x00b", "paths": ["cpp.md"]}}},
+            str(self.root),
+        )
+        self.assertTrue(nul_repl.get("isError"))
+
+        redos_repl = md_server.handle_request(
+            {"jsonrpc": "2.0", "id": 408, "method": "tools/call", "params": {"name": "replace_in_markdown_files", "arguments": {"query": "(a+)+$", "replacement": "x", "regex": True}}},
+            str(self.root),
+        )
+        self.assertTrue(redos_repl.get("isError"))
+
+        empty_repl = md_server.handle_request(
+            {"jsonrpc": "2.0", "id": 409, "method": "tools/call", "params": {"name": "replace_in_markdown_files", "arguments": {"query": "a*", "replacement": "x", "regex": True}}},
+            str(self.root),
+        )
+        self.assertTrue(empty_repl.get("isError"))
+
+        dedup_repl = md_server.handle_request(
+            {"jsonrpc": "2.0", "id": 410, "method": "tools/call", "params": {"name": "replace_in_markdown_files", "arguments": {"query": "foo", "replacement": "foobar", "paths": ["cpp.md", "./cpp.md"]}}},
+            str(self.root),
+        )
+        self.assertEqual(dedup_repl["structuredContent"]["totalReplacements"], 1)
+        self.assertIn("foobar", cpp_md.read_text(encoding="utf-8"))
+        self.assertNotIn("foobarbar", cpp_md.read_text(encoding="utf-8"))
+
+        ww_repl = md_server.handle_request(
+            {"jsonrpc": "2.0", "id": 411, "method": "tools/call", "params": {"name": "replace_in_markdown_files", "arguments": {"query": "C++", "replacement": "Rust", "wholeWord": True, "paths": ["cpp.md"]}}},
+            str(self.root),
+        )
+        self.assertEqual(ww_repl["structuredContent"]["totalReplacements"], 1)
+        self.assertIn("Use Rust", cpp_md.read_text(encoding="utf-8"))
+
+        # 5. list_project_tasks non-string pathPrefix and search_markdown_files non-list tags return clean tool errors
+        bad_prefix = md_server.handle_request(
+            {"jsonrpc": "2.0", "id": 412, "method": "tools/call", "params": {"name": "list_project_tasks", "arguments": {"pathPrefix": 123}}},
+            str(self.root),
+        )
+        self.assertTrue(bad_prefix.get("isError"))
+        bad_tags = md_server.handle_request(
+            {"jsonrpc": "2.0", "id": 413, "method": "tools/call", "params": {"name": "search_markdown_files", "arguments": {"query": "Hello", "tags": "not-a-list"}}},
+            str(self.root),
+        )
+        self.assertTrue(bad_tags.get("isError"))
+
+        # 6. rename_markdown_file updates relative Markdown links outside code fences & rejects symlink source
+        ref_md = self.root / "docs" / "ref.md"
+        ref_md.write_text(
+            "Link: [Demo](demo.mdx#top)\nInline: `[Demo](demo.mdx)`\n```\n[Demo](demo.mdx)\n```\n",
+            encoding="utf-8",
+        )
+        ren_res = md_server.rename_markdown_file(str(self.root), "docs/demo.mdx", "docs/renamed.mdx", update_links=True)
+        self.assertIn("docs/ref.md", ren_res["updatedFiles"])
+        ref_after = ref_md.read_text(encoding="utf-8")
+        self.assertIn("Link: [Demo](renamed.mdx#top)", ref_after)
+        self.assertIn("Inline: `[Demo](demo.mdx)`", ref_after)
+        self.assertIn("```\n[Demo](demo.mdx)\n```", ref_after)
+
+        # 7. save_markdown_asset accepts multiline wrapped base64
+        wrapped_b64 = _b64.b64encode(b"\x89PNG\r\n\x1a\n" + b"0" * 64).decode("ascii")
+        wrapped_b64 = wrapped_b64[:20] + "\n" + wrapped_b64[20:]
+        asset_res = md_server.save_markdown_asset(str(self.root), "README.md", "pic.png", wrapped_b64)
+        self.assertTrue(asset_res["assetHref"].startswith("assets/"))
+
+        # 8. Office reader: PPTX r:id ordering, PDF ReDoS speed, oversized CSV field error, _cell_ref_to_col bounds
+        pptx_path = self.root / "order.pptx"
+        with _zipfile.ZipFile(pptx_path, "w") as zf:
+            zf.writestr(
+                "ppt/presentation.xml",
+                '<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" '
+                'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+                '<p:sldIdLst><p:sldId id="256" r:id="rId2"/><p:sldId id="257" r:id="rId1"/></p:sldIdLst>'
+                "</p:presentation>",
+            )
+            zf.writestr(
+                "ppt/_rels/presentation.xml.rels",
+                '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/>'
+                '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide2.xml"/>'
+                "</Relationships>",
+            )
+            for num, text_val in ((1, "SECOND"), (2, "FIRST")):
+                zf.writestr(
+                    f"ppt/slides/slide{num}.xml",
+                    '<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" '
+                    'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
+                    f'<p:cSld><p:spTree><p:sp><p:nvSpPr><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr>'
+                    f"<p:txBody><a:p><a:r><a:t>{text_val}</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>",
+                )
+        ppt_data = md_office.read_office_file(str(pptx_path))
+        self.assertEqual([s["title"] for s in ppt_data["slides"]], ["FIRST", "SECOND"])
+
+        self.assertEqual(md_office._cell_ref_to_col("A" * 50000 + "1"), md_office.MAX_XLSX_COLS)
+        self.assertEqual(md_office._cell_ref_to_col("中1"), -1)
+
+        pdf_redos = self.root / "redos.pdf"
+        pdf_redos.write_bytes(b"%PDF-1.4\n" + b"stream\n" * 15000)
+        t0 = _time.monotonic()
+        md_office.read_office_file(str(pdf_redos))
+        self.assertLess(_time.monotonic() - t0, 1.5)
+
+        big_csv = self.root / "huge_field.csv"
+        big_csv.write_text("col\n" + ("x" * 200000) + "\n", encoding="utf-8")
+        csv_res = md_server.handle_request(
+            {"jsonrpc": "2.0", "id": 414, "method": "tools/call", "params": {"name": "read_office_document", "arguments": {"path": "huge_field.csv"}}},
+            str(self.root),
+        )
+        self.assertTrue(csv_res.get("isError"))
+
 
 if __name__ == "__main__":
     unittest.main()

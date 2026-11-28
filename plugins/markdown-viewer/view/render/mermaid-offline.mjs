@@ -234,6 +234,16 @@ function parseFlowchart(lines) {
         title = (subMatch[1] ?? subMatch[2] ?? subMatch[3] ?? "Group").trim();
         id = `sg_${subgraphs.size}_${title.replace(/[^A-Za-z0-9_]/g, "")}`;
       }
+      if (!id || id === "__root__" || subgraphs.has(id)) {
+        let suffix = 2;
+        const base = id && id !== "__root__" ? id : "sg";
+        while (subgraphs.has(`${base}_${suffix}`)) suffix++;
+        id = `${base}_${suffix}`;
+      }
+      if (parent.depth >= MAX_MERMAID_SUBGRAPH_DEPTH) {
+        // Ignore excessively deep subgraph nesting to avoid call stack overflow
+        continue;
+      }
       const grp = {
         id,
         title,
@@ -486,7 +496,18 @@ function computeEdgePoints(r1, r2) {
   };
 }
 
+const MAX_MERMAID_SUBGRAPH_DEPTH = 32;
+let mermaidUidSeq = 0;
+
+function nextMermaidPrefix() {
+  mermaidUidSeq += 1;
+  return `md-m${mermaidUidSeq}`;
+}
+
 function buildFlowchartSvg(doc, model) {
+  const uid = nextMermaidPrefix();
+  const arrowEndId = `${uid}-arrow-end`;
+  const arrowStartId = `${uid}-arrow-start`;
   const svg = svgEl(doc, "svg", {
     viewBox: `0 0 ${model.width} ${model.height}`,
     width: model.width,
@@ -497,7 +518,7 @@ function buildFlowchartSvg(doc, model) {
 
   const defs = svgEl(doc, "defs");
   const markerEnd = svgEl(doc, "marker", {
-    id: "md-arrow-end",
+    id: arrowEndId,
     viewBox: "0 0 10 10",
     refX: "8.5",
     refY: "5",
@@ -509,7 +530,7 @@ function buildFlowchartSvg(doc, model) {
   defs.appendChild(markerEnd);
 
   const markerStart = svgEl(doc, "marker", {
-    id: "md-arrow-start",
+    id: arrowStartId,
     viewBox: "0 0 10 10",
     refX: "1.5",
     refY: "5",
@@ -573,8 +594,8 @@ function buildFlowchartSvg(doc, model) {
       "stroke-width": edge.kind === "thick" ? "2.4" : "1.5",
     };
     if (edge.kind === "dashed") attrs["stroke-dasharray"] = "5 4";
-    if (edge.kind !== "line") attrs["marker-end"] = "url(#md-arrow-end)";
-    if (edge.kind === "both") attrs["marker-start"] = "url(#md-arrow-start)";
+    if (edge.kind !== "line") attrs["marker-end"] = `url(#${arrowEndId})`;
+    if (edge.kind === "both") attrs["marker-start"] = `url(#${arrowStartId})`;
     svg.appendChild(svgEl(doc, "path", attrs));
 
     if (edge.label) {
@@ -744,9 +765,10 @@ function buildSequenceSvg(doc, model) {
     role: "img",
   });
 
+  const seqArrowId = `${nextMermaidPrefix()}-seq-arrow`;
   const defs = svgEl(doc, "defs");
   const arrow = svgEl(doc, "marker", {
-    id: "md-seq-arrow",
+    id: seqArrowId,
     viewBox: "0 0 10 10",
     refX: "8.5",
     refY: "5",
@@ -792,7 +814,7 @@ function buildSequenceSvg(doc, model) {
       const loopW = 36;
       svg.appendChild(svgEl(doc, "path", {
         d: `M ${p1.cx} ${r.y - 6} H ${p1.cx + loopW} V ${r.y + 12} H ${p1.cx + 4}`,
-        fill: "none", stroke: "var(--accent)", "stroke-width": "1.5", "marker-end": "url(#md-seq-arrow)",
+        fill: "none", stroke: "var(--accent)", "stroke-width": "1.5", "marker-end": `url(#${seqArrowId})`,
       }));
       svg.appendChild(svgEl(doc, "text", {
         x: p1.cx + loopW + 8, y: r.y + 6, "font-size": "11.5", fill: "var(--ink)",
@@ -804,7 +826,7 @@ function buildSequenceSvg(doc, model) {
       x1: p1.cx, y1: r.y, x2: p2.cx, y2: r.y,
       stroke: "var(--accent)",
       "stroke-width": "1.6",
-      "marker-end": "url(#md-seq-arrow)",
+      "marker-end": `url(#${seqArrowId})`,
       ...(r.dashed ? { "stroke-dasharray": "5 3" } : {}),
     }));
     const midX = (p1.cx + p2.cx) / 2;

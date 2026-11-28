@@ -5,22 +5,34 @@ from __future__ import annotations
 import base64
 import csv
 import io
+import lzma
 import os
 import posixpath
 import re
+import struct
 import xml.etree.ElementTree as ET
 import zipfile
 import zlib
 
 OFFICE_EXTENSIONS = {".xlsx", ".xlsm", ".csv", ".tsv", ".docx", ".pptx", ".pdf"}
 MAX_OFFICE_BYTES = 16 * 1024 * 1024
+MAX_ZIP_ENTRIES = 2000
 MAX_ZIP_ENTRY_BYTES = 20 * 1024 * 1024
+MAX_ZIP_TOTAL_DECOMP_BYTES = 64 * 1024 * 1024
 MAX_EMBED_IMAGE_BYTES = 4 * 1024 * 1024
+MAX_EMBED_IMAGE_TOTAL_BYTES = 16 * 1024 * 1024
 MAX_EMBED_IMAGES = 24
 MAX_XLSX_SHEETS = 20
 MAX_XLSX_ROWS = 300
 MAX_XLSX_COLS = 50
+MAX_XLSX_CELL_CHARS = 4096
+MAX_XLSX_TOTAL_TEXT_CHARS = 2 * 1024 * 1024
+MAX_DOC_TABLE_ROWS = 200
+MAX_DOC_TABLE_COLS = 50
+MAX_PDF_STREAMS = 500
 MAX_PDF_DECOMP_BYTES = 2 * 1024 * 1024
+MAX_PDF_TOTAL_DECOMP_BYTES = 16 * 1024 * 1024
+MAX_PDF_TEXT_CHARS = 256 * 1024
 
 IMAGE_MIME_BY_EXT = {
     ".png": "image/png",
@@ -52,11 +64,45 @@ def _local_tag(tag: str) -> str:
     return tag
 
 
-def _safe_read_zip_bytes(zf: zipfile.ZipFile, member: str, limit: int = MAX_ZIP_ENTRY_BYTES) -> bytes:
+def _open_bounded_zip(file_path: str) -> tuple[zipfile.ZipFile, set[str], dict[str, int]]:
+    with open(file_path, "rb") as handle:
+        raw = handle.read(MAX_OFFICE_BYTES + 1)
+    if len(raw) > MAX_OFFICE_BYTES:
+        raise ValueError("Document exceeds maximum preview size of 16 MiB.")
+    zf = zipfile.ZipFile(io.BytesIO(raw), "r")
+    infos = zf.infolist()
+    if len(infos) > MAX_ZIP_ENTRIES:
+        zf.close()
+        raise ValueError(f"Document archive contains too many entries (max {MAX_ZIP_ENTRIES}).")
+    names = {info.filename for info in infos}
+    budget = {
+        "decomp_remaining": MAX_ZIP_TOTAL_DECOMP_BYTES,
+        "image_bytes_remaining": MAX_EMBED_IMAGE_TOTAL_BYTES,
+        "image_count_remaining": MAX_EMBED_IMAGES,
+    }
+    return zf, names, budget
+
+
+def _safe_read_zip_bytes(
+    zf: zipfile.ZipFile,
+    member: str,
+    limit: int = MAX_ZIP_ENTRY_BYTES,
+    budget: dict[str, int] | None = None,
+) -> bytes:
+    effective_limit = limit
+    if budget is not None:
+        remaining = budget.get("decomp_remaining", MAX_ZIP_TOTAL_DECOMP_BYTES)
+        if remaining <= 0:
+            raise ValueError("Document archive exceeds maximum safe total decompressed size.")
+        effective_limit = min(limit, remaining)
     with zf.open(member, "r") as handle:
-        raw = handle.read(limit + 1)
-    if len(raw) > limit:
+        raw = handle.read(effective_limit + 1)
+    if len(raw) > effective_limit:
+        if budget is not None and effective_limit < limit:
+            raise ValueError("Document archive exceeds maximum safe total decompressed size.")
         raise ValueError(f"Embedded entry '{member}' exceeds maximum safe size.")
+    if budget is not None:
+        budget["decomp_remaining"] = max(0, budget.get("decomp_remaining", 0) - len(raw))
     return raw
 
 
@@ -82,28 +128,54 @@ def _parse_xml(raw: bytes) -> ET.Element:
 
 
 def _col_letters_to_index(col_str: str) -> int:
+    if not col_str or len(col_str) > 3:
+        return -1
     idx = 0
     for ch in col_str:
         if "A" <= ch <= "Z":
             idx = idx * 26 + (ord(ch) - ord("A") + 1)
-    return max(0, idx - 1)
+        else:
+            return -1
+    return idx - 1
 
 
 def _cell_ref_to_col(ref: str) -> int:
     letters = []
     for ch in ref:
-        if ch.isalpha():
-            letters.append(ch.upper())
-        else:
+        up = ch.upper()
+        if "A" <= up <= "Z":
+            if len(letters) >= 4:
+                return MAX_XLSX_COLS  # Oversized column ref safely treated as out-of-bounds
+            letters.append(up)
+        elif ch.isdigit():
             break
+        else:
+            return -1
     return _col_letters_to_index("".join(letters)) if letters else -1
 
 
-def _parse_rels(zf: zipfile.ZipFile, rels_path: str) -> dict[str, tuple[str, str]]:
+def _extract_rel_id(attrib: dict[str, str]) -> str:
+    """Extract OOXML relationship id (r:id), preferring namespaced }id over bare numeric id."""
+    fallback = ""
+    for k, v in attrib.items():
+        if k.endswith("}id"):
+            return v
+        if k == "id" and not fallback:
+            fallback = v
+    return fallback
+
+
+def _parse_rels(
+    zf: zipfile.ZipFile,
+    rels_path: str,
+    names: set[str] | None = None,
+    budget: dict[str, int] | None = None,
+) -> dict[str, tuple[str, str]]:
     """Return mapping rId -> (type_suffix, target)."""
-    if rels_path not in zf.namelist():
+    entry_names = names if names is not None else set(zf.namelist())
+    if rels_path not in entry_names:
         return {}
-    root = _parse_xml(_safe_read_zip_bytes(zf, rels_path))
+    root = _parse_xml(_safe_read_zip_bytes(zf, rels_path, budget=budget))
     out: dict[str, tuple[str, str]] = {}
     for rel in root:
         if _local_tag(rel.tag) != "Relationship":
@@ -135,13 +207,16 @@ def _read_delimited(file_path: str, ext: str) -> dict:
     reader = csv.reader(io.StringIO(text), delimiter=delimiter)
     rows = []
     truncated = False
-    for r_idx, row in enumerate(reader):
-        if r_idx >= MAX_XLSX_ROWS:
-            truncated = True
-            break
-        rows.append([str(c) for c in row[:MAX_XLSX_COLS]])
-        if len(row) > MAX_XLSX_COLS:
-            truncated = True
+    try:
+        for r_idx, row in enumerate(reader):
+            if r_idx >= MAX_XLSX_ROWS:
+                truncated = True
+                break
+            rows.append([str(c) for c in row[:MAX_XLSX_COLS]])
+            if len(row) > MAX_XLSX_COLS:
+                truncated = True
+    except csv.Error as exc:
+        raise ValueError(f"Spreadsheet CSV/TSV content could not be parsed: {exc}") from exc
     sheet_name = "TSV" if ext == ".tsv" else "CSV"
     md_lines = _rows_to_markdown_table(rows[:30])
     return {
@@ -179,33 +254,34 @@ def _read_xlsx(file_path: str, ext: str) -> dict:
     if ext in (".csv", ".tsv"):
         return _read_delimited(file_path, ext)
 
-    with zipfile.ZipFile(file_path, "r") as zf:
-        names = set(zf.namelist())
+    zf, names, budget = _open_bounded_zip(file_path)
+    with zf:
         shared_strings: list[str] = []
         if "xl/sharedStrings.xml" in names:
-            ss_root = _parse_xml(_safe_read_zip_bytes(zf, "xl/sharedStrings.xml"))
+            ss_root = _parse_xml(_safe_read_zip_bytes(zf, "xl/sharedStrings.xml", budget=budget))
             for si in ss_root:
                 if _local_tag(si.tag) != "si":
                     continue
                 parts = [el.text or "" for el in si.iter() if _local_tag(el.tag) == "t"]
-                shared_strings.append("".join(parts))
+                joined = "".join(parts)
+                if len(joined) > MAX_XLSX_CELL_CHARS:
+                    joined = joined[:MAX_XLSX_CELL_CHARS] + "…"
+                shared_strings.append(joined)
 
         sheet_targets: list[tuple[str, str]] = []
+        seen_targets: set[str] = set()
         if "xl/workbook.xml" in names:
-            wb_root = _parse_xml(_safe_read_zip_bytes(zf, "xl/workbook.xml"))
-            rels = _parse_rels(zf, "xl/_rels/workbook.xml.rels")
+            wb_root = _parse_xml(_safe_read_zip_bytes(zf, "xl/workbook.xml", budget=budget))
+            rels = _parse_rels(zf, "xl/_rels/workbook.xml.rels", names=names, budget=budget)
             for elem in wb_root.iter():
                 if _local_tag(elem.tag) == "sheet":
                     sname = elem.attrib.get("name") or "Sheet"
-                    rid = ""
-                    for k, v in elem.attrib.items():
-                        if k == "id" or k.endswith("}id"):
-                            rid = v
-                            break
+                    rid = _extract_rel_id(elem.attrib)
                     target = ""
                     if rid and rid in rels:
                         target = _resolve_zip_target("xl", rels[rid][1])
-                    if target and target in names:
+                    if target and target in names and target not in seen_targets:
+                        seen_targets.add(target)
                         sheet_targets.append((sname, target))
 
         if not sheet_targets:
@@ -215,8 +291,9 @@ def _read_xlsx(file_path: str, ext: str) -> dict:
 
         sheets = []
         md_sections = [f"# {os.path.basename(file_path)}", ""]
+        total_cell_chars = 0
         for sname, spath in sheet_targets[:MAX_XLSX_SHEETS]:
-            s_root = _parse_xml(_safe_read_zip_bytes(zf, spath))
+            s_root = _parse_xml(_safe_read_zip_bytes(zf, spath, budget=budget))
             parsed_rows: list[list[str]] = []
             truncated = False
             sheet_data = None
@@ -228,7 +305,7 @@ def _read_xlsx(file_path: str, ext: str) -> dict:
                 for row_el in sheet_data:
                     if _local_tag(row_el.tag) != "row":
                         continue
-                    if len(parsed_rows) >= MAX_XLSX_ROWS:
+                    if len(parsed_rows) >= MAX_XLSX_ROWS or total_cell_chars >= MAX_XLSX_TOTAL_TEXT_CHARS:
                         truncated = True
                         break
                     row_cells: dict[int, str] = {}
@@ -268,7 +345,17 @@ def _read_xlsx(file_path: str, ext: str) -> dict:
                             val_text = "TRUE" if (v_el.text or "").strip() == "1" else "FALSE"
                         elif v_el is not None and v_el.text is not None:
                             val_text = v_el.text
+                        if len(val_text) > MAX_XLSX_CELL_CHARS:
+                            val_text = val_text[:MAX_XLSX_CELL_CHARS] + "…"
+                            truncated = True
+                        if total_cell_chars + len(val_text) > MAX_XLSX_TOTAL_TEXT_CHARS:
+                            remaining_chars = max(0, MAX_XLSX_TOTAL_TEXT_CHARS - total_cell_chars)
+                            val_text = val_text[:remaining_chars]
+                            truncated = True
+                        total_cell_chars += len(val_text)
                         row_cells[col_idx] = val_text
+                        if total_cell_chars >= MAX_XLSX_TOTAL_TEXT_CHARS:
+                            break
 
                     if row_cells:
                         max_c = min(MAX_XLSX_COLS - 1, max(row_cells.keys()))
@@ -383,11 +470,7 @@ def _collect_docx_paragraph(p_el: ET.Element, rels: dict[str, tuple[str, str]]) 
         if lt == "r":
             extract_run(child)
         elif lt == "hyperlink":
-            rid = ""
-            for k, v in child.attrib.items():
-                if k == "id" or k.endswith("}id"):
-                    rid = v
-                    break
+            rid = _extract_rel_id(child.attrib)
             href = ""
             if rid and rid in rels and rels[rid][0] == "hyperlink":
                 href = rels[rid][1]
@@ -416,41 +499,75 @@ def _collect_docx_paragraph(p_el: ET.Element, rels: dict[str, tuple[str, str]]) 
     }
 
 
-def _extract_zip_images(zf: zipfile.ZipFile, base_dir: str, rels: dict[str, tuple[str, str]]) -> dict[str, dict]:
+def _extract_zip_images(
+    zf: zipfile.ZipFile,
+    base_dir: str,
+    rels: dict[str, tuple[str, str]],
+    names: set[str] | None = None,
+    budget: dict[str, int] | None = None,
+    dedupe_paths: bool = False,
+) -> dict[str, dict]:
     images: dict[str, dict] = {}
-    names = set(zf.namelist())
+    entry_names = names if names is not None else set(zf.namelist())
+    seen_paths: set[str] = set()
+    decoded_by_path: dict[str, tuple[int, dict]] = {}
     for rid, (rtype, target) in rels.items():
         if len(images) >= MAX_EMBED_IMAGES:
+            break
+        if budget is not None and budget.get("image_count_remaining", 1) <= 0:
             break
         if rtype != "image" or target.startswith(("http://", "https://")):
             continue
         zip_path = _resolve_zip_target(base_dir, target)
-        if zip_path not in names:
+        if zip_path not in entry_names:
+            continue
+        if dedupe_paths and zip_path in seen_paths:
             continue
         ext = os.path.splitext(zip_path)[1].lower()
         mime = IMAGE_MIME_BY_EXT.get(ext)
         if not mime:
             continue
+        if zip_path in decoded_by_path:
+            raw_len, cached_img = decoded_by_path[zip_path]
+            if budget is not None and raw_len > budget.get("image_bytes_remaining", 0):
+                continue
+            if budget is not None:
+                budget["image_bytes_remaining"] = max(0, budget["image_bytes_remaining"] - raw_len)
+                budget["image_count_remaining"] = max(0, budget["image_count_remaining"] - 1)
+            images[rid] = cached_img
+            seen_paths.add(zip_path)
+            continue
         try:
-            raw = _safe_read_zip_bytes(zf, zip_path, limit=MAX_EMBED_IMAGE_BYTES)
+            max_img = MAX_EMBED_IMAGE_BYTES
+            if budget is not None:
+                max_img = min(max_img, budget.get("image_bytes_remaining", 0))
+                if max_img <= 0:
+                    break
+            raw = _safe_read_zip_bytes(zf, zip_path, limit=max_img, budget=budget)
         except ValueError:
             continue
-        images[rid] = {
+        img_obj = {
             "name": posixpath.basename(zip_path),
             "mimeType": mime,
             "data": base64.b64encode(raw).decode("ascii"),
         }
+        decoded_by_path[zip_path] = (len(raw), img_obj)
+        seen_paths.add(zip_path)
+        if budget is not None:
+            budget["image_bytes_remaining"] = max(0, budget["image_bytes_remaining"] - len(raw))
+            budget["image_count_remaining"] = max(0, budget["image_count_remaining"] - 1)
+        images[rid] = img_obj
     return images
 
 
 def _read_docx(file_path: str) -> dict:
-    with zipfile.ZipFile(file_path, "r") as zf:
-        names = set(zf.namelist())
+    zf, names, budget = _open_bounded_zip(file_path)
+    with zf:
         if "word/document.xml" not in names:
             raise ValueError("Invalid DOCX archive: word/document.xml is missing.")
-        rels = _parse_rels(zf, "word/_rels/document.xml.rels")
-        images = _extract_zip_images(zf, "word", rels)
-        doc_root = _parse_xml(_safe_read_zip_bytes(zf, "word/document.xml"))
+        rels = _parse_rels(zf, "word/_rels/document.xml.rels", names=names, budget=budget)
+        images = _extract_zip_images(zf, "word", rels, names=names, budget=budget)
+        doc_root = _parse_xml(_safe_read_zip_bytes(zf, "word/document.xml", budget=budget))
 
         body = None
         for child in doc_root:
@@ -483,17 +600,24 @@ def _read_docx(file_path: str) -> dict:
                 for tr in child:
                     if _local_tag(tr.tag) != "tr":
                         continue
+                    if len(rows) >= MAX_DOC_TABLE_ROWS:
+                        break
                     row_vals: list[str] = []
                     for tc in tr:
                         if _local_tag(tc.tag) != "tc":
                             continue
+                        if len(row_vals) >= MAX_DOC_TABLE_COLS:
+                            break
                         cell_texts = []
                         for p_el in tc:
                             if _local_tag(p_el.tag) == "p":
                                 cell_p = _collect_docx_paragraph(p_el, rels)
                                 if cell_p["text"]:
                                     cell_texts.append(cell_p["text"])
-                        row_vals.append(" / ".join(cell_texts))
+                        cell_str = " / ".join(cell_texts)
+                        if len(cell_str) > MAX_XLSX_CELL_CHARS:
+                            cell_str = cell_str[:MAX_XLSX_CELL_CHARS] + "…"
+                        row_vals.append(cell_str)
                     if row_vals:
                         rows.append(row_vals)
                 if rows:
@@ -539,23 +663,21 @@ def _extract_ppt_text_paras(tx_body: ET.Element) -> list[dict]:
 
 
 def _read_pptx(file_path: str) -> dict:
-    with zipfile.ZipFile(file_path, "r") as zf:
-        names = set(zf.namelist())
+    zf, names, budget = _open_bounded_zip(file_path)
+    with zf:
         slide_paths: list[str] = []
+        seen_slides: set[str] = set()
 
         if "ppt/presentation.xml" in names:
-            pres_root = _parse_xml(_safe_read_zip_bytes(zf, "ppt/presentation.xml"))
-            pres_rels = _parse_rels(zf, "ppt/_rels/presentation.xml.rels")
+            pres_root = _parse_xml(_safe_read_zip_bytes(zf, "ppt/presentation.xml", budget=budget))
+            pres_rels = _parse_rels(zf, "ppt/_rels/presentation.xml.rels", names=names, budget=budget)
             for el in pres_root.iter():
                 if _local_tag(el.tag) == "sldId":
-                    rid = ""
-                    for k, v in el.attrib.items():
-                        if k == "id" or k.endswith("}id"):
-                            rid = v
-                            break
+                    rid = _extract_rel_id(el.attrib)
                     if rid and rid in pres_rels:
                         target = _resolve_zip_target("ppt", pres_rels[rid][1])
-                        if target in names:
+                        if target in names and target not in seen_slides:
+                            seen_slides.add(target)
                             slide_paths.append(target)
 
         if not slide_paths:
@@ -569,10 +691,12 @@ def _read_pptx(file_path: str) -> dict:
         md_lines: list[str] = [f"# {os.path.basename(file_path)}", ""]
 
         for idx, spath in enumerate(slide_paths[:100], start=1):
-            s_root = _parse_xml(_safe_read_zip_bytes(zf, spath))
+            s_root = _parse_xml(_safe_read_zip_bytes(zf, spath, budget=budget))
             rels_name = f"ppt/slides/_rels/{posixpath.basename(spath)}.rels"
-            s_rels = _parse_rels(zf, rels_name)
-            slide_images = _extract_zip_images(zf, "ppt/slides", s_rels)
+            s_rels = _parse_rels(zf, rels_name, names=names, budget=budget)
+            slide_images = _extract_zip_images(
+                zf, "ppt/slides", s_rels, names=names, budget=budget, dedupe_paths=True
+            )
 
             title = ""
             bullets: list[dict] = []
@@ -605,10 +729,14 @@ def _read_pptx(file_path: str) -> dict:
                     for tr in elem:
                         if _local_tag(tr.tag) != "tr":
                             continue
+                        if len(t_rows) >= MAX_DOC_TABLE_ROWS:
+                            break
                         row_vals: list[str] = []
                         for tc in tr:
                             if _local_tag(tc.tag) != "tc":
                                 continue
+                            if len(row_vals) >= MAX_DOC_TABLE_COLS:
+                                break
                             tx = None
                             for sub in tc:
                                 if _local_tag(sub.tag) == "txBody":
@@ -616,7 +744,10 @@ def _read_pptx(file_path: str) -> dict:
                                     break
                             if tx is not None:
                                 ps = _extract_ppt_text_paras(tx)
-                                row_vals.append(" / ".join(p["text"] for p in ps))
+                                cell_str = " / ".join(p["text"] for p in ps)
+                                if len(cell_str) > MAX_XLSX_CELL_CHARS:
+                                    cell_str = cell_str[:MAX_XLSX_CELL_CHARS] + "…"
+                                row_vals.append(cell_str)
                             else:
                                 row_vals.append("")
                         if row_vals:
@@ -629,7 +760,7 @@ def _read_pptx(file_path: str) -> dict:
                 if rtype == "notesSlide":
                     npath = _resolve_zip_target("ppt/slides", target)
                     if npath in names:
-                        n_root = _parse_xml(_safe_read_zip_bytes(zf, npath))
+                        n_root = _parse_xml(_safe_read_zip_bytes(zf, npath, budget=budget))
                         note_parts = []
                         for sp in n_root.iter():
                             if _local_tag(sp.tag) == "sp":
@@ -711,26 +842,142 @@ def _decode_pdf_literal(raw_bytes: bytes) -> str:
     return data.decode("utf-8", errors="replace")
 
 
-def _extract_pdf_text_from_stream(stream_bytes: bytes) -> list[str]:
+def _read_pdf_literal_at(buf: bytes, start: int) -> tuple[bytes | None, int]:
+    """Read a PDF literal string starting at '(' in O(len) time."""
+    n = len(buf)
+    if start >= n or buf[start] != 40:  # '('
+        return None, start + 1
+    i = start + 1
+    depth = 1
+    out_start = i
+    while i < n and depth > 0:
+        b = buf[i]
+        if b == 92:  # '\\'
+            i += 2
+            continue
+        if b == 40:  # '('
+            depth += 1
+        elif b == 41:  # ')'
+            depth -= 1
+            if depth == 0:
+                return buf[out_start:i], i + 1
+        i += 1
+    return None, n
+
+
+def _extract_pdf_text_from_stream(
+    stream_bytes: bytes,
+    max_lines: int = 1200,
+    max_chars: int = MAX_PDF_TEXT_CHARS,
+) -> list[str]:
     lines: list[str] = []
-    for bt_match in re.finditer(rb"BT(.*?)ET", stream_bytes, flags=re.DOTALL):
-        block = bt_match.group(1)
+    total_chars = 0
+    pos = 0
+    n_stream = len(stream_bytes)
+
+    while pos < n_stream and len(lines) < max_lines and total_chars < max_chars:
+        bt_idx = stream_bytes.find(b"BT", pos)
+        if bt_idx == -1:
+            break
+        et_idx = stream_bytes.find(b"ET", bt_idx + 2)
+        if et_idx == -1:
+            break
+        pos = et_idx + 2
+        block = stream_bytes[bt_idx + 2 : et_idx]
+        n = len(block)
+        i = 0
         pieces: list[str] = []
-        for tok in re.finditer(rb"\(([^()\\]*(?:\\.[^()\\]*)*)\)\s*(?:Tj|'|\"|\s)|\[(.*?)\]\s*TJ", block, flags=re.DOTALL):
-            if tok.group(1) is not None:
-                s = _decode_pdf_literal(tok.group(1))
-                if s:
-                    pieces.append(s)
-            elif tok.group(2) is not None:
-                arr = tok.group(2)
-                for sub in re.finditer(rb"\(([^()\\]*(?:\\.[^()\\]*)*)\)", arr):
-                    s = _decode_pdf_literal(sub.group(1))
+        block_chars = 0
+
+        while i < n and (total_chars + block_chars) < max_chars:
+            b = block[i]
+            if b == 40:  # '('
+                lit, next_i = _read_pdf_literal_at(block, i)
+                i = next_i
+                if lit is None:
+                    break
+                j = i
+                while j < n and block[j] in (9, 10, 12, 13, 32):
+                    j += 1
+                is_text_op = (
+                    (j + 1 < n and block[j : j + 2] == b"Tj")
+                    or (j < n and block[j] in (39, 34))  # ' or "
+                    or (j > i)
+                )
+                if is_text_op:
+                    s = _decode_pdf_literal(lit)
                     if s:
                         pieces.append(s)
+                        block_chars += len(s)
+                continue
+            if b == 91:  # '['
+                i += 1
+                arr_pieces: list[str] = []
+                closed = False
+                while i < n and (total_chars + block_chars) < max_chars:
+                    ab = block[i]
+                    if ab == 40:  # '('
+                        lit, next_i = _read_pdf_literal_at(block, i)
+                        i = next_i
+                        if lit is None:
+                            i = n
+                            break
+                        s = _decode_pdf_literal(lit)
+                        if s:
+                            arr_pieces.append(s)
+                            block_chars += len(s)
+                    elif ab == 93:  # ']'
+                        i += 1
+                        closed = True
+                        break
+                    else:
+                        i += 1
+                if not closed:
+                    break
+                j = i
+                while j < n and block[j] in (9, 10, 12, 13, 32):
+                    j += 1
+                if j + 1 < n and block[j : j + 2] == b"TJ":
+                    pieces.extend(arr_pieces)
+                    i = j + 2
+                continue
+            i += 1
+
         joined = "".join(pieces).strip()
         if joined:
+            remaining = max_chars - total_chars
+            if len(joined) > remaining:
+                joined = joined[:remaining]
             lines.append(joined)
+            total_chars += len(joined)
     return lines
+
+
+def _iter_pdf_streams(raw: bytes):
+    pos = 0
+    n = len(raw)
+    while pos < n:
+        s_idx = raw.find(b"stream", pos)
+        if s_idx == -1:
+            break
+        body_start = s_idx + 6
+        if body_start < n and raw[body_start] == 13 and body_start + 1 < n and raw[body_start + 1] == 10:
+            body_start += 2
+        elif body_start < n and raw[body_start] == 10:
+            body_start += 1
+        else:
+            pos = body_start
+            continue
+        e_idx = raw.find(b"endstream", body_start)
+        if e_idx == -1:
+            break
+        chunk_end = e_idx
+        if chunk_end >= body_start + 2 and raw[chunk_end - 2 : chunk_end] == b"\r\n":
+            chunk_end -= 2
+        elif chunk_end >= body_start + 1 and raw[chunk_end - 1] in (10, 13):
+            chunk_end -= 1
+        yield s_idx, raw[body_start:chunk_end]
+        pos = e_idx + 9
 
 
 def _read_pdf(file_path: str) -> dict:
@@ -746,19 +993,39 @@ def _read_pdf(file_path: str) -> dict:
     title = _decode_pdf_literal(title_m.group(1)).strip() if title_m else ""
 
     extracted_lines: list[str] = []
-    for sm in re.finditer(rb"stream\r?\n(.*?)\r?\nendstream", raw, flags=re.DOTALL):
-        chunk = sm.group(1)
+    extracted_chars = 0
+    total_decomp_bytes = 0
+    stream_count = 0
+
+    for s_idx, chunk in _iter_pdf_streams(raw):
+        stream_count += 1
+        if stream_count > MAX_PDF_STREAMS:
+            break
         text_stream = chunk
-        header = raw[max(0, sm.start() - 180) : sm.start()]
+        header = raw[max(0, s_idx - 180) : s_idx]
         if b"/FlateDecode" in header:
+            decomp_budget = min(MAX_PDF_DECOMP_BYTES, MAX_PDF_TOTAL_DECOMP_BYTES - total_decomp_bytes)
+            if decomp_budget <= 0:
+                break
             try:
                 decomp = zlib.decompressobj()
-                text_stream = decomp.decompress(chunk, MAX_PDF_DECOMP_BYTES)
+                text_stream = decomp.decompress(chunk, decomp_budget)
+                total_decomp_bytes += len(text_stream)
             except zlib.error:
                 continue
+        elif len(chunk) > MAX_PDF_DECOMP_BYTES:
+            text_stream = chunk[:MAX_PDF_DECOMP_BYTES]
+
         if b"BT" in text_stream and b"ET" in text_stream:
-            extracted_lines.extend(_extract_pdf_text_from_stream(text_stream))
-        if len(extracted_lines) >= 1200:
+            rem_lines = 1200 - len(extracted_lines)
+            rem_chars = MAX_PDF_TEXT_CHARS - extracted_chars
+            if rem_lines <= 0 or rem_chars <= 0:
+                break
+            new_lines = _extract_pdf_text_from_stream(text_stream, max_lines=rem_lines, max_chars=rem_chars)
+            for ln in new_lines:
+                extracted_lines.append(ln)
+                extracted_chars += len(ln)
+        if len(extracted_lines) >= 1200 or extracted_chars >= MAX_PDF_TEXT_CHARS:
             break
 
     extracted_text = "\n".join(extracted_lines).strip()
@@ -799,7 +1066,7 @@ def read_office_file(file_path: str) -> dict:
             result = _read_pdf(file_path)
         else:
             raise ValueError(f"Unsupported document extension: {ext}")
-    except (zipfile.BadZipFile, zlib.error, RuntimeError, EOFError) as exc:
+    except (zipfile.BadZipFile, zlib.error, lzma.LZMAError, struct.error, RuntimeError, EOFError) as exc:
         raise ValueError("Document archive is corrupted, encrypted, or not a valid OOXML file.") from exc
     except ET.ParseError as exc:
         raise ValueError("Document XML content could not be parsed.") from exc

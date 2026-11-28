@@ -112,6 +112,10 @@ if (typeof window !== "undefined" && typeof window.addEventListener === "functio
       for (const fn of visibilityListeners) fn(visible);
       return;
     }
+    if (typeof message.method === "string") {
+      // Ignore other host-initiated JSON-RPC notifications/requests so their ids cannot collide with pending calls
+      return;
+    }
 
     const pending = waiting.get(message.id);
     if (!pending) return;

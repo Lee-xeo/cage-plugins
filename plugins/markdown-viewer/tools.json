@@ -263,7 +263,7 @@
         },
         "limit": {
           "type": "integer",
-          "description": "Maximum number of tasks to return (default 500)."
+          "description": "Maximum number of tasks to return (1-1000, default 500)."
         },
         "scope": {
           "type": "string",

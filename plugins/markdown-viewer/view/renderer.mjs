@@ -35,7 +35,9 @@ export function sanitizeHref(rawHref) {
   const trimmed = rawHref.trim();
   if (!trimmed) return null;
   if (/[\x00-\x1f\x7f]/.test(trimmed)) return null;
-  if (trimmed.startsWith("//")) return null;
+  if (trimmed.startsWith("//") || trimmed.startsWith("\\\\") || trimmed.startsWith("/\\") || trimmed.startsWith("\\")) {
+    return null;
+  }
 
   const schemeMatch = trimmed.match(/^([a-zA-Z][a-zA-Z0-9+.-]*):/);
   if (schemeMatch) {
@@ -201,9 +203,19 @@ function createTagPill(doc, tag, ctx) {
   return btn;
 }
 
-function renderInline(doc, parent, text, ctx) {
+const MAX_INLINE_DEPTH = 48;
+const MAX_BLOCK_DEPTH = 48;
+
+function renderInline(doc, parent, text, ctx, depth = 0, inLink = false) {
+  if (depth >= MAX_INLINE_DEPTH) {
+    appendText(doc, parent, text);
+    return;
+  }
   let i = 0;
   let buffer = "";
+  let noBracketClose = false;
+  let noItalicStarClose = false;
+  let noItalicUnderClose = false;
 
   const flush = () => {
     if (buffer) {
@@ -327,7 +339,14 @@ function renderInline(doc, parent, text, ctx) {
 
         if (/\.(png|jpe?g|gif|svg|webp)$/i.test(target)) {
           const safe = sanitizeHref(target);
-          if (safe) {
+          const hasScheme = safe && /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(safe);
+          if (!safe || hasScheme) {
+            const blocked = doc.createElement("span");
+            blocked.className = "md-img-blocked";
+            blocked.textContent = display ? `[外部或受限图片已拦截: ${display}]` : "[外部或受限图片已拦截]";
+            if (safe) blocked.dataset.mdHref = safe;
+            parent.appendChild(blocked);
+          } else {
             const figure = doc.createElement("figure");
             figure.className = "md-img-frame";
             figure.dataset.assetHref = safe;
@@ -360,9 +379,11 @@ function renderInline(doc, parent, text, ctx) {
     }
 
     // Inline image: ![alt](target)
-    if (ch === "!" && text[i + 1] === "[") {
+    if (ch === "!" && text[i + 1] === "[" && !noBracketClose) {
       const closeBracket = findMatchingBracket(text, i + 1);
-      if (closeBracket !== -1 && text[closeBracket + 1] === "(") {
+      if (closeBracket === -1) {
+        noBracketClose = true;
+      } else if (text[closeBracket + 1] === "(") {
         const closeParen = findClosingParen(text, closeBracket + 1);
         if (closeParen !== -1) {
           flush();
@@ -410,9 +431,11 @@ function renderInline(doc, parent, text, ctx) {
     }
 
     // Links: [label](target)
-    if (ch === "[") {
+    if (ch === "[" && !noBracketClose && !inLink) {
       const closeBracket = findMatchingBracket(text, i);
-      if (closeBracket !== -1 && text[closeBracket + 1] === "(") {
+      if (closeBracket === -1) {
+        noBracketClose = true;
+      } else if (text[closeBracket + 1] === "(") {
         const closeParen = findClosingParen(text, closeBracket + 1);
         if (closeParen !== -1) {
           flush();
@@ -424,13 +447,13 @@ function renderInline(doc, parent, text, ctx) {
             anchor.setAttribute("href", safe);
             anchor.dataset.mdHref = safe;
             anchor.setAttribute("rel", "noopener noreferrer");
-            renderInline(doc, anchor, label, ctx);
+            renderInline(doc, anchor, label, ctx, depth + 1, true);
             parent.appendChild(anchor);
           } else {
             const blocked = doc.createElement("span");
             blocked.className = "md-link-blocked";
             blocked.setAttribute("title", "Unsafe link blocked");
-            renderInline(doc, blocked, label, ctx);
+            renderInline(doc, blocked, label, ctx, depth + 1, true);
             parent.appendChild(blocked);
           }
           i = closeParen + 1;
@@ -488,7 +511,7 @@ function renderInline(doc, parent, text, ctx) {
       if (close !== -1 && close > i + 2) {
         flush();
         const strong = doc.createElement("strong");
-        renderInline(doc, strong, text.slice(i + 2, close), ctx);
+        renderInline(doc, strong, text.slice(i + 2, close), ctx, depth + 1, inLink);
         parent.appendChild(strong);
         i = close + 2;
         continue;
@@ -496,7 +519,7 @@ function renderInline(doc, parent, text, ctx) {
     }
 
     // Italic *text* or _text_
-    if (ch === "*" || ch === "_") {
+    if ((ch === "*" && !noItalicStarClose) || (ch === "_" && !noItalicUnderClose)) {
       const prev = i > 0 ? text[i - 1] : " ";
       const next = text[i + 1] || " ";
       if (!/\s/.test(next) && !(ch === "_" && /[a-zA-Z0-9]/.test(prev))) {
@@ -526,10 +549,14 @@ function renderInline(doc, parent, text, ctx) {
         if (close !== -1 && close > i + 1) {
           flush();
           const em = doc.createElement("em");
-          renderInline(doc, em, text.slice(i + 1, close), ctx);
+          renderInline(doc, em, text.slice(i + 1, close), ctx, depth + 1, inLink);
           parent.appendChild(em);
           i = close + 1;
           continue;
+        }
+        if (close === -1) {
+          if (ch === "*") noItalicStarClose = true;
+          else noItalicUnderClose = true;
         }
       }
     }
@@ -811,7 +838,17 @@ function extractFootnotes(lines, lineOffset) {
   return { footnotes, bodyLines, lineMap };
 }
 
-function renderBlocks(doc, container, lines, options, ctx, lineMap) {
+function stripTrailingAtxHashes(raw) {
+  const trimmed = String(raw || "").trimEnd();
+  let end = trimmed.length;
+  while (end > 0 && trimmed[end - 1] === "#") end--;
+  if (end < trimmed.length && (end === 0 || /\s/.test(trimmed[end - 1]))) {
+    return trimmed.slice(0, end).trimEnd();
+  }
+  return trimmed;
+}
+
+function renderBlocks(doc, container, lines, options, ctx, lineMap, depth = 0) {
   let i = 0;
   while (i < lines.length) {
     const line = lines[i];
@@ -922,15 +959,23 @@ function renderBlocks(doc, container, lines, options, ctx, lineMap) {
       continue;
     }
 
-    // ATX Heading
-    const headingMatch = line.match(/^\s{0,3}(#{1,6})(?:\s+(.*?))?\s*#*\s*$/);
-    if (headingMatch) {
+    // ATX Heading (linear-time match without backtracking)
+    const headingMatch = line.match(/^\s{0,3}(#{1,6})(?:[ \t]+(.*))?$/);
+    if (headingMatch && (headingMatch[2] !== undefined || line.trim() === headingMatch[1])) {
       const level = headingMatch[1].length;
-      const headingText = (headingMatch[2] || "").replace(/\s+#+\s*$/, "");
+      const headingText = stripTrailingAtxHashes(headingMatch[2] || "");
       const heading = doc.createElement("h" + level);
       const slug = slugify(headingText);
       const headingIndex = ctx.headings.length;
-      if (slug) heading.id = slug;
+      let uniqueId = "";
+      if (slug) {
+        const baseId = `md-h-${slug}`;
+        const prevCount = ctx.usedHeadingIds.get(baseId) || 0;
+        ctx.usedHeadingIds.set(baseId, prevCount + 1);
+        uniqueId = prevCount === 0 ? baseId : `${baseId}-${prevCount + 1}`;
+        heading.id = uniqueId;
+        heading.dataset.headingSlug = slug;
+      }
       heading.dataset.headingLevel = String(level);
       heading.dataset.headingKey = `${headingIndex}:${slug || headingText}`;
       setSourceRange(heading, lineMap, i, i);
@@ -945,7 +990,8 @@ function renderBlocks(doc, container, lines, options, ctx, lineMap) {
       renderInline(doc, heading, headingText, ctx);
       ctx.headings.push({
         level,
-        id: slug,
+        id: uniqueId || slug,
+        slug,
         key: heading.dataset.headingKey,
         text: heading.textContent,
         line: lineMap ? lineMap[i] : i + 1,
@@ -975,6 +1021,16 @@ function renderBlocks(doc, container, lines, options, ctx, lineMap) {
         i++;
       }
 
+      if (depth >= MAX_BLOCK_DEPTH) {
+        const bq = doc.createElement("blockquote");
+        setSourceRange(bq, lineMap, quoteStart, i - 1);
+        const p = doc.createElement("p");
+        p.textContent = quoteLines.join("\n");
+        bq.appendChild(p);
+        container.appendChild(bq);
+        continue;
+      }
+
       const calloutMatch = quoteLines[0] && quoteLines[0].match(/^\[!([a-zA-Z0-9_-]+)\]([+-])?(?:\s+(.*))?$/);
       if (calloutMatch) {
         const rawType = calloutMatch[1].toLowerCase();
@@ -996,14 +1052,14 @@ function renderBlocks(doc, container, lines, options, ctx, lineMap) {
         if (quoteLines.length > 1) {
           const bodyEl = doc.createElement("div");
           bodyEl.className = "md-callout-body";
-          renderBlocks(doc, bodyEl, quoteLines.slice(1), options, ctx, lineMap ? quoteMap.slice(1) : null);
+          renderBlocks(doc, bodyEl, quoteLines.slice(1), options, ctx, lineMap ? quoteMap.slice(1) : null, depth + 1);
           box.appendChild(bodyEl);
         }
         container.appendChild(box);
       } else {
         const bq = doc.createElement("blockquote");
         setSourceRange(bq, lineMap, quoteStart, i - 1);
-        renderBlocks(doc, bq, quoteLines, options, ctx, lineMap ? quoteMap : null);
+        renderBlocks(doc, bq, quoteLines, options, ctx, lineMap ? quoteMap : null, depth + 1);
         container.appendChild(bq);
       }
       continue;
@@ -1156,6 +1212,7 @@ export function renderMarkdown(markdown, container, options = {}) {
   const { footnotes, bodyLines, lineMap } = extractFootnotes(body.split("\n"), lineOffset);
   const ctx = {
     headings: [],
+    usedHeadingIds: new Map(),
     tags: new Set(),
     footnotes,
     footnoteOrder: [],

@@ -539,19 +539,28 @@ export function renderKnowledgeGraph(container, rawGraph, options = {}) {
       allowedIds = new Set();
     } else {
       const depthLimit = Math.max(1, Math.min(3, Number(localDepth) || 1));
+      const adj = new Map();
+      for (const e of workingEdges) {
+        if (linkDirection !== "in" && allowedIds.has(e.target)) {
+          if (!adj.has(e.source)) adj.set(e.source, []);
+          adj.get(e.source).push(e.target);
+        }
+        if (linkDirection !== "out" && allowedIds.has(e.source)) {
+          if (!adj.has(e.target)) adj.set(e.target, []);
+          adj.get(e.target).push(e.source);
+        }
+      }
       const localSet = new Set([effectiveCenter]);
       let frontier = [effectiveCenter];
       for (let hop = 0; hop < depthLimit; hop++) {
         const nextFrontier = [];
         for (const cur of frontier) {
-          for (const e of workingEdges) {
-            if (linkDirection !== "in" && e.source === cur && allowedIds.has(e.target) && !localSet.has(e.target)) {
-              localSet.add(e.target);
-              nextFrontier.push(e.target);
-            }
-            if (linkDirection !== "out" && e.target === cur && allowedIds.has(e.source) && !localSet.has(e.source)) {
-              localSet.add(e.source);
-              nextFrontier.push(e.source);
+          const neighbors = adj.get(cur);
+          if (!neighbors) continue;
+          for (const nxt of neighbors) {
+            if (!localSet.has(nxt)) {
+              localSet.add(nxt);
+              nextFrontier.push(nxt);
             }
           }
         }
@@ -1141,14 +1150,22 @@ export function renderKnowledgeGraph(container, rawGraph, options = {}) {
       return;
     }
 
-    physicsEnergy = Math.max(0.18, physicsEnergy * 0.988);
+    const largeGraph = nodes.length > 180;
+    physicsEnergy = largeGraph
+      ? physicsEnergy * 0.96
+      : Math.max(0.005, physicsEnergy * 0.985);
 
+    let anyMoving = false;
     if (currentLayout === "force" && forceParams) {
       stepForcePhysics(nodes, edges, nodeMap, forceParams, t, physicsEnergy);
+      anyMoving = physicsEnergy > 0.02 || nodes.some((n) => n.dragging || Math.hypot(n.vx, n.vy) > 0.08);
     } else {
-      // Smooth glide + gentle ambient breathing around each node's home anchor (stays where dropped!)
+      // Smooth glide around each node's home anchor; settle to sleep once converged
       for (const n of nodes) {
-        if (n.dragging) continue;
+        if (n.dragging) {
+          anyMoving = true;
+          continue;
+        }
         if (n.gliding) {
           n.x += n.vx;
           n.y += n.vy;
@@ -1160,20 +1177,29 @@ export function renderKnowledgeGraph(container, rawGraph, options = {}) {
             n.gliding = false;
             n.vx = 0;
             n.vy = 0;
+          } else {
+            anyMoving = true;
           }
           continue;
         }
-        const floatX = Math.cos(t * n._freq + n._phase) * 2.1;
-        const floatY = Math.sin(t * n._freq * 0.85 + n._phase + 1.2) * 2.1;
-        n.vx = (n.vx + (n.homeX + floatX - n.x) * 0.08) * 0.82;
-        n.vy = (n.vy + (n.homeY + floatY - n.y) * 0.08) * 0.82;
-        n.x += n.vx;
-        n.y += n.vy;
+        if (!largeGraph && physicsEnergy > 0.02) {
+          const floatX = Math.cos(t * n._freq + n._phase) * 2.1 * Math.min(1, physicsEnergy * 4);
+          const floatY = Math.sin(t * n._freq * 0.85 + n._phase + 1.2) * 2.1 * Math.min(1, physicsEnergy * 4);
+          n.vx = (n.vx + (n.homeX + floatX - n.x) * 0.08) * 0.82;
+          n.vy = (n.vy + (n.homeY + floatY - n.y) * 0.08) * 0.82;
+          n.x += n.vx;
+          n.y += n.vy;
+          anyMoving = true;
+        }
       }
     }
 
     syncAllPositionsToDom();
-    rafId = requestAnimationFrame(tick);
+    if (anyMoving) {
+      rafId = requestAnimationFrame(tick);
+    } else {
+      rafId = 0;
+    }
   }
 
   function ensureLoopRunning() {
@@ -1240,7 +1266,7 @@ export function renderKnowledgeGraph(container, rawGraph, options = {}) {
 
   function setColorBy(nextColorBy) {
     currentColorBy = nextColorBy || "dir";
-    legend = assignGroupColors(nodes, currentColorBy);
+    legend = assignGroupColors(nodes, currentColorBy, isEn);
     activeHighlightGroup = null;
     for (const item of nodeEls.values()) {
       if (!item.node.isGhost && item.shape) {
@@ -1310,14 +1336,30 @@ export function renderKnowledgeGraph(container, rawGraph, options = {}) {
     ].join("\n");
     clone.insertBefore(styleNode, clone.firstChild);
 
-    let xml = new XMLSerializer().serializeToString(clone);
-    xml = xml
-      .replace(/var\(--paper\)/g, paper)
-      .replace(/var\(--muted\)/g, muted)
-      .replace(/var\(--accent\)/g, accent)
-      .replace(/var\(--danger\)/g, danger)
-      .replace(/var\(--ink\)/g, ink);
-    return xml;
+    const varMap = new Map([
+      ["var(--paper)", paper],
+      ["var(--muted)", muted],
+      ["var(--accent)", accent],
+      ["var(--danger)", danger],
+      ["var(--ink)", ink],
+    ]);
+    const replaceVars = (val) => {
+      let next = val;
+      for (const [token, resolved] of varMap.entries()) {
+        if (next.includes(token)) next = next.split(token).join(resolved);
+      }
+      return next;
+    };
+    const attrTargets = ["fill", "stroke", "style"];
+    for (const el of clone.querySelectorAll("*")) {
+      for (const attr of attrTargets) {
+        const val = el.getAttribute && el.getAttribute(attr);
+        if (val && val.includes("var(--")) {
+          el.setAttribute(attr, replaceVars(val));
+        }
+      }
+    }
+    return new XMLSerializer().serializeToString(clone);
   }
 
   fitToView();

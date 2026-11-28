@@ -25,10 +25,12 @@ export function parsePie(lines) {
     const sMatch = line.match(/^"([^"]+)"\s*:\s*([0-9]+(?:\.[0-9]+)?)$/);
     if (sMatch) {
       const value = Number.parseFloat(sMatch[2]);
-      if (value > 0) slices.push({ label: sMatch[1], value });
+      if (Number.isFinite(value) && value > 0) slices.push({ label: sMatch[1], value });
     }
   }
   if (slices.length === 0) return null;
+  const total = slices.reduce((sum, s) => sum + s.value, 0);
+  if (!Number.isFinite(total) || total <= 0) return null;
   return { type: "pie", title, slices };
 }
 

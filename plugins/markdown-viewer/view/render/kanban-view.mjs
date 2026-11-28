@@ -33,7 +33,7 @@ export function normalizeTaskStatus(task) {
 
 export function getEffectiveColor(task) {
   if (!task) return "";
-  if (task.color && COLOR_META[task.color]) return task.color;
+  if (task.color && Object.hasOwn(COLOR_META, task.color)) return task.color;
   if (task.priority === "high") return "red";
   if (task.priority === "medium") return "amber";
   if (task.priority === "low") return "blue";
@@ -254,8 +254,8 @@ export function buildKanbanMarkdownReport(tasks, { projectName = "", scope = "pr
       const mark = normalizeTaskStatus(t) === "done" ? "x" : " ";
       const tags = [];
       const st = normalizeTaskStatus(t);
-      if (columnBy !== "status" && STATUS_META[st]) tags.push(`[${STATUS_META[st].label}]`);
-      if (t.priority && PRIORITY_META[t.priority]) tags.push(PRIORITY_META[t.priority].short);
+      if (columnBy !== "status" && Object.hasOwn(STATUS_META, st)) tags.push(`[${STATUS_META[st].label}]`);
+      if (t.priority && Object.hasOwn(PRIORITY_META, t.priority)) tags.push(PRIORITY_META[t.priority].short);
       if (t.due) tags.push(`📅 ${t.due}`);
       if (t.assignee) tags.push(`@${t.assignee}`);
       if (t.group) tags.push(`group:${t.group}`);
@@ -443,13 +443,13 @@ export function renderKanbanBoard(containerEl, allTasks, options = {}) {
     const badges = doc.createElement("div");
     badges.className = "kanban-card-badges";
 
-    if (columnBy !== "status" && STATUS_META[st]) {
+    if (columnBy !== "status" && Object.hasOwn(STATUS_META, st)) {
       const stChip = doc.createElement("span");
       stChip.className = `task-chip ${STATUS_META[st].cls}`;
       stChip.textContent = `${STATUS_META[st].icon} ${STATUS_META[st].label}`;
       badges.appendChild(stChip);
     }
-    if (task.priority && PRIORITY_META[task.priority]) {
+    if (task.priority && Object.hasOwn(PRIORITY_META, task.priority)) {
       const pChip = doc.createElement("span");
       pChip.className = `task-chip ${PRIORITY_META[task.priority].cls}`;
       pChip.textContent = PRIORITY_META[task.priority].short;
@@ -498,7 +498,8 @@ export function renderKanbanBoard(containerEl, allTasks, options = {}) {
       track.className = "kanban-subtasks-track";
       const fill = doc.createElement("div");
       fill.className = "kanban-subtasks-fill";
-      fill.style.width = `${Math.round((task.subtasksDone / task.subtasksTotal) * 100)}%`;
+      const pct = Math.max(0, Math.min(100, Math.round((task.subtasksDone / task.subtasksTotal) * 100)));
+      fill.style.width = `${pct}%`;
       track.appendChild(fill);
       subWrap.appendChild(subLabel);
       subWrap.appendChild(track);

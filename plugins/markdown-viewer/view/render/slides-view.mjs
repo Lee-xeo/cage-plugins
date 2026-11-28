@@ -56,19 +56,117 @@ export function parseMarkdownSlides(markdownText) {
   }
   rawChunks.push(buf.join("\n"));
 
+function extractSlideNotesLinear(chunk) {
+  const notesList = [];
+  const outLines = [];
+  let activeFence = null;
+  const lines = String(chunk || "").split("\n");
+  let inNote = false;
+  let noteBuf = [];
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!inNote) {
+      if (!activeFence) {
+        const fm = trimmed.match(/^(`{3,}|~{3,})/);
+        if (fm) {
+          activeFence = { ch: fm[1][0], len: fm[1].length };
+          outLines.push(line);
+          continue;
+        }
+      } else {
+        if (trimmed.length >= activeFence.len && trimmed.split("").every((c) => c === activeFence.ch)) {
+          activeFence = null;
+        }
+        outLines.push(line);
+        continue;
+      }
+    }
+
+    if (activeFence) {
+      outLines.push(line);
+      continue;
+    }
+
+    if (inNote) {
+      const endIdx = line.indexOf("-->");
+      if (endIdx !== -1) {
+        noteBuf.push(line.slice(0, endIdx));
+        const t = noteBuf.join("\n").trim();
+        if (t) notesList.push(t);
+        inNote = false;
+        noteBuf = [];
+        const rest = line.slice(endIdx + 3);
+        if (rest) outLines.push(rest);
+      } else {
+        noteBuf.push(line);
+      }
+      continue;
+    }
+
+    // Linear scan on non-fence line for <!-- note: ... -->
+    let cursor = 0;
+    let built = "";
+    while (cursor < line.length) {
+      const openIdx = line.indexOf("<!--", cursor);
+      if (openIdx === -1) {
+        built += line.slice(cursor);
+        break;
+      }
+      const afterOpen = line.slice(openIdx + 4);
+      const noteHeader = afterOpen.match(/^\s*notes?\s*:\s*/i);
+      if (!noteHeader) {
+        built += line.slice(cursor, openIdx + 4);
+        cursor = openIdx + 4;
+        continue;
+      }
+      built += line.slice(cursor, openIdx);
+      const bodyStart = openIdx + 4 + noteHeader[0].length;
+      const closeIdx = line.indexOf("-->", bodyStart);
+      if (closeIdx !== -1) {
+        const t = line.slice(bodyStart, closeIdx).trim();
+        if (t) notesList.push(t);
+        cursor = closeIdx + 3;
+      } else {
+        inNote = true;
+        noteBuf = [line.slice(bodyStart)];
+        cursor = line.length;
+      }
+    }
+    if (!inNote || built.trim()) {
+      outLines.push(built);
+    }
+  }
+  if (inNote && noteBuf.length > 0) {
+    // Unclosed comment: keep original text instead of dropping or backtracking
+    outLines.push("<!-- note: " + noteBuf.join("\n"));
+  }
+  return { cleaned: outLines.join("\n").trim(), notesList };
+}
+
+function extractFirstSlideHeading(cleaned) {
+  for (const ln of cleaned.split("\n")) {
+    const m = ln.match(/^\s{0,3}#{1,3}[ \t]+(.+)$/);
+    if (!m) continue;
+    let raw = m[1].trimEnd();
+    let end = raw.length;
+    while (end > 0 && raw[end - 1] === "#") end--;
+    if (end < raw.length && (end === 0 || /\s/.test(raw[end - 1]))) {
+      raw = raw.slice(0, end).trimEnd();
+    }
+    const title = raw.trim();
+    if (title) return title;
+  }
+  return "";
+}
+
   const slides = [];
-  rawChunks.forEach((chunk, idx) => {
-    const notesList = [];
-    const cleaned = chunk.replace(/<!--\s*notes?\s*:\s*([\s\S]*?)-->/gi, (_m, noteBody) => {
-      const t = String(noteBody || "").trim();
-      if (t) notesList.push(t);
-      return "";
-    }).trim();
+  rawChunks.forEach((chunk) => {
+    const { cleaned, notesList } = extractSlideNotesLinear(chunk);
 
     if (!cleaned && rawChunks.length > 1) return;
 
-    const hMatch = cleaned.match(/^\s{0,3}#{1,3}\s+(.+?)\s*#*\s*$/m);
-    const title = hMatch ? hMatch[1].trim() : `幻灯片 ${slides.length + 1}`;
+    const title = extractFirstSlideHeading(cleaned) || `幻灯片 ${slides.length + 1}`;
     slides.push({
       index: slides.length + 1,
       title,
@@ -98,6 +196,10 @@ export function parseMarkdownSlides(markdownText) {
  */
 export function renderSlidesDeck(containerEl, markdownText, options = {}) {
   const doc = options.document || globalThis.document;
+  if (typeof containerEl._slidesCleanup === "function") {
+    containerEl._slidesCleanup();
+    containerEl._slidesCleanup = null;
+  }
   const parsed = parseMarkdownSlides(markdownText);
   const slides = parsed.slides;
 
@@ -244,6 +346,7 @@ export function renderSlidesDeck(containerEl, markdownText, options = {}) {
       document: doc,
       onCopy: options.onCopy,
       onAssetMount: options.onAssetMount,
+      onDataview: options.onDataview,
     });
     frame.appendChild(bodyEl);
     stageWrap.appendChild(frame);
@@ -287,6 +390,11 @@ export function renderSlidesDeck(containerEl, markdownText, options = {}) {
   });
 
   const onKeyDown = (event) => {
+    const tgt = event.target;
+    const tag = tgt && tgt.tagName ? String(tgt.tagName).toLowerCase() : "";
+    if (tag === "input" || tag === "textarea" || tag === "select" || (tgt && tgt.isContentEditable)) {
+      if (event.key !== "Escape") return;
+    }
     if (event.key === "ArrowRight" || event.key === "PageDown" || event.key === " ") {
       event.preventDefault();
       overviewMode = false;
@@ -310,15 +418,21 @@ export function renderSlidesDeck(containerEl, markdownText, options = {}) {
     globalThis.addEventListener("keydown", onKeyDown);
   }
 
+  const destroy = () => {
+    if (options.bindKeyboard !== false && typeof globalThis.removeEventListener === "function") {
+      globalThis.removeEventListener("keydown", onKeyDown);
+    }
+    if (containerEl._slidesCleanup === destroy) {
+      containerEl._slidesCleanup = null;
+    }
+  };
+  containerEl._slidesCleanup = destroy;
+
   draw();
   return {
     total: slides.length,
     getCurrentIndex: () => currentIdx,
     step,
-    destroy: () => {
-      if (options.bindKeyboard !== false && typeof globalThis.removeEventListener === "function") {
-        globalThis.removeEventListener("keydown", onKeyDown);
-      }
-    },
+    destroy,
   };
 }

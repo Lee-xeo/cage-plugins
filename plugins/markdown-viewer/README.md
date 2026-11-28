@@ -27,8 +27,9 @@
 - `read_markdown_file` / `save_markdown_file`：按安全路径读写 UTF-8 Markdown 文件（上限 512 KiB，支持 ETag 乐观锁与冲突检测）。
 - `read_markdown_asset`：安全读取文档引用的项目内相对图片资源（上限 4 MiB，离线 Data URL 预览）。
 - `save_markdown_asset`：保存粘贴或拖拽的图片至文档 `assets/` 目录（上限 512 KiB，适配宿主单次请求 1 MiB 限制）。
-- `save_exported_file`：将导出的独立 HTML 或知识图谱 SVG 安全写入项目 `exports/` 目录（上限 512 KiB）。
-- `search_markdown_files`：基于内存增量索引的全文检索引擎（支持多词、引号短语、排除词、行内操作词、正则、上下文与相关性分组）。
+- `save_exported_file`：将导出的独立 HTML 或知识图谱 SVG 安全写入项目根目录内指定 `.html`/`.svg` 路径（前端默认写入 `exports/` 目录，上限 512 KiB）。
+- `search_markdown_files` / `replace_in_markdown_files`：基于内存增量索引的全文检索引擎与范围一致的批量替换（支持多词、引号短语、排除词、行内操作词、正则、上下文与 ETag 乐观锁）。
+- `rename_markdown_file`：原子重命名或跨工作区移动 Markdown 文件，并同步更新项目内 `[[双向链接]]` 与相对 Markdown 链接。
 - `get_backlinks` / `inspect_project_links` / `get_project_graph`：反向链接定位、断链与重名巡检、知识图谱节点与边构建。
 - `list_project_tags` / `list_project_tasks` / `toggle_markdown_task` / `update_markdown_task_meta`：标签聚合、跨文件待办汇总、安全勾选与状态/优先级/时间/分配人/分组/颜色元数据原子回写。
 

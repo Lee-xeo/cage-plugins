@@ -177,9 +177,19 @@ export function createFindBar({
     if (replaceToggleBtn) replaceToggleBtn.classList.toggle("active", replaceOpen);
   }
 
-  function open(initialQuery = "", preferNearEl = null, showReplace = false) {
+  function open(initialQuery = "", preferNearEl = null, showReplaceOrOpts = false) {
     barEl.hidden = false;
     if (initialQuery) inputEl.value = initialQuery;
+    let showReplace = false;
+    if (showReplaceOrOpts && typeof showReplaceOrOpts === "object") {
+      showReplace = Boolean(showReplaceOrOpts.showReplace);
+      if (typeof showReplaceOrOpts.caseSensitive === "boolean") {
+        caseSensitive = showReplaceOrOpts.caseSensitive;
+        if (caseBtn) caseBtn.classList.toggle("active", caseSensitive);
+      }
+    } else {
+      showReplace = Boolean(showReplaceOrOpts);
+    }
     setReplaceOpen(showReplace);
     run(preferNearEl);
     inputEl.focus();
@@ -195,6 +205,12 @@ export function createFindBar({
     updateCount();
   }
 
+  function getFrontmatterEndOffset(source) {
+    if (!source.startsWith("---\n") && !source.startsWith("---\r\n")) return 0;
+    const m = source.match(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/);
+    return m ? m[0].length : 0;
+  }
+
   function performReplace(replaceAll) {
     if (typeof isReadOnly === "function" && isReadOnly()) return;
     if (typeof getSourceText !== "function" || typeof onReplaceText !== "function") return;
@@ -205,21 +221,60 @@ export function createFindBar({
     const flags = caseSensitive ? "g" : "gi";
     const re = new RegExp(escapeRegExp(query), flags);
 
+    const prevIdx = Math.max(0, activeIndex);
     let nextText = source;
     if (replaceAll) {
       nextText = source.replace(re, () => replacement);
     } else {
-      const targetIdx = Math.max(0, activeIndex);
-      let seen = 0;
-      nextText = source.replace(re, (m) => {
-        const out = seen === targetIdx ? replacement : m;
-        seen++;
-        return out;
-      });
+      // Skip YAML frontmatter and prefer replacing on the active DOM hit's source line if available
+      const fmOffset = getFrontmatterEndOffset(source);
+      const activeHitEl = hits[prevIdx];
+      const sourceBlock = activeHitEl && activeHitEl.closest ? activeHitEl.closest("[data-source-line]") : null;
+      const lineStartNum = sourceBlock ? Number.parseInt(sourceBlock.dataset.sourceLine, 10) : 0;
+      const lineEndNum = sourceBlock ? Number.parseInt(sourceBlock.dataset.sourceEndLine || sourceBlock.dataset.sourceLine, 10) : 0;
+
+      let replaced = false;
+      if (lineStartNum > 0) {
+        const lines = source.split("\n");
+        const startIdx = Math.max(0, lineStartNum - 1);
+        const endIdx = Math.min(lines.length - 1, Math.max(startIdx, lineEndNum - 1));
+        // Determine which occurrence within the block corresponds to activeHitEl
+        let occurrenceInBlock = 0;
+        for (let k = 0; k < prevIdx; k++) {
+          if (hits[k] && sourceBlock.contains(hits[k])) occurrenceInBlock++;
+        }
+        let blockSeen = 0;
+        for (let li = startIdx; li <= endIdx && !replaced; li++) {
+          lines[li] = lines[li].replace(re, (m) => {
+            if (!replaced && blockSeen === occurrenceInBlock) {
+              replaced = true;
+              blockSeen++;
+              return replacement;
+            }
+            blockSeen++;
+            return m;
+          });
+        }
+        if (replaced) nextText = lines.join("\n");
+      }
+
+      if (!replaced) {
+        const head = source.slice(0, fmOffset);
+        const body = source.slice(fmOffset);
+        let seen = 0;
+        const bodyReplaced = body.replace(re, (m) => {
+          const out = seen === prevIdx ? replacement : m;
+          seen++;
+          return out;
+        });
+        nextText = head + bodyReplaced;
+      }
     }
     if (nextText !== source) {
       onReplaceText(nextText);
-      run();
+      if (hits.length > 0) {
+        focusHit(Math.min(prevIdx, hits.length - 1));
+      }
     }
   }
 

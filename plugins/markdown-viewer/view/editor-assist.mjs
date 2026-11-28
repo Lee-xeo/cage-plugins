@@ -433,16 +433,43 @@ export function attachEditorAssist({
     popupEl.style.left = `${Math.round(estLeft)}px`;
   }
 
+  function replaceTextareaRange(start, end, replacement, nextSelStart, nextSelEnd) {
+    textarea.focus();
+    textarea.setSelectionRange(start, end);
+    let inserted = false;
+    try {
+      if (typeof document !== "undefined" && typeof document.execCommand === "function") {
+        inserted = document.execCommand("insertText", false, replacement);
+      }
+    } catch {
+      inserted = false;
+    }
+    if (!inserted) {
+      const val = textarea.value;
+      textarea.value = val.slice(0, start) + replacement + val.slice(end);
+    }
+    textarea.setSelectionRange(nextSelStart, nextSelEnd);
+  }
+
   function applyCandidate(item) {
     if (!triggerRange) return;
     const val = textarea.value;
     const before = val.slice(0, triggerRange.start);
-    const after = val.slice(triggerRange.end);
+    let after = val.slice(triggerRange.end);
     const insertText = item.insert;
-    textarea.value = before + insertText + after;
+    let replaceEnd = triggerRange.end;
+    // Swallow auto-paired closing delimiters right after the caret to avoid doubling (e.g. [[note]]]] or ```\n````)
+    if (insertText.endsWith("]]") && after.startsWith("]]")) {
+      replaceEnd += 2;
+    } else if (insertText.endsWith("]") && after.startsWith("]")) {
+      replaceEnd += 1;
+    } else if (insertText.endsWith("```") && after.startsWith("`")) {
+      let tickRun = 0;
+      while (tickRun < 3 && after[tickRun] === "`") tickRun++;
+      replaceEnd += tickRun;
+    }
     const caret = Math.max(0, before.length + insertText.length - (item.cursorBack || 0));
-    textarea.focus();
-    textarea.setSelectionRange(caret, caret);
+    replaceTextareaRange(triggerRange.start, replaceEnd, insertText, caret, caret);
     hidePopup();
     if (typeof onChanged === "function") onChanged();
   }
@@ -506,8 +533,13 @@ export function attachEditorAssist({
     const end = textarea.selectionEnd;
     const value = textarea.value;
     const selected = value.slice(start, end) || placeholder;
-    textarea.value = value.slice(0, start) + before + selected + after + value.slice(end);
-    textarea.setSelectionRange(start + before.length, start + before.length + selected.length);
+    replaceTextareaRange(
+      start,
+      end,
+      before + selected + after,
+      start + before.length,
+      start + before.length + selected.length,
+    );
     if (typeof onChanged === "function") onChanged();
   }
 
@@ -515,7 +547,7 @@ export function attachEditorAssist({
     const val = textarea.value;
     const start = textarea.selectionStart;
     const end = textarea.selectionEnd;
-    const blockStart = val.lastIndexOf("\n", Math.max(0, start - 1)) + 1;
+    const blockStart = start === 0 ? 0 : val.lastIndexOf("\n", start - 1) + 1;
     let blockEnd = val.indexOf("\n", end);
     if (blockEnd === -1) blockEnd = val.length;
     return { val, start, end, blockStart, blockEnd };
@@ -719,15 +751,20 @@ export function attachEditorAssist({
       const start = textarea.selectionStart;
       const end = textarea.selectionEnd;
       const val = textarea.value;
-      const lineStart = val.lastIndexOf("\n", start - 1) + 1;
+      const lineStart = start === 0 ? 0 : val.lastIndexOf("\n", start - 1) + 1;
       const block = val.slice(lineStart, end);
       const lines = block.split("\n");
       const nextLines = event.shiftKey
         ? lines.map((l) => (l.startsWith("  ") ? l.slice(2) : l.replace(/^\t/, "")))
         : lines.map((l) => "  " + l);
       const replaced = nextLines.join("\n");
-      textarea.value = val.slice(0, lineStart) + replaced + val.slice(end);
-      textarea.setSelectionRange(lineStart, lineStart + replaced.length);
+      if (start === end) {
+        const delta = replaced.length - block.length;
+        const nextPos = Math.max(lineStart, start + delta);
+        replaceTextareaRange(lineStart, end, replaced, nextPos, nextPos);
+      } else {
+        replaceTextareaRange(lineStart, end, replaced, lineStart, lineStart + replaced.length);
+      }
       if (typeof onChanged === "function") onChanged();
       return;
     }
@@ -737,7 +774,7 @@ export function attachEditorAssist({
       const pos = textarea.selectionStart;
       if (pos !== textarea.selectionEnd) return;
       const val = textarea.value;
-      const lineStart = val.lastIndexOf("\n", pos - 1) + 1;
+      const lineStart = pos === 0 ? 0 : val.lastIndexOf("\n", pos - 1) + 1;
       const currentLine = val.slice(lineStart, pos);
       const m = currentLine.match(LIST_CONTINUATION_RE);
       if (!m) return;

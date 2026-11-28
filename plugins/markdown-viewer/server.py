@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import base64
+import csv
 import errno
 import hashlib
 import json
+import lzma
 import os
 import pathlib
 import posixpath
@@ -15,8 +17,12 @@ import tempfile
 import zlib
 
 from index_engine import (
+    FENCE_RE,
+    INLINE_CODE_RE,
     ProjectIndex,
+    _strip_leading_dot_slash,
     build_project_graph,
+    compile_search_pattern,
     filter_entries_by_scope,
     format_task_metadata,
     inspect_links,
@@ -51,9 +57,18 @@ MAX_PATH_ARG_BYTES = 1024
 MAX_SEARCH_MATCHES = 200
 MOUNTINFO_PATH = pathlib.Path("/proc/self/mountinfo")
 WIKILINK_RE = re.compile(r"\[\[([^\[\]]+)\]\]")
-MD_LINK_RE = re.compile(r"\[[^\]]*\]\(([^)\s]+)(?:\s+[\"'][^\"']*[\"'])?\)")
+MD_LINK_RE = re.compile(r"\[[^\[\]\n]*\]\(([^)\s]+)(?:\s+[\"'][^\"']*[\"'])?\)")
+MD_LINK_REPLACE_RE = re.compile(r"(!?\[[^\[\]\n]*\]\()([^)\s]+)((?:\s+[\"'][^\"']*[\"'])?\))")
 
 TOOLS = json.loads(pathlib.Path(__file__).with_name("tools.json").read_text(encoding="utf-8"))
+
+
+def _split_line_ending(raw_line: str) -> tuple[str, str]:
+    if raw_line.endswith("\r\n"):
+        return raw_line[:-2], "\r\n"
+    if raw_line and raw_line[-1] in ("\n", "\r", "\u2028", "\u2029", "\x85"):
+        return raw_line[:-1], raw_line[-1]
+    return raw_line, ""
 
 
 def _compute_etag(raw: bytes) -> str:
@@ -111,6 +126,7 @@ def _resolve_markdown_path(
     rel_path: str,
     must_exist: bool = True,
     allowed_exts: set[str] | None = None,
+    reject_symlink: bool = False,
 ) -> tuple[str, str, str]:
     exts = allowed_exts if allowed_exts is not None else MARKDOWN_EXTENSIONS
     root_real = os.path.realpath(root_dir)
@@ -136,6 +152,12 @@ def _resolve_markdown_path(
         raise ValueError("Unsupported document file extension.")
 
     joined = os.path.join(root_real, *posix_path.parts)
+    if reject_symlink:
+        probe = root_real
+        for part in posix_path.parts:
+            probe = os.path.join(probe, part)
+            if os.path.islink(probe):
+                raise ValueError("Target path cannot be a symbolic link.")
     if os.path.islink(joined):
         target_real = os.path.realpath(joined)
         if not _is_within_root(root_real, target_real):
@@ -212,9 +234,16 @@ def _resolve_scoped_markdown_path(
     scope: str = "project",
     must_exist: bool = True,
     allowed_exts: set[str] | None = None,
+    reject_symlink: bool = False,
 ) -> tuple[str, str, str]:
     if scope != "all":
-        return _resolve_markdown_path(root_dir, rel_path, must_exist=must_exist, allowed_exts=allowed_exts)
+        return _resolve_markdown_path(
+            root_dir,
+            rel_path,
+            must_exist=must_exist,
+            allowed_exts=allowed_exts,
+            reject_symlink=reject_symlink,
+        )
 
     if not isinstance(rel_path, str) or "/" not in rel_path:
         raise ValueError("Cross-workspace path must be formatted as '<workspace>/<relative-path>'.")
@@ -223,7 +252,11 @@ def _resolve_scoped_markdown_path(
     if ws_name not in workspaces:
         raise ValueError(f"Workspace '{ws_name}' is not in the authorized workspace list.")
     ws_real, target_real, inner_norm = _resolve_markdown_path(
-        workspaces[ws_name], inner_rel, must_exist=must_exist, allowed_exts=allowed_exts
+        workspaces[ws_name],
+        inner_rel,
+        must_exist=must_exist,
+        allowed_exts=allowed_exts,
+        reject_symlink=reject_symlink,
     )
     return ws_real, target_real, f"{ws_name}/{inner_norm}"
 
@@ -378,6 +411,10 @@ def search_markdown_files(
         limit = 80
     if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
         raise ValueError("Parameter 'limit' must be a positive integer.")
+    if tags is not None and not isinstance(tags, list):
+        raise ValueError("Parameter 'tags' must be a list of tag strings.")
+    if path_prefix is not None and not isinstance(path_prefix, str):
+        raise ValueError("Parameter 'pathPrefix' must be a string.")
     limit = min(limit, MAX_SEARCH_MATCHES)
 
     entries = _refresh_scoped_entries(root_dir, scope=scope)
@@ -389,7 +426,7 @@ def search_markdown_files(
         case_sensitive=bool(case_sensitive),
         whole_word=bool(whole_word),
         regex=bool(regex),
-        path_prefix=str(path_prefix or ""),
+        path_prefix=path_prefix or "",
         sort_by=str(sort_by or "relevance"),
         include_context=bool(include_context),
     )
@@ -404,7 +441,11 @@ def _strip_ext(posix_path: str) -> str:
 
 def get_backlinks(root_dir: str, rel_path: str, scope: str = "project") -> dict:
     _, _, target_norm = _resolve_scoped_markdown_path(root_dir, rel_path, scope=scope, must_exist=True)
+    target_ws, target_inner = _split_scoped_norm(target_norm, scope)
+    target_norm_low = target_norm.lower()
     target_no_ext = _strip_ext(target_norm).lower()
+    target_inner_low = target_inner.lower()
+    target_inner_no_ext = _strip_ext(target_inner).lower()
     target_stem = pathlib.PurePosixPath(target_no_ext).name.lower()
     target_name = pathlib.PurePosixPath(target_norm).name.lower()
     entries = _refresh_scoped_entries(root_dir, scope=scope)
@@ -413,40 +454,74 @@ def get_backlinks(root_dir: str, rel_path: str, scope: str = "project") -> dict:
     for src_path in sorted(entries.keys()):
         if src_path == target_norm:
             continue
-        src_dir = pathlib.PurePosixPath(src_path).parent
-        for lineno, line in enumerate(entries[src_path].get("lines", []), start=1):
-            matched_kind = None
-            matched_text = ""
-            for raw_wiki in WIKILINK_RE.findall(line):
-                target_part = raw_wiki.split("|", 1)[0].split("#", 1)[0].strip().replace("\\", "/")
-                if not target_part:
-                    continue
-                norm_wiki = _strip_ext(target_part.lstrip("./")).lower()
-                if norm_wiki in (target_no_ext, target_stem) or target_part.lower() == target_name:
-                    matched_kind = "wikilink"
-                    matched_text = f"[[{raw_wiki}]]"
-                    break
-            if not matched_kind:
-                for raw_href in MD_LINK_RE.findall(line):
-                    href = raw_href.split("#", 1)[0].split("?", 1)[0].strip()
-                    if not href or re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*:", href):
-                        continue
-                    resolved = os.path.normpath(os.path.join(str(src_dir), href)).replace("\\", "/")
-                    if resolved == target_norm:
-                        matched_kind = "markdown"
-                        matched_text = raw_href
-                        break
-            if matched_kind:
+        entry = entries[src_path]
+        src_ws = str(entry.get("workspace") or "")
+        src_dir = pathlib.PurePosixPath(src_path).parent.as_posix()
+        lines = entry.get("lines", [])
+        seen_lines: set[int] = set()
+
+        for wl in entry.get("wikilinks", []):
+            lineno = wl["line"]
+            if lineno in seen_lines:
+                continue
+            target_part = wl["target"].strip().replace("\\", "/")
+            if not target_part:
+                continue
+            matched = False
+            if target_part.startswith("./") or target_part.startswith("../"):
+                rel_base = src_dir if src_dir not in ("", ".") else ""
+                rel_joined = (
+                    os.path.normpath(os.path.join(rel_base, target_part)).replace("\\", "/")
+                    if rel_base
+                    else os.path.normpath(target_part).replace("\\", "/")
+                )
+                rel_low = rel_joined.lower()
+                if rel_low == target_norm_low or _strip_ext(rel_low) == target_no_ext:
+                    matched = True
+            else:
+                clean = target_part.lstrip("/").lower()
+                clean_no_ext = _strip_ext(clean)
+                if clean == target_norm_low or clean_no_ext == target_no_ext:
+                    matched = True
+                elif scope == "all" and src_ws and src_ws == target_ws and (
+                    clean == target_inner_low or clean_no_ext == target_inner_no_ext
+                ):
+                    matched = True
+                elif "/" not in clean and (clean_no_ext == target_stem or clean == target_name):
+                    matched = True
+
+            if matched:
+                seen_lines.add(lineno)
+                snippet = lines[lineno - 1].strip()[:160] if 1 <= lineno <= len(lines) else ""
                 backlinks.append({
                     "path": src_path,
                     "line": lineno,
-                    "kind": matched_kind,
-                    "linkText": matched_text,
-                    "snippet": line.strip()[:160],
+                    "kind": "wikilink",
+                    "linkText": f"[[{wl['raw']}]]",
+                    "snippet": snippet,
                 })
                 if len(backlinks) >= MAX_SEARCH_MATCHES:
                     return {"target": target_norm, "backlinks": backlinks}
 
+        for ml in entry.get("mdLinks", []):
+            lineno = ml["line"]
+            if lineno in seen_lines:
+                continue
+            resolved = os.path.normpath(os.path.join(src_dir, ml["href"])).replace("\\", "/")
+            if resolved == target_norm:
+                seen_lines.add(lineno)
+                snippet = lines[lineno - 1].strip()[:160] if 1 <= lineno <= len(lines) else ""
+                backlinks.append({
+                    "path": src_path,
+                    "line": lineno,
+                    "kind": "markdown",
+                    "linkText": ml["raw"],
+                    "snippet": snippet,
+                })
+                if len(backlinks) >= MAX_SEARCH_MATCHES:
+                    return {"target": target_norm, "backlinks": backlinks}
+
+    backlinks.sort(key=lambda item: (item["path"], item["line"]))
     return {"target": target_norm, "backlinks": backlinks}
 
 
@@ -482,20 +557,25 @@ def save_markdown_file(
     if not os.path.isdir(parent_dir) or not _is_within_root(root_real, os.path.realpath(parent_dir)):
         raise ValueError("Target parent directory does not exist inside the project root.")
 
-    if expected_etag and not force and os.path.isfile(target_real):
+    if not force and os.path.isfile(target_real):
         st = os.stat(target_real)
-        with open(target_real, "rb") as handle:
-            disk_raw = handle.read(MAX_READ_BYTES + 1)
-        disk_etag = _compute_etag(disk_raw[:MAX_READ_BYTES] if len(disk_raw) > MAX_READ_BYTES else disk_raw)
-        if disk_etag != expected_etag:
-            return {
-                "path": normalized,
-                "saved": False,
-                "conflict": True,
-                "diskEtag": disk_etag,
-                "diskMtimeNs": st.st_mtime_ns,
-                "diskBytes": st.st_size,
-            }
+        if st.st_size > MAX_READ_BYTES:
+            raise ValueError("Cannot overwrite files larger than 512 KiB without force=true.")
+        if expected_etag:
+            with open(target_real, "rb") as handle:
+                disk_raw = handle.read(MAX_READ_BYTES + 1)
+            if len(disk_raw) > MAX_READ_BYTES:
+                raise ValueError("Cannot overwrite files larger than 512 KiB without force=true.")
+            disk_etag = _compute_etag(disk_raw)
+            if disk_etag != expected_etag:
+                return {
+                    "path": normalized,
+                    "saved": False,
+                    "conflict": True,
+                    "diskEtag": disk_etag,
+                    "diskMtimeNs": st.st_mtime_ns,
+                    "diskBytes": st.st_size,
+                }
 
     fd, tmp_path = tempfile.mkstemp(prefix=".mdsave-", dir=parent_dir)
     try:
@@ -512,6 +592,7 @@ def save_markdown_file(
                 pass
         raise
 
+    _INDEX.invalidate()
     st = os.stat(target_real)
     return {
         "path": normalized,
@@ -524,7 +605,8 @@ def save_markdown_file(
 
 
 def read_markdown_asset(root_dir: str, doc_path: str, asset_href: str, scope: str = "project") -> dict:
-    root_real, doc_real, _ = _resolve_scoped_markdown_path(root_dir, doc_path, scope=scope, must_exist=True)
+    root_real, doc_real, doc_norm = _resolve_scoped_markdown_path(root_dir, doc_path, scope=scope, must_exist=True)
+    doc_ws, _ = _split_scoped_norm(doc_norm, scope)
 
     if not isinstance(asset_href, str) or not asset_href.strip():
         raise ValueError("Parameter 'assetHref' must be a non-empty string.")
@@ -564,6 +646,8 @@ def read_markdown_asset(root_dir: str, doc_path: str, asset_href: str, scope: st
     normalized = pathlib.PurePosixPath(
         *pathlib.Path(os.path.relpath(target_real, root_real)).parts
     ).as_posix()
+    if scope == "all" and doc_ws:
+        normalized = f"{doc_ws}/{normalized}"
 
     return {
         "resolvedPath": normalized,
@@ -588,6 +672,10 @@ def list_project_tasks(
 ) -> dict:
     if status not in ("all", "open", "done"):
         status = "all"
+    if path_prefix is None:
+        path_prefix = ""
+    if not isinstance(path_prefix, str):
+        raise ValueError("Parameter 'pathPrefix' must be a string.")
     entries = _refresh_scoped_entries(root_dir, scope=scope)
     return summarize_tasks(entries, status=status, path_prefix=path_prefix, limit=limit)
 
@@ -630,8 +718,7 @@ def toggle_markdown_task(
         raise ValueError(f"Line {line} is out of range.")
 
     raw_line = lines[line - 1]
-    line_ending = "\r\n" if raw_line.endswith("\r\n") else ("\n" if raw_line.endswith("\n") else "")
-    body = raw_line[: len(raw_line) - len(line_ending)]
+    body, line_ending = _split_line_ending(raw_line)
     m = TASK_TOGGLE_RE.match(body)
     if not m:
         raise ValueError(f"Line {line} is not a Markdown task item.")
@@ -656,6 +743,7 @@ def toggle_markdown_task(
                 pass
         raise
 
+    _INDEX.invalidate()
     return {
         "path": normalized,
         "line": line,
@@ -678,14 +766,14 @@ def update_markdown_task_meta(
     rel_path: str,
     line: int,
     expected_etag: str,
-    priority: str = "",
-    due: str = "",
-    assignee: str = "",
-    group: str = "",
-    color: str = "",
-    status: str = "",
+    priority: str | None = None,
+    due: str | None = None,
+    assignee: str | None = None,
+    group: str | None = None,
+    color: str | None = None,
+    status: str | None = None,
     checked: bool | None = None,
-    clean_text: str = "",
+    clean_text: str | None = None,
     scope: str = "project",
 ) -> dict:
     _, target_real, normalized = _resolve_scoped_markdown_path(root_dir, rel_path, scope=scope, must_exist=True)
@@ -717,22 +805,30 @@ def update_markdown_task_meta(
         raise ValueError(f"Line {line} is out of range.")
 
     raw_line = lines[line - 1]
-    line_ending = "\r\n" if raw_line.endswith("\r\n") else ("\n" if raw_line.endswith("\n") else "")
-    body = raw_line[: len(raw_line) - len(line_ending)]
+    body, line_ending = _split_line_ending(raw_line)
     m = re.match(r"^(\s*(?:[-*+]|\d{1,9}[.)])\s+\[)([ xX])(\]\s*)(.*)$", body)
     if not m:
         raise ValueError(f"Line {line} is not a Markdown task item.")
 
     orig_checked = m.group(2).lower() == "x"
-    norm_status = str(status or "").strip().lower()
-    if norm_status == "done":
-        next_checked = True
-    elif norm_status in ("todo", "doing", "review"):
-        next_checked = False
-    elif checked is not None:
-        next_checked = bool(checked)
+    if status is not None:
+        norm_status = str(status).strip().lower()
+        if norm_status == "done":
+            next_checked = True
+        elif norm_status in ("todo", "doing", "review"):
+            next_checked = False
+        elif checked is not None:
+            next_checked = bool(checked)
+        else:
+            next_checked = orig_checked
+        eff_status: str | None = "" if next_checked else norm_status
     else:
-        next_checked = orig_checked
+        if checked is not None:
+            next_checked = bool(checked)
+            eff_status = "" if next_checked else None
+        else:
+            next_checked = orig_checked
+            eff_status = "" if next_checked else None
 
     mark = "x" if next_checked else " "
     rewritten_text = format_task_metadata(
@@ -742,11 +838,15 @@ def update_markdown_task_meta(
         assignee=assignee,
         group=group,
         color=color,
-        status="" if next_checked else norm_status,
+        status=eff_status,
         clean_text=clean_text,
     )
     lines[line - 1] = f"{m.group(1)}{mark}{m.group(3)}{rewritten_text}{line_ending}"
     updated = "".join(lines).encode("utf-8")
+    if len(updated) > MAX_READ_BYTES:
+        raise ValueError("Updated file content exceeds maximum size of 512 KiB.")
+    if b"\x00" in updated:
+        raise ValueError("Updated content contains invalid NUL bytes.")
 
     parent_dir = os.path.dirname(target_real)
     fd, tmp_path = tempfile.mkstemp(prefix=".mdtaskmeta-", dir=parent_dir)
@@ -764,6 +864,7 @@ def update_markdown_task_meta(
                 pass
         raise
 
+    _INDEX.invalidate()
     parsed = parse_task_metadata(rewritten_text, checked=next_checked)
     return {
         "path": normalized,
@@ -831,6 +932,52 @@ def _ensure_safe_parent_dir(root_real: str, parent_dir: str, label: str = "Targe
     return parent_real
 
 
+def _rewrite_links_outside_code(text: str, wiki_replacer, md_replacer) -> str:
+    """Apply wikilink and relative Markdown link replacers while skipping fenced code blocks and inline code."""
+    lines = text.splitlines(keepends=True)
+    out: list[str] = []
+    fence_char = ""
+    fence_len = 0
+
+    for line in lines:
+        fence_match = FENCE_RE.match(line)
+        if fence_match:
+            marker = fence_match.group(1)
+            if not fence_char:
+                fence_char = marker[0]
+                fence_len = len(marker)
+                out.append(line)
+                continue
+            if marker[0] == fence_char and len(marker) >= fence_len and line.strip() == marker:
+                fence_char = ""
+                fence_len = 0
+                out.append(line)
+                continue
+        if fence_char:
+            out.append(line)
+            continue
+
+        # Split around inline code spans so code spans are preserved verbatim
+        parts: list[str] = []
+        last_end = 0
+        for code_m in INLINE_CODE_RE.finditer(line):
+            seg = line[last_end : code_m.start()]
+            if seg:
+                seg = WIKILINK_RE.sub(wiki_replacer, seg)
+                seg = MD_LINK_REPLACE_RE.sub(md_replacer, seg)
+                parts.append(seg)
+            parts.append(code_m.group(0))
+            last_end = code_m.end()
+        tail = line[last_end:]
+        if tail:
+            tail = WIKILINK_RE.sub(wiki_replacer, tail)
+            tail = MD_LINK_REPLACE_RE.sub(md_replacer, tail)
+            parts.append(tail)
+        out.append("".join(parts))
+
+    return "".join(out)
+
+
 def rename_markdown_file(
     root_dir: str,
     old_path: str,
@@ -838,12 +985,16 @@ def rename_markdown_file(
     update_links: bool = True,
     scope: str = "project",
 ) -> dict:
-    old_root_real, old_real, old_norm = _resolve_scoped_markdown_path(root_dir, old_path, scope=scope, must_exist=True)
-    new_root_real, new_real, new_norm = _resolve_scoped_markdown_path(root_dir, new_path, scope=scope, must_exist=False)
+    old_root_real, old_real, old_norm = _resolve_scoped_markdown_path(
+        root_dir, old_path, scope=scope, must_exist=True, reject_symlink=True
+    )
+    new_root_real, new_real, new_norm = _resolve_scoped_markdown_path(
+        root_dir, new_path, scope=scope, must_exist=False, reject_symlink=True
+    )
 
     if old_norm == new_norm:
         return {"oldPath": old_norm, "newPath": new_norm, "updatedFiles": [], "updatedCount": 0}
-    if os.path.exists(new_real) or os.path.islink(new_real):
+    if os.path.lexists(new_real):
         raise ValueError(f"Destination already exists: {new_norm}")
 
     new_parent = os.path.dirname(new_real)
@@ -853,10 +1004,21 @@ def rename_markdown_file(
     except OSError as exc:
         if exc.errno != errno.EXDEV:
             raise
+        if os.path.getsize(old_real) > MAX_READ_ASSET_BYTES:
+            raise ValueError("Cannot move files larger than 4 MiB across filesystems.") from exc
         with open(old_real, "rb") as handle:
-            moved_bytes = handle.read()
+            moved_bytes = handle.read(MAX_READ_ASSET_BYTES + 1)
+        if len(moved_bytes) > MAX_READ_ASSET_BYTES:
+            raise ValueError("Cannot move files larger than 4 MiB across filesystems.") from exc
         _atomic_write_bytes(new_real, moved_bytes, prefix=".mdmove-")
-        os.unlink(old_real)
+        try:
+            os.unlink(old_real)
+        except OSError:
+            try:
+                os.unlink(new_real)
+            except OSError:
+                pass
+            raise
 
     updated_files = []
     if update_links:
@@ -870,13 +1032,15 @@ def rename_markdown_file(
         new_norm_no_ext = _strip_ext(new_norm)
 
         same_workspace = scope != "all" or old_ws == new_ws
-        if same_workspace:
-            scan_workspaces = [(old_ws, old_root_real)]
-        else:
+        if scope == "all":
             scan_workspaces = list(discover_workspaces(root_dir).items())
+        else:
+            scan_workspaces = [(old_ws, old_root_real)]
 
         for ws_name, ws_root in scan_workspaces:
             for rel_path, full_file in _iter_markdown_files(ws_root):
+                if os.path.islink(full_file):
+                    continue
                 try:
                     if os.path.getsize(full_file) > MAX_READ_BYTES:
                         continue
@@ -900,7 +1064,7 @@ def rename_markdown_file(
                     if not raw_target:
                         return match.group(0)
 
-                    clean_target = raw_target[2:] if raw_target.startswith("./") else raw_target.lstrip("/")
+                    clean_target = _strip_leading_dot_slash(raw_target) if raw_target.startswith("./") else raw_target.lstrip("/")
                     clean_no_ext = _strip_ext(clean_target)
                     rel_resolved = (
                         posixpath.normpath(posixpath.join(src_dir, raw_target))
@@ -913,12 +1077,12 @@ def rename_markdown_file(
                     if same_workspace:
                         if scope == "all" and clean_no_ext.lower() == old_norm_no_ext.lower():
                             replacement_target = new_norm_no_ext
-                        elif (
+                        elif (scope != "all" or ws_name == old_ws) and (
                             clean_no_ext.lower() == old_rel_no_ext.lower()
                             or rel_resolved_no_ext.lower() == old_rel_no_ext.lower()
                             or ("/" not in clean_target and clean_no_ext.lower() == old_stem.lower())
                         ):
-                            replacement_target = new_rel_no_ext if ("/" in clean_target or raw_target.startswith("./")) else new_stem
+                            replacement_target = new_rel_no_ext if ("/" in clean_target or raw_target.startswith("./") or raw_target.startswith("../")) else new_stem
                     else:
                         if ws_name == old_ws and (
                             clean_no_ext.lower() == old_norm_no_ext.lower()
@@ -943,11 +1107,36 @@ def rename_markdown_file(
                     changed = True
                     return f"[[{rebuilt}]]"
 
-                new_text = WIKILINK_RE.sub(_replace_wiki, text)
+                def _replace_md_link(match):
+                    nonlocal changed
+                    prefix, raw_href, suffix = match.group(1), match.group(2), match.group(3)
+                    if prefix.startswith("!") or not same_workspace or (scope == "all" and ws_name != old_ws):
+                        return match.group(0)
+                    href_part, sep_q, query_part = raw_href.partition("?")
+                    href_clean, sep_h, hash_part = href_part.partition("#")
+                    href_posix = href_clean.strip().replace("\\", "/")
+                    if not href_posix or re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*:", href_posix) or href_posix.startswith("/"):
+                        return match.group(0)
+                    resolved = (
+                        posixpath.normpath(posixpath.join(src_dir, href_posix))
+                        if src_dir not in ("", ".")
+                        else posixpath.normpath(href_posix)
+                    )
+                    if resolved.lower() != old_rel.lower():
+                        return match.group(0)
+                    new_href = posixpath.relpath(new_rel, src_dir if src_dir not in ("", ".") else ".")
+                    if href_posix.startswith("./") and not new_href.startswith((".", "/")):
+                        new_href = "./" + new_href
+                    rebuilt = new_href + (sep_h + hash_part if sep_h else "") + (sep_q + query_part if sep_q else "")
+                    changed = True
+                    return f"{prefix}{rebuilt}{suffix}"
+
+                new_text = _rewrite_links_outside_code(text, _replace_wiki, _replace_md_link)
                 if changed:
                     _atomic_write_bytes(full_file, new_text.encode("utf-8"), prefix=".mdlink-")
                     updated_files.append(f"{ws_name}/{rel_path}" if scope == "all" else rel_path)
 
+    _INDEX.invalidate()
     return {
         "oldPath": old_norm,
         "newPath": new_norm,
@@ -963,7 +1152,8 @@ def save_markdown_asset(
     data_b64: str,
     scope: str = "project",
 ) -> dict:
-    root_real, doc_real, _ = _resolve_scoped_markdown_path(root_dir, doc_path, scope=scope, must_exist=True)
+    root_real, doc_real, doc_norm = _resolve_scoped_markdown_path(root_dir, doc_path, scope=scope, must_exist=True)
+    doc_ws, _ = _split_scoped_norm(doc_norm, scope)
     if not isinstance(filename, str) or not filename.strip():
         raise ValueError("Parameter 'filename' must be a non-empty string.")
     if not isinstance(data_b64, str) or not data_b64.strip():
@@ -975,12 +1165,15 @@ def save_markdown_asset(
         raise ValueError("Unsupported image format.")
     safe_stem = re.sub(r"[^A-Za-z0-9._-]+", "-", os.path.splitext(base_name)[0]).strip("-") or "image"
 
-    compact_len = len("".join(data_b64.split()))
-    if compact_len > ((MAX_UPLOAD_ASSET_BYTES + 2) // 3) * 4 + 4:
+    max_b64_chars = ((MAX_UPLOAD_ASSET_BYTES + 2) // 3) * 4 + 4
+    if len(data_b64) > max_b64_chars * 2:
+        raise ValueError("Image asset size must be between 1 byte and 512 KiB.")
+    compact_b64 = "".join(data_b64.split())
+    if not compact_b64 or len(compact_b64) > max_b64_chars:
         raise ValueError("Image asset size must be between 1 byte and 512 KiB.")
 
     try:
-        raw = base64.b64decode(data_b64.encode("ascii"), validate=True)
+        raw = base64.b64decode(compact_b64.encode("ascii"), validate=True)
     except Exception as exc:
         raise ValueError("Invalid base64 image data.") from exc
     if not raw or len(raw) > MAX_UPLOAD_ASSET_BYTES:
@@ -1006,13 +1199,15 @@ def save_markdown_asset(
     final_name = f"{stamp}-{safe_stem}{ext}"
     target_real = os.path.join(assets_dir, final_name)
     counter = 1
-    while os.path.exists(target_real):
+    while os.path.lexists(target_real):
         final_name = f"{stamp}-{safe_stem}-{counter}{ext}"
         target_real = os.path.join(assets_dir, final_name)
         counter += 1
 
     _atomic_write_bytes(target_real, raw, prefix=".mdasset-")
     resolved_rel = pathlib.PurePosixPath(*pathlib.Path(os.path.relpath(target_real, root_real)).parts).as_posix()
+    if scope == "all" and doc_ws:
+        resolved_rel = f"{doc_ws}/{resolved_rel}"
     return {
         "assetHref": f"assets/{final_name}",
         "resolvedPath": resolved_rel,
@@ -1032,6 +1227,7 @@ def save_exported_file(
         scope=scope,
         must_exist=False,
         allowed_exts=EXPORT_EXTENSIONS,
+        reject_symlink=True,
     )
     if not isinstance(content, str) or not content:
         raise ValueError("Parameter 'content' must be a non-empty string.")
@@ -1040,8 +1236,6 @@ def save_exported_file(
         raise ValueError("Exported file content exceeds maximum size of 512 KiB.")
     if b"\x00" in encoded:
         raise ValueError("Content contains invalid NUL bytes.")
-    if os.path.islink(target_real):
-        raise ValueError("Target path cannot be a symbolic link.")
 
     parent_dir = os.path.dirname(target_real)
     _ensure_safe_parent_dir(root_real, parent_dir, label="Target parent directory")
@@ -1072,25 +1266,20 @@ def replace_in_markdown_files(
         raise ValueError("Parameter 'query' is too long (max 240 characters).")
     if not isinstance(replacement, str):
         raise ValueError("Parameter 'replacement' must be a string.")
+    if "\x00" in replacement:
+        raise ValueError("Parameter 'replacement' contains invalid NUL bytes.")
     if paths is not None and not isinstance(paths, list):
         raise ValueError("Parameter 'paths' must be a list of relative paths.")
     if path_prefix is not None and not isinstance(path_prefix, str):
         raise ValueError("Parameter 'pathPrefix' must be a string.")
     if tags is not None and not isinstance(tags, list):
         raise ValueError("Parameter 'tags' must be a list of tag strings.")
+    if expected_etags is not None and not isinstance(expected_etags, dict):
+        raise ValueError("Parameter 'expectedEtags' must be an object mapping paths to ETag strings.")
 
-    flags = 0 if case_sensitive else re.IGNORECASE
-    if regex:
-        try:
-            pattern = re.compile(query, flags)
-        except re.error as exc:
-            raise ValueError(f"Invalid regular expression: {exc}") from exc
-    elif whole_word:
-        pattern = re.compile(r"\b" + re.escape(query) + r"\b", flags)
-    else:
-        pattern = re.compile(re.escape(query), flags)
+    pattern = compile_search_pattern(query, bool(case_sensitive), bool(whole_word), bool(regex))
 
-    norm_prefix = (path_prefix or "").strip().lstrip("./")
+    norm_prefix = _strip_leading_dot_slash((path_prefix or "").strip())
     clean_tags = [t for t in (tags or []) if isinstance(t, str) and t.strip()]
 
     target_paths: list[str] = []
@@ -1100,14 +1289,21 @@ def replace_in_markdown_files(
             return {"replacedFiles": [], "totalReplacements": 0, "conflicts": []}
         if norm_prefix or clean_tags:
             entries = _refresh_scoped_entries(root_dir, scope=scope)
-            allowed = set(filter_entries_by_scope(entries, path_prefix=norm_prefix, tags=clean_tags).keys())
-            for rel_path in candidate_paths:
+            allowed_keys = set(filter_entries_by_scope(entries, path_prefix=norm_prefix, tags=clean_tags).keys())
+            allowed_real: set[str] = set()
+            for k in allowed_keys:
                 try:
-                    _, _, normalized = _resolve_scoped_markdown_path(root_dir, rel_path, scope=scope, must_exist=True)
+                    _, k_real, _ = _resolve_scoped_markdown_path(root_dir, k, scope=scope, must_exist=True)
+                    allowed_real.add(k_real)
                 except ValueError:
                     continue
-                if normalized in allowed:
-                    target_paths.append(normalized)
+            for rel_path in candidate_paths:
+                try:
+                    _, c_real, normalized = _resolve_scoped_markdown_path(root_dir, rel_path, scope=scope, must_exist=True)
+                except ValueError:
+                    continue
+                if normalized in allowed_keys or c_real in allowed_real:
+                    target_paths.append(rel_path)
             if not target_paths:
                 return {"replacedFiles": [], "totalReplacements": 0, "conflicts": []}
         else:
@@ -1119,23 +1315,28 @@ def replace_in_markdown_files(
         if not target_paths:
             return {"replacedFiles": [], "totalReplacements": 0, "conflicts": []}
     else:
-        listed = list_markdown_files(root_dir, scope=scope)
-        target_paths = [item["path"] for item in listed["files"]]
+        entries = _refresh_scoped_entries(root_dir, scope=scope)
+        target_paths = sorted(entries.keys())
 
     etags_map = expected_etags if isinstance(expected_etags, dict) else {}
     replaced_files = []
     conflicts = []
     total_replacements = 0
+    seen_real: set[str] = set()
 
     for rel_path in target_paths:
         try:
             _, target_real, normalized = _resolve_scoped_markdown_path(root_dir, rel_path, scope=scope, must_exist=True)
+            if target_real in seen_real:
+                continue
+            seen_real.add(target_real)
             with open(target_real, "rb") as handle:
                 raw = handle.read(MAX_READ_BYTES + 1)
             if len(raw) > MAX_READ_BYTES or b"\x00" in raw:
                 continue
             disk_etag = _compute_etag(raw)
-            if normalized in etags_map and etags_map[normalized] and etags_map[normalized] != disk_etag:
+            expected = etags_map.get(normalized) or etags_map.get(rel_path)
+            if expected and expected != disk_etag:
                 conflicts.append({"path": normalized, "diskEtag": disk_etag})
                 continue
             text = raw.decode("utf-8")
@@ -1152,12 +1353,14 @@ def replace_in_markdown_files(
 
         if count > 0 and new_text != text:
             encoded = new_text.encode("utf-8")
-            if len(encoded) > MAX_READ_BYTES:
+            if len(encoded) > MAX_READ_BYTES or b"\x00" in encoded:
                 continue
             _atomic_write_bytes(target_real, encoded, prefix=".mdrepl-")
             replaced_files.append({"path": normalized, "count": count, "etag": _compute_etag(encoded)})
             total_replacements += count
 
+    if replaced_files:
+        _INDEX.invalidate()
     return {
         "replacedFiles": replaced_files,
         "totalReplacements": total_replacements,
@@ -1266,10 +1469,12 @@ def handle_request(message: dict, root_dir: str | None) -> dict | None:
                     "structuredContent": result,
                 }
             if name == "save_markdown_file":
+                if "content" not in args:
+                    raise ValueError("Parameter 'content' is required.")
                 result = save_markdown_file(
                     root_dir,
                     args.get("path", ""),
-                    args.get("content", ""),
+                    args.get("content"),
                     expected_etag=args.get("expectedEtag"),
                     force=bool(args.get("force", False)),
                     create_dirs=bool(args.get("createDirs", False)),
@@ -1331,14 +1536,14 @@ def handle_request(message: dict, root_dir: str | None) -> dict | None:
                     args.get("path", ""),
                     args.get("line"),
                     args.get("expectedEtag", ""),
-                    priority=args.get("priority", ""),
-                    due=args.get("due", ""),
-                    assignee=args.get("assignee", ""),
-                    group=args.get("group", ""),
-                    color=args.get("color", ""),
-                    status=args.get("status", ""),
+                    priority=args.get("priority") if "priority" in args else None,
+                    due=args.get("due") if "due" in args else None,
+                    assignee=args.get("assignee") if "assignee" in args else None,
+                    group=args.get("group") if "group" in args else None,
+                    color=args.get("color") if "color" in args else None,
+                    status=args.get("status") if "status" in args else None,
                     checked=args.get("checked") if "checked" in args else None,
-                    clean_text=args.get("cleanText", ""),
+                    clean_text=args.get("cleanText") if "cleanText" in args else None,
                     scope=scope,
                 )
                 return {
@@ -1404,7 +1609,7 @@ def handle_request(message: dict, root_dir: str | None) -> dict | None:
                     "content": [{"type": "text", "text": json.dumps(result, ensure_ascii=False)}],
                     "structuredContent": result,
                 }
-        except (OSError, ValueError, re.error, IndexError, RuntimeError, zlib.error, KeyError, TypeError) as exc:
+        except (OSError, ValueError, re.error, IndexError, RuntimeError, zlib.error, KeyError, TypeError, csv.Error, lzma.LZMAError) as exc:
             return _tool_error(str(exc))
 
         return _tool_error(f"Unknown tool: {name}")

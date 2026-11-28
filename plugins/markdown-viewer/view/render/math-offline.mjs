@@ -1,4 +1,4 @@
-const SYMBOLS = {
+const SYMBOLS = Object.assign(Object.create(null), {
   alpha: "α", beta: "β", gamma: "γ", delta: "δ", epsilon: "ε", zeta: "ζ",
   eta: "η", theta: "θ", iota: "ι", kappa: "κ", lambda: "λ", mu: "μ",
   nu: "ν", xi: "ξ", pi: "π", rho: "ρ", sigma: "σ", tau: "τ",
@@ -10,7 +10,8 @@ const SYMBOLS = {
   to: "→", rightarrow: "→", leftarrow: "←", Rightarrow: "⇒", Leftarrow: "⇐", leftrightarrow: "↔",
   in: "∈", notin: "∉", subset: "⊂", subseteq: "⊆", cup: "∪", cap: "∩",
   forall: "∀", exists: "∃", therefore: "∴", because: "∵", ldots: "…", cdots: "⋯",
-};
+});
+const MAX_MATH_DEPTH = 48;
 
 function readGroup(src, idx) {
   while (idx < src.length && /\s/.test(src[idx])) idx++;
@@ -20,6 +21,10 @@ function readGroup(src, idx) {
   }
   let depth = 0;
   for (let i = idx; i < src.length; i++) {
+    if (src[i] === "\\" && i + 1 < src.length) {
+      i++;
+      continue;
+    }
     if (src[i] === "{") depth++;
     else if (src[i] === "}") {
       depth--;
@@ -31,7 +36,8 @@ function readGroup(src, idx) {
   return { content: "", next: src.length, ok: false };
 }
 
-function renderTokens(doc, parent, src) {
+function renderTokens(doc, parent, src, depth = 0) {
+  if (depth >= MAX_MATH_DEPTH) return false;
   let i = 0;
   while (i < src.length) {
     const ch = src[i];
@@ -48,10 +54,10 @@ function renderTokens(doc, parent, src) {
           frac.className = "md-math-frac";
           const top = doc.createElement("span");
           top.className = "md-math-num";
-          if (!renderTokens(doc, top, num.content)) return false;
+          if (!renderTokens(doc, top, num.content, depth + 1)) return false;
           const bot = doc.createElement("span");
           bot.className = "md-math-den";
-          if (!renderTokens(doc, bot, den.content)) return false;
+          if (!renderTokens(doc, bot, den.content, depth + 1)) return false;
           frac.appendChild(top);
           frac.appendChild(bot);
           parent.appendChild(frac);
@@ -66,7 +72,7 @@ function renderTokens(doc, parent, src) {
           wrap.appendChild(doc.createTextNode("√"));
           const inner = doc.createElement("span");
           inner.className = "md-math-sqrt-body";
-          if (!renderTokens(doc, inner, body.content)) return false;
+          if (!renderTokens(doc, inner, body.content, depth + 1)) return false;
           wrap.appendChild(inner);
           parent.appendChild(wrap);
           i = body.next;
@@ -95,7 +101,7 @@ function renderTokens(doc, parent, src) {
       const grp = readGroup(src, i + 1);
       if (!grp.ok) return false;
       const el = doc.createElement(ch === "^" ? "sup" : "sub");
-      if (!renderTokens(doc, el, grp.content)) return false;
+      if (!renderTokens(doc, el, grp.content, depth + 1)) return false;
       parent.appendChild(el);
       i = grp.next;
       continue;

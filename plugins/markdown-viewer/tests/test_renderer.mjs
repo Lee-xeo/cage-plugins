@@ -1247,3 +1247,129 @@ test("PR #10 [P1] regressions: shared search/replace scope args and no silent dr
   assert.equal(getDraft(tamperedStore, "proj", "ok.md").content.length, 12000);
   assert.equal(canPersistDraft(tamperedStore, "proj", "normal.md", "D".repeat(12000), "etag-n"), true);
 });
+
+test("sibling audit regressions: ReDoS, recursion caps, dataview, math, mermaid, slides, asset-loader, bridge", async () => {
+  const doc = createMockDocument();
+
+  // 1. sanitizeHref blocks backslash / UNC protocol-relative URLs
+  assert.equal(sanitizeHref("\\\\evil.com/share"), null);
+  assert.equal(sanitizeHref("/\\evil.com/share"), null);
+  assert.equal(sanitizeHref("\\evil.com/share"), null);
+  assert.equal(sanitizeHref("https://example.com/ok"), "https://example.com/ok");
+
+  // 2. Renderer ReDoS & unbounded recursion guards + namespaced deduplicated heading IDs
+  const t0 = Date.now();
+  const rootReDoS = doc.createElement("div");
+  const nastyHeading = "# a" + " ".repeat(2000) + "b\n\n" + "*a ".repeat(4000) + "\n\n" + "[".repeat(4000);
+  renderMarkdown(nastyHeading, rootReDoS, { document: doc });
+  assert.ok(Date.now() - t0 < 1500, "Renderer must remain linear on adversarial headings/inlines");
+
+  const rootDeep = doc.createElement("div");
+  const deepMd = "> ".repeat(2000) + "deep\n\n" + "[".repeat(1000) + "x" + "](a)".repeat(1000);
+  renderMarkdown(deepMd, rootDeep, { document: doc });
+
+  const rootHeadings = doc.createElement("div");
+  const hMeta = renderMarkdown("# status-banner\n\n## status-banner\n", rootHeadings, { document: doc });
+  assert.equal(hMeta.headings[0].id, "md-h-status-banner");
+  assert.equal(hMeta.headings[1].id, "md-h-status-banner-2");
+
+  // 3. Math offline: no prototype lookup leak & no stack overflow on deep nesting
+  const mathRoot = doc.createElement("div");
+  renderMarkdown("$\\toString + \\constructor$\n\n$$" + "\\sqrt{".repeat(500) + "x" + "}".repeat(500) + "$$", mathRoot, { document: doc });
+  assert.ok(!mathRoot.textContent.includes("native code"));
+
+  // 4. Dataview: no prototype leak & camelCase fields (tasksOpen, tasksTotal) work
+  const dvProto = evaluateDataviewQuery("TABLE constructor, __proto__\nWHERE constructor contains Object", {
+    files: [{ path: "a.md", bytes: 10, mtime: 100 }],
+    tasks: [],
+  });
+  assert.equal(dvProto.totalMatched, 0);
+
+  const dvCamel = evaluateDataviewQuery("TABLE tasksOpen, tasksTotal\nWHERE tasksOpen > 0", {
+    files: [
+      { path: "a.md", bytes: 10, mtime: 100 },
+      { path: "b.md", bytes: 10, mtime: 100 },
+    ],
+    tasks: [
+      { path: "a.md", line: 1, checked: false, status: "todo", cleanText: "open task" },
+      { path: "b.md", line: 1, checked: true, status: "done", cleanText: "done task" },
+    ],
+  });
+  assert.equal(dvCamel.totalMatched, 1);
+  assert.equal(dvCamel.rows[0].path, "a.md");
+
+  // 5. Mermaid: unique marker IDs across diagrams, deep subgraphs safe, pie Infinity rejected
+  const mRoot = doc.createElement("div");
+  renderMarkdown("```mermaid\nflowchart TD\n  A --> B\n```\n\n```mermaid\nflowchart TD\n  C --> D\n```", mRoot, { document: doc });
+  const markers = mRoot.querySelectorAll("marker");
+  const markerIds = markers.map((m) => m.attributes.get("id"));
+  assert.equal(new Set(markerIds).size, markerIds.length);
+
+  const deepMRoot = doc.createElement("div");
+  const deepSub = ["```mermaid", "flowchart TD", ...Array.from({ length: 200 }, (_, i) => `subgraph s${i} [S${i}]`), "A[ok]", "```"].join("\n");
+  renderMarkdown(deepSub, deepMRoot, { document: doc });
+
+  const { parsePie } = await import("../view/render/mermaid-extra.mjs");
+  assert.equal(parsePie(["pie", `"Huge": ${"9".repeat(320)}`]), null);
+
+  // 6. Slides: fenced code block comments preserved & unclosed note does not hang
+  const slideRes = parseMarkdownSlides("# S1\n\n```html\n<!-- note: keep me -->\n```\n\n<!-- note: real note -->\n");
+  assert.equal(slideRes.slides[0].notes, "real note");
+  assert.ok(slideRes.slides[0].markdown.includes("<!-- note: keep me -->"));
+
+  // 7. Asset loader: isolates cache by projectKey & strips SVG <script>
+  let activeProj = "projA";
+  let assetCalls = 0;
+  const svgWithScript = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"><script>alert(2)</script><circle r="5"/></svg>').toString("base64");
+  const loader = createAssetLoader(
+    async () => {
+      assetCalls += 1;
+      return {
+        structuredContent: {
+          resolvedPath: "assets/icon.svg",
+          mimeType: "image/svg+xml",
+          bytes: 120,
+          data: svgWithScript,
+        },
+      };
+    },
+    () => "project",
+    () => activeProj,
+  );
+  const origDoc = globalThis.document;
+  globalThis.document = doc;
+  try {
+    const f1 = doc.createElement("figure");
+    await loader.mountProjectImage(f1, "README.md", "assets/icon.svg", "icon");
+    const img1 = f1.querySelectorAll("img")[0];
+    assert.ok(img1);
+    const decodedSvg = Buffer.from(img1.src.split(",")[1], "base64").toString("utf-8");
+    assert.ok(!decodedSvg.includes("<script"));
+    assert.ok(!decodedSvg.includes("onload="));
+
+    activeProj = "projB";
+    const f2 = doc.createElement("figure");
+    await loader.mountProjectImage(f2, "README.md", "assets/icon.svg", "icon");
+    assert.equal(assetCalls, 2, "Switching project must not hit previous project's cached asset");
+  } finally {
+    globalThis.document = origDoc;
+  }
+
+  // 8. Kanban: prototype property lookup safe & subtask progress clamped
+  const kbRoot = doc.createElement("div");
+  renderKanbanBoard(kbRoot, [
+    {
+      path: "t.md",
+      line: 1,
+      checked: false,
+      status: "todo",
+      cleanText: "Proto safe",
+      priority: "constructor",
+      color: "toString",
+      subtasksTotal: 2,
+      subtasksDone: 5,
+    },
+  ], { document: doc });
+  const fills = kbRoot.querySelectorAll("div.kanban-subtasks-fill");
+  assert.equal(fills[0].style.width, "100%");
+});

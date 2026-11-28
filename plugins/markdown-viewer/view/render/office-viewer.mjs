@@ -14,9 +14,42 @@ function colIndexToLetters(idx) {
   return out || "A";
 }
 
+const SAFE_OFFICE_IMAGE_MIMES = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/gif",
+  "image/webp",
+  "image/avif",
+  "image/svg+xml",
+  "image/bmp",
+]);
+const SAFE_OFFICE_DOC_TYPES = new Set(["excel", "word", "ppt", "pdf"]);
+
+function sanitizeOfficeSvgBase64(b64) {
+  try {
+    const raw = typeof atob === "function"
+      ? atob(b64)
+      : Buffer.from(b64, "base64").toString("binary");
+    const cleaned = raw
+      .replace(/<\s*script\b[\s\S]*?<\s*\/\s*script\s*>/gi, "")
+      .replace(/<\s*foreignObject\b[\s\S]*?<\s*\/\s*foreignObject\s*>/gi, "")
+      .replace(/\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
+      .replace(/(?:xlink:)?href\s*=\s*(?:"\s*javascript:[^"]*"|'\s*javascript:[^']*')/gi, "");
+    if (cleaned === raw) return b64;
+    return typeof btoa === "function"
+      ? btoa(cleaned)
+      : Buffer.from(cleaned, "binary").toString("base64");
+  } catch {
+    return b64;
+  }
+}
+
 function base64ToDataUrl(b64, mimeType) {
   if (!b64) return "";
-  return `data:${mimeType || "application/octet-stream"};base64,${b64}`;
+  const cleanMime = String(mimeType || "").trim().toLowerCase();
+  if (!SAFE_OFFICE_IMAGE_MIMES.has(cleanMime)) return "";
+  const safeB64 = cleanMime === "image/svg+xml" ? sanitizeOfficeSvgBase64(b64) : b64;
+  return `data:${cleanMime};base64,${safeB64}`;
 }
 
 function renderExcelViewer(doc, rootEl, data, helpers) {
@@ -165,7 +198,8 @@ function renderWordViewer(doc, rootEl, data, createdUrls) {
 
     if (blk.kind === "listItem") {
       el.className = "office-word-listitem";
-      el.style.paddingLeft = `${(Number(blk.level) || 0) * 18 + 14}px`;
+      const indentLvl = Math.max(0, Math.min(8, Number(blk.level) || 0));
+      el.style.paddingLeft = `${indentLvl * 18 + 14}px`;
       const bullet = doc.createElement("span");
       bullet.className = "office-word-bullet";
       bullet.textContent = "•";
@@ -200,10 +234,12 @@ function renderWordViewer(doc, rootEl, data, createdUrls) {
         st.appendChild(node);
         node = st;
       }
-      if (run.href && /^https?:\/\//i.test(run.href)) {
+      if (run.href && /^https?:\/\//i.test(run.href.trim()) && !/[\x00-\x1f\x7f]/.test(run.href)) {
+        const cleanHref = run.href.trim();
         const a = doc.createElement("a");
-        a.href = run.href;
-        a.dataset.mdHref = run.href;
+        a.href = cleanHref;
+        a.dataset.mdHref = cleanHref;
+        a.setAttribute("rel", "noopener noreferrer");
         a.appendChild(node);
         node = a;
       }
@@ -216,11 +252,13 @@ function renderWordViewer(doc, rootEl, data, createdUrls) {
     for (const rid of blk.imageRids || []) {
       const imgData = images[rid];
       if (!imgData || !imgData.data) continue;
+      const srcUrl = base64ToDataUrl(imgData.data, imgData.mimeType);
+      if (!srcUrl) continue;
       const fig = doc.createElement("figure");
       fig.className = "md-img-frame";
       const img = doc.createElement("img");
       img.className = "md-img";
-      img.src = base64ToDataUrl(imgData.data, imgData.mimeType);
+      img.src = srcUrl;
       img.alt = imgData.name || "Word 内嵌图片";
       fig.appendChild(img);
       page.appendChild(fig);
@@ -313,7 +351,8 @@ function renderPptViewer(doc, rootEl, data) {
       ul.className = "office-ppt-bullets";
       for (const b of slide.bullets) {
         const li = doc.createElement("li");
-        li.style.marginLeft = `${(Number(b.level) || 0) * 18}px`;
+        const bulletLvl = Math.max(0, Math.min(8, Number(b.level) || 0));
+        li.style.marginLeft = `${bulletLvl * 18}px`;
         li.textContent = b.text;
         ul.appendChild(li);
       }
@@ -468,14 +507,17 @@ export function renderOfficeDocument(containerEl, data, options = {}) {
   const left = doc.createElement("div");
   left.className = "office-header-info";
   const badge = doc.createElement("span");
-  badge.className = `office-type-pill type-${data.docType || "office"}`;
+  const safeDocType = SAFE_OFFICE_DOC_TYPES.has(data.docType) ? data.docType : "office";
+  badge.className = `office-type-pill type-${safeDocType}`;
   const labels = {
     excel: "📊 Excel 表格",
     word: "📝 Word 文档",
     ppt: "📽 PPT 演示文稿",
     pdf: "📕 PDF 文档",
   };
-  badge.textContent = labels[data.docType] || (data.format || "OFFICE").toUpperCase();
+  badge.textContent = Object.hasOwn(labels, data.docType)
+    ? labels[data.docType]
+    : (data.format || "OFFICE").toUpperCase();
   const title = doc.createElement("strong");
   title.textContent = data.path || "文档预览";
   left.appendChild(badge);

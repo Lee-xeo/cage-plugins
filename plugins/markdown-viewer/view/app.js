@@ -291,7 +291,11 @@ const findBar = createFindBar({
   },
 });
 
-const assetLoader = createAssetLoader(request, () => (store?.ui?.workspaceScope === "all" ? "all" : "project"));
+const assetLoader = createAssetLoader(
+  request,
+  () => (store?.ui?.workspaceScope === "all" ? "all" : "project"),
+  () => currentProjectName,
+);
 
 let store = hydrateStore(null);
 let allFiles = [];
@@ -317,6 +321,97 @@ let pendingLeaveAction = null;
 let currentHeadings = [];
 let quickOpenItems = [];
 let quickOpenIndex = 0;
+let openFileReqSeq = 0;
+let searchReqSeq = 0;
+let backlinksReqSeq = 0;
+
+const LEGACY_SCHEMA_ERR_RE = /additionalProperties|Unexpected (?:property|parameter|field)|unknown (?:property|parameter|field)/i;
+
+function parseToolJson(res, fallback = {}) {
+  if (!res) return fallback;
+  if (res.structuredContent && typeof res.structuredContent === "object") {
+    return res.structuredContent;
+  }
+  const text = res.content?.[0]?.text;
+  if (typeof text !== "string" || !text.trim()) return fallback;
+  try {
+    const parsed = JSON.parse(text);
+    return parsed && typeof parsed === "object" ? parsed : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function draftCoordsFor(filePath) {
+  if (!filePath) return { project: currentProjectName, path: "" };
+  if (getActiveScope() === "all" && filePath.includes("/")) {
+    const slash = filePath.indexOf("/");
+    const ws = filePath.slice(0, slash);
+    const inner = filePath.slice(slash + 1);
+    if (ws && inner && (discoveredWorkspaces.includes(ws) || ws === currentProjectName)) {
+      return { project: ws, path: inner };
+    }
+  }
+  return { project: currentProjectName, path: filePath };
+}
+
+function readDraftFor(filePath) {
+  const c = draftCoordsFor(filePath);
+  return getDraft(store, c.project, c.path) || getDraft(store, currentProjectName, filePath);
+}
+
+function writeDraftFor(filePath, content, baseEtag) {
+  const c = draftCoordsFor(filePath);
+  if (c.project !== currentProjectName || c.path !== filePath) {
+    deleteDraft(store, currentProjectName, filePath);
+  }
+  setDraft(store, c.project, c.path, content, baseEtag);
+}
+
+function removeDraftFor(filePath) {
+  const c = draftCoordsFor(filePath);
+  deleteDraft(store, c.project, c.path);
+  if (c.project !== currentProjectName || c.path !== filePath) {
+    deleteDraft(store, currentProjectName, filePath);
+  }
+}
+
+function canSaveDraftFor(filePath, content, baseEtag = "") {
+  const c = draftCoordsFor(filePath);
+  return canPersistDraft(store, c.project, c.path, content, baseEtag);
+}
+
+function fileHasDraft(filePath) {
+  return Boolean(readDraftFor(filePath));
+}
+
+function findHeadingInContainer(container, idOrSlug) {
+  if (!container || !idOrSlug) return null;
+  const raw = String(idOrSlug);
+  const headings = container.querySelectorAll("h1, h2, h3, h4, h5, h6");
+  for (const h of headings) {
+    if (h.id === raw || h.id === `md-h-${raw}` || (h.dataset && h.dataset.headingSlug === raw)) {
+      return h;
+    }
+  }
+  return null;
+}
+
+function resetWorkspaceViewState() {
+  openTabs.length = 0;
+  pinnedTabs.clear();
+  historyStack.length = 0;
+  historyIndex = -1;
+  cachedTags = [];
+  cachedAllTasks = [];
+  cachedLinksData = null;
+  cachedGraphData = null;
+  lastSearchData = null;
+  selectedTags.clear();
+  transcludeCache.clear();
+  assetLoader.clear();
+  if (typeof renderDocTabs === "function") renderDocTabs();
+}
 
 const selectedTags = new Set();
 const collapsedDocHeadings = new Set();
@@ -363,7 +458,7 @@ async function callScopedTool(name, args = {}) {
     getActiveScope() === "all" &&
     res &&
     res.isError &&
-    /additionalProperties|Unexpected|scope/i.test(res.content?.[0]?.text || "")
+    LEGACY_SCHEMA_ERR_RE.test(res.content?.[0]?.text || "")
   ) {
     return request("tools/call", { name, arguments: { ...args } });
   }
@@ -437,22 +532,62 @@ function schedulePersistState(immediate = false) {
     store.snippet = snippetInput.value || "";
     const proj = getProjectState(store, currentProjectName);
     proj.currentFilePath = currentFilePath;
-    const { state: fitted, droppedActiveDraft } = fitStateWithinQuotaWithMeta(
+    const activeCoords = draftCoordsFor(currentFilePath);
+    const { state: fitted, droppedActiveDraft, droppedKeys } = fitStateWithinQuotaWithMeta(
       store,
-      currentProjectName,
-      currentFilePath,
+      activeCoords.project,
+      activeCoords.path,
     );
+    if (Array.isArray(droppedKeys) && droppedKeys.length > 0 && store.drafts) {
+      let evictedOthers = 0;
+      const activeKey = activeCoords.path ? `${activeCoords.project || "__default__"}::${activeCoords.path}` : "";
+      for (const k of droppedKeys) {
+        if (Object.hasOwn(store.drafts, k)) {
+          delete store.drafts[k];
+          if (k !== activeKey) evictedOthers += 1;
+        }
+      }
+      if (evictedOthers > 0) {
+        renderFileList();
+        if (typeof renderDocTabs === "function") renderDocTabs();
+        showToast(`状态缓存接近 56 KiB 上限，已自动清理 ${evictedOthers} 份较旧草稿`);
+      }
+    }
     if (droppedActiveDraft && isDirty && currentFilePath && !currentFileReadOnly && !activeDraftExceedsQuota) {
       activeDraftExceedsQuota = true;
       updateDirtyState();
     }
-    request("ui/setState", { state: fitted }).catch(() => {});
+    request("ui/setState", { state: fitted }).catch(() => {
+      if (isDirty && currentFilePath && !currentFileReadOnly && !activeDraftExceedsQuota) {
+        showBanner("宿主状态持久化失败，本地草稿可能无法跨重开保留，请及时手动保存。", true);
+      }
+    });
   };
   if (immediate) {
     run();
   } else {
     stateTimer = setTimeout(run, 200);
   }
+}
+
+function flushPendingDraftAndState() {
+  clearTimeout(draftTimer);
+  draftTimer = null;
+  if (currentFilePath && !currentFileReadOnly) {
+    if (docEditor.value !== savedFileContent) {
+      if (canSaveDraftFor(currentFilePath, docEditor.value, currentBaseEtag)) {
+        activeDraftExceedsQuota = false;
+        writeDraftFor(currentFilePath, docEditor.value, currentBaseEtag);
+      } else {
+        activeDraftExceedsQuota = true;
+        removeDraftFor(currentFilePath);
+      }
+    } else {
+      activeDraftExceedsQuota = false;
+      removeDraftFor(currentFilePath);
+    }
+  }
+  schedulePersistState(true);
 }
 
 function resolveRelativePath(baseFile, href) {
@@ -967,7 +1102,7 @@ async function buildClientSideGraph() {
         return;
       }
       for (const bl of payload.backlinks || []) {
-        const src = bl.sourcePath;
+        const src = bl.path || bl.sourcePath;
         if (!src || src === targetPath || !nodesMap.has(src)) continue;
         const key = `${src}=>${targetPath}`;
         if (!edgeMap.has(key)) {
@@ -1086,7 +1221,7 @@ function updateActiveOutlineItem() {
   let activeId = currentHeadings[0]?.id || "";
   for (const h of currentHeadings) {
     if (!h.id) continue;
-    const target = document.getElementById(h.id);
+    const target = findHeadingInContainer(docContent, h.id);
     if (!target) continue;
     if (target.getBoundingClientRect().top - paneRect.top <= 96) {
       activeId = h.id;
@@ -1225,7 +1360,7 @@ function renderOutline(headings) {
         scrollEditorToLines(h.line, h.line);
         updateEditorStatusbar();
       }
-      const targetEl = h.id ? document.getElementById(h.id) : null;
+      const targetEl = h.id ? findHeadingInContainer(docContent, h.id) : null;
       if (targetEl && store.ui.docMode !== "edit") {
         unfoldAncestorsOf(docContent, targetEl, collapsedDocHeadings);
         targetEl.scrollIntoView({ behavior: "smooth" });
@@ -1364,9 +1499,18 @@ async function hydrateDataviewBlocks(container, token) {
       { files: mdFiles, tasks: cachedAllTasks, tagFilesMap },
       {
         onOpenFile: (targetPath, ln) => guardUnsavedAction(() => openProjectFile(targetPath, { line: ln || 0 })),
-        onToggleTask: async (task, nextChecked) => {
-          const ok = await applyTaskMetaPatch(task, { checked: nextChecked, status: nextChecked ? "done" : "todo" });
-          if (ok) hydrateDataviewBlocks(container, token);
+        onToggleTask: async (task, nextChecked, checkboxEl) => {
+          try {
+            const ok = await applyTaskMetaPatch(task, { checked: nextChecked, status: nextChecked ? "done" : "todo" });
+            if (ok) {
+              await hydrateDataviewBlocks(container, token);
+            } else if (checkboxEl) {
+              checkboxEl.checked = !nextChecked;
+            }
+          } catch (err) {
+            if (checkboxEl) checkboxEl.checked = !nextChecked;
+            showBanner(`更新待办失败: ${err.message}`, true);
+          }
         },
       },
     );
@@ -1467,7 +1611,7 @@ function updateDirtyState() {
     restoredFromDraft = false;
   }
   saveBtn.hidden = !isDirty;
-  const hasStoredDraft = hasDraftForFile(store, currentProjectName, currentFilePath);
+  const hasStoredDraft = fileHasDraft(currentFilePath);
   const showQuotaBanner = isDirty && activeDraftExceedsQuota && !hasCurrentConflict();
   draftBanner.hidden = hasCurrentConflict() || (!showQuotaBanner && !hasStoredDraft);
   if (draftBanner) {
@@ -1489,20 +1633,21 @@ function updateDirtyState() {
 function scheduleDraftSave() {
   clearTimeout(draftTimer);
   draftTimer = setTimeout(() => {
+    draftTimer = null;
     if (!currentFilePath || currentFileReadOnly) return;
     if (docEditor.value !== savedFileContent) {
       restoredFromDraft = false;
-      if (canPersistDraft(store, currentProjectName, currentFilePath, docEditor.value, currentBaseEtag)) {
+      if (canSaveDraftFor(currentFilePath, docEditor.value, currentBaseEtag)) {
         activeDraftExceedsQuota = false;
-        setDraft(store, currentProjectName, currentFilePath, docEditor.value, currentBaseEtag);
+        writeDraftFor(currentFilePath, docEditor.value, currentBaseEtag);
       } else {
         activeDraftExceedsQuota = true;
-        deleteDraft(store, currentProjectName, currentFilePath);
+        removeDraftFor(currentFilePath);
       }
     } else {
       activeDraftExceedsQuota = false;
       restoredFromDraft = false;
-      deleteDraft(store, currentProjectName, currentFilePath);
+      removeDraftFor(currentFilePath);
     }
     updateDirtyState();
     renderFileList();
@@ -1579,7 +1724,7 @@ function guardUnsavedAction(action) {
     action();
     return;
   }
-  const fitsQuota = canPersistDraft(store, currentProjectName, currentFilePath, docEditor.value, currentBaseEtag);
+  const fitsQuota = canSaveDraftFor(currentFilePath, docEditor.value, currentBaseEtag);
   activeDraftExceedsQuota = !fitsQuota;
   updateDirtyState();
   pendingLeaveAction = action;
@@ -1601,9 +1746,11 @@ leaveSaveBtn.addEventListener("click", async () => {
 });
 
 leaveDraftBtn.addEventListener("click", () => {
-  if (!canPersistDraft(store, currentProjectName, currentFilePath, docEditor.value, currentBaseEtag)) {
+  clearTimeout(draftTimer);
+  draftTimer = null;
+  if (!canSaveDraftFor(currentFilePath, docEditor.value, currentBaseEtag)) {
     activeDraftExceedsQuota = true;
-    deleteDraft(store, currentProjectName, currentFilePath);
+    removeDraftFor(currentFilePath);
     if (leaveDraftBtn) leaveDraftBtn.hidden = true;
     leaveModalDesc.textContent = `「${currentFilePath}」未保存内容超出本地草稿缓存上限（56 KiB），无法暂存为可恢复草稿。请先「保存并继续」或选择「放弃修改」：`;
     updateDirtyState();
@@ -1614,17 +1761,19 @@ leaveDraftBtn.addEventListener("click", () => {
   leaveModal.hidden = true;
   pendingLeaveAction = null;
   activeDraftExceedsQuota = false;
-  setDraft(store, currentProjectName, currentFilePath, docEditor.value, currentBaseEtag);
+  writeDraftFor(currentFilePath, docEditor.value, currentBaseEtag);
   schedulePersistState(true);
   showToast(`已将 ${currentFilePath} 保留为本地草稿`);
   if (action) action();
 });
 
 leaveDiscardBtn.addEventListener("click", () => {
+  clearTimeout(draftTimer);
+  draftTimer = null;
   const action = pendingLeaveAction;
   leaveModal.hidden = true;
   pendingLeaveAction = null;
-  deleteDraft(store, currentProjectName, currentFilePath);
+  removeDraftFor(currentFilePath);
   isDirty = false;
   activeDraftExceedsQuota = false;
   restoredFromDraft = false;
@@ -1679,10 +1828,13 @@ function attachInteractiveHandlers(container) {
       const candidates = resolveWikilinkCandidates(rawTarget);
       const heading = anchor.dataset.mdHeading || "";
       if (candidates.length === 1) {
+        setTab("files");
         guardUnsavedAction(() => openProjectFile(candidates[0], { anchorSlug: heading ? slugify(heading) : "" }));
       } else if (candidates.length > 1) {
+        setTab("files");
         openDisambigModal(rawTarget, candidates, heading);
       } else {
+        setTab("files");
         setRailTab("links", true);
         loadLinksPanel();
         showToast(`未找到双链目标「[[${rawTarget}]]」，已打开链接巡检`);
@@ -1695,7 +1847,7 @@ function attachInteractiveHandlers(container) {
 
     if (href.startsWith("#")) {
       const targetId = href.slice(1);
-      const targetEl = targetId ? document.getElementById(targetId) : null;
+      const targetEl = targetId ? findHeadingInContainer(container, targetId) : null;
       if (targetEl) {
         unfoldAncestorsOf(container, targetEl, collapsedSet);
         targetEl.scrollIntoView({ behavior: "smooth" });
@@ -1787,7 +1939,7 @@ function createFileItemButton(item, displayName) {
 
   const nameSpan = document.createElement("span");
   nameSpan.className = "file-name";
-  if (hasDraftForFile(store, currentProjectName, item.path)) {
+  if (fileHasDraft(item.path)) {
     const dot = document.createElement("span");
     dot.className = "file-item-status";
     dot.title = "有未保存草稿";
@@ -2246,6 +2398,7 @@ function renderSearchResults(data, query) {
 }
 
 async function runFulltextSearch(explicitQuery, opts = {}) {
+  const reqSeq = ++searchReqSeq;
   const query = (explicitQuery !== undefined ? explicitQuery : fulltextInput.value || "").trim();
   lastSearchQuery = query;
   if (!query) {
@@ -2272,12 +2425,11 @@ async function runFulltextSearch(explicitQuery, opts = {}) {
     };
 
     let result = await callScopedTool("search_markdown_files", richArgs);
+    if (reqSeq !== searchReqSeq) return;
     if (
       result &&
       result.isError &&
-      /additionalProperties|Unexpected (?:property|parameter|field)|unknown (?:property|parameter|field)/i.test(
-        result.content?.[0]?.text || "",
-      )
+      LEGACY_SCHEMA_ERR_RE.test(result.content?.[0]?.text || "")
     ) {
       const legacyArgs = { query, limit: 100 };
       if (selectedTags.size > 0) legacyArgs.tags = [...selectedTags];
@@ -2285,16 +2437,18 @@ async function runFulltextSearch(explicitQuery, opts = {}) {
         name: "search_markdown_files",
         arguments: legacyArgs,
       });
+      if (reqSeq !== searchReqSeq) return;
     }
 
     if (result.isError) throw new Error(result.content?.[0]?.text || "检索失败");
-    const data = result.structuredContent || JSON.parse(result.content[0].text);
+    const data = parseToolJson(result, {});
     lastSearchData = data;
     searchCollapsedFiles.clear();
     renderSearchResults(data, query);
     if (opts.saveHistory) pushSearchHistory(query);
     showBanner("");
   } catch (err) {
+    if (reqSeq !== searchReqSeq) return;
     lastSearchData = null;
     renderSearchResults(null, "");
     searchSummary.textContent = "检索出错";
@@ -2309,37 +2463,43 @@ async function refreshRailBadges() {
     setBadge(badgeLinks, 0);
     return;
   }
-  const [tagsRes, tasksRes, linksRes] = await Promise.all([
-    callScopedTool("list_project_tags", {}).catch(() => null),
-    callScopedTool("list_project_tasks", { status: "open", limit: 300 }).catch(() => null),
-    callScopedTool("inspect_project_links", {}).catch(() => null),
-  ]);
+  try {
+    const [tagsRes, tasksRes, linksRes] = await Promise.all([
+      callScopedTool("list_project_tags", {}).catch(() => null),
+      callScopedTool("list_project_tasks", { status: "open", limit: 300 }).catch(() => null),
+      callScopedTool("inspect_project_links", {}).catch(() => null),
+    ]);
 
-  if (tagsRes && !tagsRes.isError) {
-    const data = tagsRes.structuredContent || JSON.parse(tagsRes.content[0].text);
-    const list = Array.isArray(data.tags) ? data.tags : [];
-    setBadge(badgeTags, list.length);
-  }
-  if (tasksRes && !tasksRes.isError) {
-    const data = tasksRes.structuredContent || JSON.parse(tasksRes.content[0].text);
-    const count = typeof data.total === "number" ? data.total : (Array.isArray(data.tasks) ? data.tasks.length : 0);
-    setBadge(badgeTasks, count);
-  }
-  if (linksRes && !linksRes.isError) {
-    const data = linksRes.structuredContent || JSON.parse(linksRes.content[0].text);
-    const brokenCount = Array.isArray(data.brokenLinks) ? data.brokenLinks.length : 0;
-    const ambigCount = Array.isArray(data.ambiguousTargets) ? data.ambiguousTargets.length : 0;
-    setBadge(badgeLinks, brokenCount + ambigCount);
+    if (tagsRes && !tagsRes.isError) {
+      const data = parseToolJson(tagsRes, {});
+      const list = Array.isArray(data.tags) ? data.tags : [];
+      setBadge(badgeTags, list.length);
+    }
+    if (tasksRes && !tasksRes.isError) {
+      const data = parseToolJson(tasksRes, {});
+      const count = typeof data.total === "number" ? data.total : (Array.isArray(data.tasks) ? data.tasks.length : 0);
+      setBadge(badgeTasks, count);
+    }
+    if (linksRes && !linksRes.isError) {
+      const data = parseToolJson(linksRes, {});
+      const brokenCount = Array.isArray(data.brokenLinks) ? data.brokenLinks.length : 0;
+      const ambigCount = Array.isArray(data.ambiguousTargets) ? data.ambiguousTargets.length : 0;
+      setBadge(badgeLinks, brokenCount + ambigCount);
+    }
+  } catch {
+    // Badge refresh is auxiliary; never throw unhandled rejections.
   }
 }
 
 async function loadBacklinks(path) {
+  const reqSeq = ++backlinksReqSeq;
   backlinksPanel.hidden = true;
   while (backlinksList.firstChild) backlinksList.removeChild(backlinksList.firstChild);
   try {
     const result = await callScopedTool("get_backlinks", { path });
+    if (reqSeq !== backlinksReqSeq || path !== currentFilePath) return;
     if (result.isError) return;
-    const data = result.structuredContent || JSON.parse(result.content[0].text);
+    const data = parseToolJson(result, {});
     const items = Array.isArray(data.backlinks) ? data.backlinks : [];
     if (items.length === 0) return;
 
@@ -2373,27 +2533,31 @@ async function loadBacklinks(path) {
 async function loadFiles() {
   if (!isVisible()) return;
   transcludeCache.clear();
+  assetLoader.clear();
   refreshBtn.disabled = true;
   showBanner("正在扫描项目中的文档文件…");
   try {
     let result = await callScopedTool("list_markdown_files", { includeDocs: true });
-    if (result && result.isError && /additionalProperties|Unexpected|includeDocs/i.test(result.content?.[0]?.text || "")) {
+    if (result && result.isError && LEGACY_SCHEMA_ERR_RE.test(result.content?.[0]?.text || "")) {
       result = await callScopedTool("list_markdown_files", {});
     }
     if (result.isError) {
       throw new Error(result.content?.[0]?.text || "列出文件失败");
     }
-    const data = result.structuredContent || JSON.parse(result.content[0].text);
+    const data = parseToolJson(result, {});
     const nextProject = typeof data.project === "string" && data.project ? data.project : "未知（请重新加载插件）";
-    if (currentProjectName && currentProjectName !== nextProject && currentFilePath) {
-      docViewer.hidden = true;
-      docEmpty.hidden = false;
-      currentFilePath = "";
-      isDirty = false;
-      activeDraftExceedsQuota = false;
-      restoredFromDraft = false;
-      conflictInfo = null;
-      schedulePersistState();
+    if (currentProjectName && currentProjectName !== nextProject) {
+      flushPendingDraftAndState();
+      if (currentFilePath) {
+        docViewer.hidden = true;
+        docEmpty.hidden = false;
+        currentFilePath = "";
+        isDirty = false;
+        activeDraftExceedsQuota = false;
+        restoredFromDraft = false;
+        conflictInfo = null;
+      }
+      resetWorkspaceViewState();
     }
     currentProjectName = nextProject;
     discoveredWorkspaces = Array.isArray(data.workspaces) && data.workspaces.length > 0
@@ -2455,6 +2619,7 @@ async function convertOfficeToMarkdown(officeData) {
 }
 
 async function openProjectFile(path, options = {}) {
+  const reqSeq = ++openFileReqSeq;
   const {
     anchorSlug = "",
     line = 0,
@@ -2463,16 +2628,19 @@ async function openProjectFile(path, options = {}) {
     ignoreDraft = false,
     preserveView = false,
   } = options;
+  clearTimeout(draftTimer);
+  draftTimer = null;
   if (!preserveView) {
     showBanner(`正在读取 ${path}…`);
   }
   try {
     if (!isMarkdownPath(path)) {
       const result = await callScopedTool("read_office_document", { path });
+      if (reqSeq !== openFileReqSeq) return;
       if (result.isError) {
         throw new Error(result.content?.[0]?.text || "读取文档失败");
       }
-      const data = result.structuredContent || JSON.parse(result.content[0].text);
+      const data = parseToolJson(result, { path, markdown: result.content?.[0]?.text || "" });
       cleanupOfficeViewer();
       collapsedDocHeadings.clear();
       currentFilePath = data.path || path;
@@ -2528,6 +2696,7 @@ async function openProjectFile(path, options = {}) {
     }
 
     const result = await callScopedTool("read_markdown_file", { path });
+    if (reqSeq !== openFileReqSeq) return;
     if (result.isError) {
       throw new Error(result.content?.[0]?.text || "读取文件失败");
     }
@@ -2561,7 +2730,7 @@ async function openProjectFile(path, options = {}) {
     }
 
     const savedDraft = !ignoreDraft && !currentFileReadOnly
-      ? getDraft(store, currentProjectName, currentFilePath)
+      ? readDraftFor(currentFilePath)
       : null;
 
     const activeContent = savedDraft ? savedDraft.content : savedFileContent;
@@ -2611,7 +2780,7 @@ async function openProjectFile(path, options = {}) {
           findBar.open(query, targetBlock, { caseSensitive });
         }
       } else if (anchorSlug) {
-        const targetEl = document.getElementById(anchorSlug);
+        const targetEl = findHeadingInContainer(docContent, anchorSlug);
         if (targetEl) {
           unfoldAncestorsOf(docContent, targetEl, collapsedDocHeadings);
           targetEl.scrollIntoView({ behavior: "smooth" });
@@ -2619,6 +2788,7 @@ async function openProjectFile(path, options = {}) {
       }
     }
   } catch (err) {
+    if (reqSeq !== openFileReqSeq) return;
     showBanner(`读取失败: ${err.message}`, true);
   }
 }
@@ -2627,52 +2797,76 @@ async function saveCurrentFile(force = false) {
   if (!currentFilePath || currentFileReadOnly) return false;
   if (!isDirty && !force) return true;
 
+  const reqPath = currentFilePath;
+  const reqContent = docEditor.value;
+  const reqBaseEtag = currentBaseEtag;
   saveBtn.disabled = true;
   try {
-    const content = docEditor.value;
     const result = await callScopedTool("save_markdown_file", {
-      path: currentFilePath,
-      content,
-      expectedEtag: currentBaseEtag || undefined,
+      path: reqPath,
+      content: reqContent,
+      expectedEtag: reqBaseEtag || undefined,
       force,
     });
     if (result.isError) throw new Error(result.content?.[0]?.text || "保存失败");
-    const data = result.structuredContent || {};
+    const data = parseToolJson(result, {});
 
     if (data.conflict) {
+      if (currentFilePath !== reqPath) {
+        showBanner(`「${reqPath}」保存时发生外部修改冲突，请切回该文件处理。`, true);
+        return false;
+      }
       conflictInfo = {
-        path: currentFilePath,
+        path: reqPath,
         diskEtag: data.diskEtag || "",
         diskBytes: data.diskBytes || 0,
       };
-      if (canPersistDraft(store, currentProjectName, currentFilePath, content, currentBaseEtag)) {
+      const latestText = docEditor.value;
+      if (canSaveDraftFor(reqPath, latestText, reqBaseEtag)) {
         activeDraftExceedsQuota = false;
-        setDraft(store, currentProjectName, currentFilePath, content, currentBaseEtag);
+        writeDraftFor(reqPath, latestText, reqBaseEtag);
       } else {
         activeDraftExceedsQuota = true;
-        deleteDraft(store, currentProjectName, currentFilePath);
+        removeDraftFor(reqPath);
       }
       schedulePersistState(true);
       updateDirtyState();
-      openConflictDialog();
+      openConflictDialog(false);
       return false;
     }
 
-    savedFileContent = content;
+    if (currentFilePath !== reqPath) {
+      removeDraftFor(reqPath);
+      schedulePersistState(true);
+      showToast(`已安全保存 ${reqPath}`);
+      await request("ui/notify", { tone: "info", message: `已保存 ${reqPath}` }).catch(() => {});
+      refreshRailBadges();
+      return true;
+    }
+
+    const editedDuringSave = docEditor.value !== reqContent;
+    savedFileContent = reqContent;
     currentBaseEtag = data.etag || "";
-    currentFileBytes = data.bytes || encoder.encode(content).length;
+    currentFileBytes = data.bytes || encoder.encode(reqContent).length;
     currentFileTruncated = false;
-    activeDraftExceedsQuota = false;
     restoredFromDraft = false;
     conflictInfo = null;
-    deleteDraft(store, currentProjectName, currentFilePath);
-    updateDirtyState();
-    renderDocContent(content);
+    if (!editedDuringSave) {
+      clearTimeout(draftTimer);
+      draftTimer = null;
+      activeDraftExceedsQuota = false;
+      removeDraftFor(reqPath);
+      updateDirtyState();
+      renderDocContent(reqContent);
+    } else {
+      updateDirtyState();
+      scheduleDraftSave();
+    }
     renderFileList();
     schedulePersistState(true);
-    showToast(`已安全保存 ${currentFilePath}`);
-    await request("ui/notify", { tone: "info", message: `已保存 ${currentFilePath}` }).catch(() => {});
-    loadBacklinks(currentFilePath);
+    showToast(`已安全保存 ${reqPath}`);
+    await request("ui/notify", { tone: "info", message: `已保存 ${reqPath}` }).catch(() => {});
+    loadBacklinks(reqPath);
     refreshRailBadges();
     return true;
   } catch (err) {
@@ -2683,19 +2877,21 @@ async function saveCurrentFile(force = false) {
   }
 }
 
-openConflictBtn.addEventListener("click", openConflictDialog);
+openConflictBtn.addEventListener("click", () => openConflictDialog(false));
 
 conflictKeepBtn.addEventListener("click", () => {
   conflictModal.hidden = true;
-  if (canPersistDraft(store, currentProjectName, currentFilePath, docEditor.value, currentBaseEtag)) {
+  clearTimeout(draftTimer);
+  draftTimer = null;
+  if (canSaveDraftFor(currentFilePath, docEditor.value, currentBaseEtag)) {
     activeDraftExceedsQuota = false;
-    setDraft(store, currentProjectName, currentFilePath, docEditor.value, currentBaseEtag);
+    writeDraftFor(currentFilePath, docEditor.value, currentBaseEtag);
     schedulePersistState(true);
     updateDirtyState();
     showToast("已保留本地草稿，磁盘文件未被覆盖");
   } else {
     activeDraftExceedsQuota = true;
-    deleteDraft(store, currentProjectName, currentFilePath);
+    removeDraftFor(currentFilePath);
     schedulePersistState(true);
     updateDirtyState();
     showBanner("当前修改超出 56 KiB 本地草稿缓存上限，无法跨重开保留；磁盘文件未被覆盖，请手动保存或备份。", true);
@@ -2704,10 +2900,12 @@ conflictKeepBtn.addEventListener("click", () => {
 
 conflictReloadBtn.addEventListener("click", () => {
   conflictModal.hidden = true;
+  clearTimeout(draftTimer);
+  draftTimer = null;
   conflictInfo = null;
   activeDraftExceedsQuota = false;
   restoredFromDraft = false;
-  deleteDraft(store, currentProjectName, currentFilePath);
+  removeDraftFor(currentFilePath);
   openProjectFile(currentFilePath, { ignoreDraft: true });
   showToast("已重新加载磁盘最新版本");
 });
@@ -2718,10 +2916,12 @@ conflictForceBtn.addEventListener("click", async () => {
 });
 
 restoreDiskBtn.addEventListener("click", () => {
+  clearTimeout(draftTimer);
+  draftTimer = null;
   conflictInfo = null;
   activeDraftExceedsQuota = false;
   restoredFromDraft = false;
-  deleteDraft(store, currentProjectName, currentFilePath);
+  removeDraftFor(currentFilePath);
   openProjectFile(currentFilePath, { ignoreDraft: true });
   showToast("已恢复磁盘版本");
 });
@@ -2762,7 +2962,7 @@ function renderQuickOpenList() {
     btn.className = "file-item" + (idx === 0 ? " kbd-active" : "");
     const nameSpan = document.createElement("span");
     nameSpan.className = "file-name";
-    if (hasDraftForFile(store, currentProjectName, item.path)) {
+    if (fileHasDraft(item.path)) {
       const dot = document.createElement("span");
       dot.className = "file-item-status";
       nameSpan.appendChild(dot);
@@ -2816,7 +3016,10 @@ for (const [modal, onClose] of [
   [leaveModal, () => { leaveModal.hidden = true; pendingLeaveAction = null; }],
   [conflictModal, () => { conflictModal.hidden = true; }],
   [lightboxModal, closeLightbox],
+  [newDocModal, () => { if (newDocModal) newDocModal.hidden = true; }],
+  [renameDocModal, () => { if (renameDocModal) renameDocModal.hidden = true; }],
 ]) {
+  if (!modal) continue;
   modal.addEventListener("click", (event) => {
     if (event.target === modal) onClose();
   });
@@ -2845,7 +3048,7 @@ formatBar.addEventListener("click", (event) => {
   if (fmt === "heading") {
     const start = docEditor.selectionStart;
     const val = docEditor.value;
-    const lineStart = val.lastIndexOf("\n", Math.max(0, start - 1)) + 1;
+    const lineStart = start === 0 ? 0 : val.lastIndexOf("\n", start - 1) + 1;
     let lineEnd = val.indexOf("\n", start);
     if (lineEnd === -1) lineEnd = val.length;
     const line = val.slice(lineStart, lineEnd);
@@ -2895,32 +3098,40 @@ async function handleInlineTaskToggle(line, checked, checkboxEl) {
     return;
   }
 
+  const reqPath = currentFilePath;
+  const reqSaved = savedFileContent;
   try {
     const result = await callScopedTool("toggle_markdown_task", {
-      path: currentFilePath,
+      path: reqPath,
       line,
       checked,
       expectedEtag: currentBaseEtag,
     });
     if (result.isError) throw new Error(result.content?.[0]?.text || "更新任务失败");
-    const data = result.structuredContent || JSON.parse(result.content[0].text);
+    const data = parseToolJson(result, {});
     if (data.conflict) {
       if (checkboxEl) checkboxEl.checked = !checked;
-      conflictInfo = {
-        path: currentFilePath,
-        diskEtag: data.diskEtag || "",
-        diskBytes: data.diskBytes || 0,
-      };
-      updateStatusPills();
-      openConflictDialog();
+      if (currentFilePath === reqPath) {
+        conflictInfo = {
+          path: reqPath,
+          diskEtag: data.diskEtag || "",
+          diskBytes: data.diskBytes || 0,
+        };
+        updateStatusPills();
+        openConflictDialog(false);
+      }
       return;
     }
-    currentBaseEtag = data.etag || currentBaseEtag;
-    const lines = savedFileContent.split("\n");
-    if (line >= 1 && line <= lines.length) {
-      lines[line - 1] = lines[line - 1].replace(/^(\s*(?:[-*+]|\d{1,9}[.)])\s+\[)[ xX](\])/, `$1${checked ? "x" : " "}$2`);
-      savedFileContent = lines.join("\n");
-      docEditor.value = savedFileContent;
+    if (currentFilePath === reqPath) {
+      currentBaseEtag = data.etag || currentBaseEtag;
+      const lines = reqSaved.split("\n");
+      if (line >= 1 && line <= lines.length) {
+        lines[line - 1] = lines[line - 1].replace(/^(\s*(?:[-*+]|\d{1,9}[.)])\s+\[)[ xX](\])/, `$1${checked ? "x" : " "}$2`);
+        savedFileContent = lines.join("\n");
+        if (!isDirty && docEditor.value === reqSaved) {
+          docEditor.value = savedFileContent;
+        }
+      }
     }
     showToast(`已安全回写第 ${line} 行任务`);
     refreshRailBadges();
@@ -3055,8 +3266,17 @@ function parseTaskMetadataClient(rawText, checked = false) {
   return { cleanText: clean || String(rawText || "").trim(), priority, due, assignee, group, color, status };
 }
 
-function formatTaskMetadataClient(rawText, { priority = "", due = "", assignee = "", group = "", color = "", status = "" }) {
-  const base = parseTaskMetadataClient(rawText).cleanText;
+function formatTaskMetadataClient(rawText, patch = {}) {
+  const existing = parseTaskMetadataClient(rawText);
+  const base = typeof patch.cleanText === "string" && patch.cleanText.trim()
+    ? patch.cleanText.trim()
+    : existing.cleanText;
+  const priority = patch.priority !== undefined ? patch.priority : existing.priority;
+  const due = patch.due !== undefined ? patch.due : existing.due;
+  const assignee = patch.assignee !== undefined ? patch.assignee : existing.assignee;
+  const group = patch.group !== undefined ? patch.group : existing.group;
+  const color = patch.color !== undefined ? patch.color : existing.color;
+  const status = patch.status !== undefined ? patch.status : existing.status;
   const parts = base ? [base] : [];
   if (priority === "high") parts.push("P1");
   else if (priority === "medium") parts.push("P2");
@@ -3071,6 +3291,20 @@ function formatTaskMetadataClient(rawText, { priority = "", due = "", assignee =
   const cleanStatus = String(status || "").trim().toLowerCase();
   if (cleanStatus === "doing" || cleanStatus === "review") parts.push(`status:${cleanStatus}`);
   return parts.join(" ");
+}
+
+async function reloadCurrentFileIfSafe(updatedDiskEtag = "") {
+  if (!currentFilePath) return;
+  if (!isDirty) {
+    await openProjectFile(currentFilePath, { ignoreDraft: true, preserveView: true });
+  } else if (updatedDiskEtag && updatedDiskEtag !== currentBaseEtag) {
+    conflictInfo = {
+      path: currentFilePath,
+      diskEtag: updatedDiskEtag,
+      diskBytes: currentFileBytes,
+    };
+    updateStatusPills();
+  }
 }
 
 function enrichTaskItem(task) {
@@ -3152,10 +3386,10 @@ function renderSingleTaskRow(task, today) {
       task.checked = out.checked;
       showToast(`已安全回写 ${task.path}:${task.line}`);
       if (task.path === currentFilePath) {
-        await openProjectFile(currentFilePath, { ignoreDraft: !isDirty, preserveView: true });
+        await reloadCurrentFileIfSafe(out.etag);
       }
       loadTasksPanel();
-      if (kanbanOpen) loadKanbanTasks();
+      if (kanbanOpen || cachedAllTasks.length > 0) loadKanbanTasks();
     } catch (err) {
       cb.checked = !cb.checked;
       showBanner(`更新待办失败: ${err.message}`, true);
@@ -3727,7 +3961,7 @@ document.addEventListener("keydown", (event) => {
     event.preventDefault();
     openQuickOpen();
   } else if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
-    if (!docViewer.hidden && !currentFileReadOnly && isDirty) {
+    if (store.ui.activeTab === "files" && !docViewer.hidden && !currentFileReadOnly && isDirty) {
       event.preventDefault();
       saveCurrentFile();
     }
@@ -3741,12 +3975,12 @@ document.addEventListener("keydown", (event) => {
     fulltextInput.focus();
     fulltextInput.select();
   } else if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "f") {
-    if (!docViewer.hidden) {
+    if (store.ui.activeTab === "files" && !docViewer.hidden) {
       event.preventDefault();
       findBar.open();
     }
   } else if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "h") {
-    if (!docViewer.hidden) {
+    if (store.ui.activeTab === "files" && !docViewer.hidden) {
       event.preventDefault();
       findBar.open("", null, true);
     }
@@ -3763,6 +3997,10 @@ document.addEventListener("keydown", (event) => {
       setFocusMode(false);
     } else if (!lightboxModal.hidden) {
       closeLightbox();
+    } else if (newDocModal && !newDocModal.hidden) {
+      newDocModal.hidden = true;
+    } else if (renameDocModal && !renameDocModal.hidden) {
+      renameDocModal.hidden = true;
     } else if (newTaskModal && !newTaskModal.hidden) {
       newTaskModal.hidden = true;
     } else if (taskMetaModal && !taskMetaModal.hidden) {
@@ -4239,28 +4477,33 @@ if (taskMetaModal) taskMetaModal.addEventListener("click", (event) => {
 });
 async function applyTaskMetaPatch(task, metaPayload) {
   let out = null;
-  try {
-    const res = await callScopedTool("update_markdown_task_meta", {
-      path: task.path,
-      line: task.line,
-      expectedEtag: task.etag,
-      ...metaPayload,
-    });
-    if (res && !res.isError) {
-      out = res.structuredContent || JSON.parse(res.content[0].text);
+  let shouldFallback = false;
+  const res = await callScopedTool("update_markdown_task_meta", {
+    path: task.path,
+    line: task.line,
+    expectedEtag: task.etag,
+    ...metaPayload,
+  });
+  if (res && !res.isError) {
+    out = parseToolJson(res, {});
+  } else {
+    const errText = res?.content?.[0]?.text || "更新任务属性失败";
+    if (/Unknown tool/i.test(errText)) {
+      shouldFallback = true;
+    } else {
+      throw new Error(errText);
     }
-  } catch {
-    out = null;
   }
 
-  if (!out) {
-    // Fallback via read_markdown_file + save_markdown_file with ETag protection
+  if (shouldFallback) {
+    // Fallback only when legacy server does not implement update_markdown_task_meta
     const readRes = await callScopedTool("read_markdown_file", { path: task.path });
     if (readRes.isError) throw new Error(readRes.content?.[0]?.text || "读取任务所在文件失败");
-    const docData = readRes.structuredContent || JSON.parse(readRes.content[0].text);
+    const docData = readRes.structuredContent || { content: readRes.content?.[0]?.text || "", etag: "" };
     if (docData.etag !== task.etag) {
       out = { conflict: true };
     } else {
+      const eol = (docData.content || "").includes("\r\n") ? "\r\n" : "\n";
       const lines = (docData.content || "").split(/\r?\n/);
       const idx = task.line - 1;
       if (idx < 0 || idx >= lines.length) throw new Error("任务行号超出范围");
@@ -4279,11 +4522,11 @@ async function applyTaskMetaPatch(task, metaPayload) {
       lines[idx] = `${m[1]}${mark}${m[3]}${formatted}`;
       const saveRes = await callScopedTool("save_markdown_file", {
         path: task.path,
-        content: lines.join("\n"),
+        content: lines.join(eol),
         expectedEtag: task.etag,
       });
       if (saveRes.isError) throw new Error(saveRes.content?.[0]?.text || "保存任务属性失败");
-      out = saveRes.structuredContent || JSON.parse(saveRes.content[0].text);
+      out = parseToolJson(saveRes, {});
     }
   }
 
@@ -4292,11 +4535,13 @@ async function applyTaskMetaPatch(task, metaPayload) {
     return false;
   }
   if (task.path === currentFilePath) {
-    await openProjectFile(currentFilePath, { ignoreDraft: !isDirty, preserveView: true });
+    await reloadCurrentFileIfSafe(out.etag);
   }
   refreshRailBadges();
   loadTasksPanel();
-  if (kanbanOpen) await loadKanbanTasks();
+  if (kanbanOpen || cachedAllTasks.length > 0) {
+    await loadKanbanTasks();
+  }
   return true;
 }
 
@@ -4371,24 +4616,31 @@ function renderKanbanFromCache() {
       renderKanbanFromCache();
     },
     onRenameTask: async (task, cleanText) => {
-      const ok = await applyTaskMetaPatch(task, { cleanText });
-      if (ok) showToast(`已重命名任务 ${task.path}:${task.line}`);
+      try {
+        const ok = await applyTaskMetaPatch(task, { cleanText });
+        if (ok) showToast(`已重命名任务 ${task.path}:${task.line}`);
+      } catch (err) {
+        showBanner(`重命名任务失败: ${err.message}`, true);
+      }
     },
     onMoveTask: async (task, patch) => {
-      const ok = await applyTaskMetaPatch(task, patch);
-      if (ok) showToast(`已更新 ${task.path}:${task.line}`);
+      try {
+        const ok = await applyTaskMetaPatch(task, patch);
+        if (ok) showToast(`已更新 ${task.path}:${task.line}`);
+      } catch (err) {
+        showBanner(`更新任务失败: ${err.message}`, true);
+      }
     },
     onToggleTask: async (task, checked) => {
-      const ok = await applyTaskMetaPatch(task, {
-        status: checked ? "done" : "todo",
-        checked,
-        priority: task.priority || "",
-        due: task.due || "",
-        assignee: task.assignee || "",
-        group: task.group || "",
-        color: task.color || "",
-      });
-      if (ok) showToast(`已更新 ${task.path}:${task.line}`);
+      try {
+        const ok = await applyTaskMetaPatch(task, {
+          status: checked ? "done" : "todo",
+          checked,
+        });
+        if (ok) showToast(`已更新 ${task.path}:${task.line}`);
+      } catch (err) {
+        showBanner(`更新任务失败: ${err.message}`, true);
+      }
     },
     onEditTask: (task) => openTaskMetaModal(task),
     onOpenTaskLocation: (task) => {
@@ -4487,8 +4739,8 @@ if (tmSaveBtn) tmSaveBtn.addEventListener("click", async () => {
     checked: chosenStatus === "done",
     priority: tmPriority.value || "",
     due: tmDue.value || "",
-    assignee: tmAssignee.value.trim().replace(/^@/, ""),
-    group: tmGroup.value.trim(),
+    assignee: tmAssignee.value.trim().replace(/^@/, "").replace(/\s+/g, "_"),
+    group: tmGroup.value.trim().replace(/\s+/g, "_"),
     color: editingTaskColor || "",
   };
   try {
@@ -4512,13 +4764,16 @@ async function switchWorkspaceScope(nextScope) {
   const norm = nextScope === "all" ? "all" : "project";
   if (getActiveScope() === norm) return;
   guardUnsavedAction(async () => {
+    flushPendingDraftAndState();
     cleanupOfficeViewer();
     updateDocWorkspacePill("");
     store.ui.workspaceScope = norm;
-    cachedGraphData = null;
     currentFilePath = "";
     isDirty = false;
+    activeDraftExceedsQuota = false;
+    restoredFromDraft = false;
     conflictInfo = null;
+    resetWorkspaceViewState();
     if (!kanbanOpen && !graphOpen) {
       docViewer.hidden = true;
       docEmpty.hidden = false;
@@ -4595,10 +4850,11 @@ if (ntSaveBtn) ntSaveBtn.addEventListener("click", async () => {
   try {
     const readRes = await callScopedTool("read_markdown_file", { path: targetPath });
     if (readRes.isError) throw new Error(readRes.content?.[0]?.text || "读取目标文档失败");
-    const docData = readRes.structuredContent || JSON.parse(readRes.content[0].text);
+    const docData = readRes.structuredContent || { content: readRes.content?.[0]?.text || "", etag: "" };
     const chosenStatus = ntStatus ? ntStatus.value : "todo";
     const isDone = chosenStatus === "done";
     const formattedBody = formatTaskMetadataClient(rawDesc, {
+      cleanText: rawDesc,
       priority: ntPriority ? ntPriority.value : "",
       due: ntDue ? ntDue.value : "",
       assignee: ntAssignee ? ntAssignee.value.trim().replace(/^@/, "") : "",
@@ -4617,7 +4873,7 @@ if (ntSaveBtn) ntSaveBtn.addEventListener("click", async () => {
       expectedEtag: docData.etag,
     });
     if (saveRes.isError) throw new Error(saveRes.content?.[0]?.text || "写入新待办失败");
-    const saveOut = saveRes.structuredContent || JSON.parse(saveRes.content[0].text);
+    const saveOut = parseToolJson(saveRes, {});
     if (saveOut.conflict) {
       showBanner(`${targetPath} 已被外部修改，请重试。`, true);
       return;
@@ -4625,11 +4881,11 @@ if (ntSaveBtn) ntSaveBtn.addEventListener("click", async () => {
     newTaskModal.hidden = true;
     showToast(`已在 ${targetPath} 新增待办事项`);
     if (targetPath === currentFilePath) {
-      await openProjectFile(currentFilePath, { ignoreDraft: !isDirty, preserveView: true });
+      await reloadCurrentFileIfSafe(saveOut.etag);
     }
     refreshRailBadges();
     loadTasksPanel();
-    if (kanbanOpen) await loadKanbanTasks();
+    if (kanbanOpen || cachedAllTasks.length > 0) await loadKanbanTasks();
   } catch (err) {
     showBanner(`新建待办失败: ${err.message}`, true);
   } finally {
@@ -4640,7 +4896,9 @@ if (ntSaveBtn) ntSaveBtn.addEventListener("click", async () => {
 attachInteractiveHandlers(docContent);
 attachInteractiveHandlers(snippetPreview);
 onVisibilityChanged((nowVisible) => {
-  if (nowVisible && store.ui.activeTab === "files" && allFiles.length === 0) {
+  if (!nowVisible) {
+    flushPendingDraftAndState();
+  } else if (store.ui.activeTab === "files" && allFiles.length === 0) {
     loadFiles();
   }
 });
@@ -4774,7 +5032,7 @@ function renderDocTabs() {
     tab.appendChild(pinBtn);
 
     const label = document.createElement("span");
-    const dirtyDot = hasDraftForFile(store, currentProjectName, path) ? "● " : "";
+    const dirtyDot = fileHasDraft(path) ? "● " : "";
     label.textContent = dirtyDot + path.split("/").pop();
     tab.appendChild(label);
 
@@ -4785,16 +5043,20 @@ function renderDocTabs() {
       closeBtn.textContent = "×";
       closeBtn.addEventListener("click", (ev) => {
         ev.stopPropagation();
-        const idx = openTabs.indexOf(path);
-        if (idx !== -1) openTabs.splice(idx, 1);
         if (path === currentFilePath) {
-          if (openTabs.length > 0) {
-            const nextPath = openTabs[Math.min(idx, openTabs.length - 1)];
-            guardUnsavedAction(() => openProjectFile(nextPath));
-          } else {
-            backBtn.click();
-          }
+          guardUnsavedAction(() => {
+            const idx = openTabs.indexOf(path);
+            if (idx !== -1) openTabs.splice(idx, 1);
+            if (openTabs.length > 0) {
+              const nextPath = openTabs[Math.min(idx, openTabs.length - 1)];
+              openProjectFile(nextPath);
+            } else {
+              backBtn.click();
+            }
+          });
         } else {
+          const idx = openTabs.indexOf(path);
+          if (idx !== -1) openTabs.splice(idx, 1);
           renderDocTabs();
         }
       });
@@ -4918,7 +5180,18 @@ if (ndCreateBtn) {
     const crossWs = chosenWs !== currentProjectName || getActiveScope() === "all";
     const apiPath = crossWs ? `${chosenWs}/${innerPath}` : innerPath;
     const content = buildDocTemplate(ndTemplateSel.value, innerPath);
+    ndCreateBtn.disabled = true;
     try {
+      // Check existence before creating so existing files are never silently overwritten
+      const probe = await request("tools/call", {
+        name: "read_markdown_file",
+        arguments: { path: apiPath, ...(crossWs ? { scope: "all" } : {}) },
+      });
+      if (probe && !probe.isError) {
+        showBanner(`创建文档失败: 目标文件「${apiPath}」已存在，请更换路径以避免覆盖。`, true);
+        return;
+      }
+
       const args = {
         path: apiPath,
         content,
@@ -4927,16 +5200,23 @@ if (ndCreateBtn) {
       };
       const res = await request("tools/call", { name: "save_markdown_file", arguments: args });
       if (res.isError) throw new Error(res.content?.[0]?.text || "创建失败");
-      if (crossWs && getActiveScope() !== "all") {
-        store.ui.workspaceScope = "all";
-        applyScopeUI();
-      }
       newDocModal.hidden = true;
-      await loadFiles();
-      await openProjectFile(apiPath);
-      showToast(`已在工作区「${chosenWs}」创建 ${innerPath}`);
+      guardUnsavedAction(async () => {
+        if (crossWs && getActiveScope() !== "all") {
+          flushPendingDraftAndState();
+          store.ui.workspaceScope = "all";
+          resetWorkspaceViewState();
+          applyScopeUI();
+          schedulePersistState(true);
+        }
+        await loadFiles();
+        await openProjectFile(apiPath);
+        showToast(`已在工作区「${chosenWs}」创建 ${innerPath}`);
+      });
     } catch (err) {
       showBanner(`创建文档失败: ${err.message}`, true);
+    } finally {
+      ndCreateBtn.disabled = false;
     }
   });
 }
@@ -4956,29 +5236,56 @@ if (renameDocBtn && renameDocModal) {
     rdNewPathInput.select();
   });
   rdCancelBtn.addEventListener("click", () => { renameDocModal.hidden = true; });
-  rdConfirmBtn.addEventListener("click", async () => {
+  rdConfirmBtn.addEventListener("click", () => {
     const newPath = (rdNewPathInput.value || "").trim();
     if (!newPath || newPath === currentFilePath) {
       renameDocModal.hidden = true;
       return;
     }
-    try {
-      const res = await callScopedTool("rename_markdown_file", {
-        oldPath: currentFilePath,
-        newPath,
-        updateLinks: Boolean(rdUpdateLinksChk.checked),
-      });
-      if (res.isError) throw new Error(res.content?.[0]?.text || "重命名失败");
-      const out = res.structuredContent || JSON.parse(res.content[0].text);
-      const tabIdx = openTabs.indexOf(currentFilePath);
-      if (tabIdx !== -1) openTabs[tabIdx] = out.newPath;
-      renameDocModal.hidden = true;
-      await loadFiles();
-      await openProjectFile(out.newPath);
-      showToast(`已移动至 ${out.newPath}${out.updatedCount ? `（同步更新 ${out.updatedCount} 篇引用）` : ""}`);
-    } catch (err) {
-      showBanner(`重命名失败: ${err.message}`, true);
-    }
+    const oldPath = currentFilePath;
+    const shouldUpdateLinks = Boolean(rdUpdateLinksChk.checked);
+    renameDocModal.hidden = true;
+    guardUnsavedAction(async () => {
+      rdConfirmBtn.disabled = true;
+      try {
+        const res = await callScopedTool("rename_markdown_file", {
+          oldPath,
+          newPath,
+          updateLinks: shouldUpdateLinks,
+        });
+        if (res.isError) throw new Error(res.content?.[0]?.text || "重命名失败");
+        const out = parseToolJson(res, { newPath });
+        const finalNewPath = out.newPath || newPath;
+        const oldDraft = readDraftFor(oldPath);
+        removeDraftFor(oldPath);
+        if (oldDraft) {
+          writeDraftFor(finalNewPath, oldDraft.content, oldDraft.baseEtag);
+        }
+        const tabIdx = openTabs.indexOf(oldPath);
+        if (tabIdx !== -1) openTabs[tabIdx] = finalNewPath;
+        if (pinnedTabs.has(oldPath)) {
+          pinnedTabs.delete(oldPath);
+          pinnedTabs.add(finalNewPath);
+        }
+        for (let hi = 0; hi < historyStack.length; hi++) {
+          if (historyStack[hi] === oldPath) historyStack[hi] = finalNewPath;
+        }
+        cachedGraphData = null;
+        cachedAllTasks = [];
+        cachedTags = [];
+        cachedLinksData = null;
+        transcludeCache.clear();
+        assetLoader.clear();
+        schedulePersistState(true);
+        await loadFiles();
+        await openProjectFile(finalNewPath);
+        showToast(`已移动至 ${finalNewPath}${out.updatedCount ? `（同步更新 ${out.updatedCount} 篇引用）` : ""}`);
+      } catch (err) {
+        showBanner(`重命名失败: ${err.message}`, true);
+      } finally {
+        rdConfirmBtn.disabled = false;
+      }
+    });
   });
 }
 
@@ -4990,38 +5297,56 @@ if (batchReplaceToggle && batchReplaceBox) {
 }
 
 if (batchReplaceBtn) {
-  batchReplaceBtn.addEventListener("click", async () => {
+  batchReplaceBtn.addEventListener("click", () => {
     const query = (fulltextInput.value || "").trim();
     const replacement = batchReplaceInput.value || "";
     if (!query) {
       showBanner("请先输入搜索关键字后再执行批量替换。", true);
       return;
     }
-    try {
-      const args = buildBatchReplaceArgs({
-        query,
-        replacement,
-        caseSensitive: searchCaseSensitive,
-        wholeWord: searchWholeWord,
-        regex: searchRegex,
-        pathPrefix: searchPathPrefix,
-        tags: [...selectedTags],
-      });
-      const res = await callScopedTool("replace_in_markdown_files", args);
-      if (res.isError) throw new Error(res.content?.[0]?.text || "批量替换失败");
-      const out = res.structuredContent || JSON.parse(res.content[0].text);
-      showToast(
-        out.totalReplacements > 0
-          ? `已替换 ${out.replacedFiles.length} 个文件，共 ${out.totalReplacements} 处`
-          : "当前搜索范围内未找到可替换内容",
-      );
-      await runFulltextSearch(query);
-      if (currentFilePath && out.replacedFiles.some((f) => f.path === currentFilePath)) {
-        await openProjectFile(currentFilePath, { ignoreDraft: true, preserveView: true });
+    guardUnsavedAction(async () => {
+      batchReplaceBtn.disabled = true;
+      try {
+        const args = buildBatchReplaceArgs({
+          query,
+          replacement,
+          caseSensitive: searchCaseSensitive,
+          wholeWord: searchWholeWord,
+          regex: searchRegex,
+          pathPrefix: searchPathPrefix,
+          tags: [...selectedTags],
+        });
+        if (currentFilePath && currentBaseEtag && !isDirty) {
+          args.expectedEtags = { [currentFilePath]: currentBaseEtag };
+        }
+        const res = await callScopedTool("replace_in_markdown_files", args);
+        if (res.isError) throw new Error(res.content?.[0]?.text || "批量替换失败");
+        const out = parseToolJson(res, { replacedFiles: [], totalReplacements: 0, conflicts: [] });
+        const replacedFiles = Array.isArray(out.replacedFiles) ? out.replacedFiles : [];
+        transcludeCache.clear();
+        cachedGraphData = null;
+        cachedAllTasks = [];
+        cachedTags = [];
+        cachedLinksData = null;
+        showToast(
+          out.totalReplacements > 0
+            ? `已替换 ${replacedFiles.length} 个文件，共 ${out.totalReplacements} 处`
+            : "当前搜索范围内未找到可替换内容",
+        );
+        await loadFiles();
+        await runFulltextSearch(query);
+        if (currentFilePath && replacedFiles.some((f) => f.path === currentFilePath)) {
+          clearTimeout(draftTimer);
+          draftTimer = null;
+          removeDraftFor(currentFilePath);
+          await openProjectFile(currentFilePath, { ignoreDraft: true, preserveView: true });
+        }
+      } catch (err) {
+        showBanner(`批量替换失败: ${err.message}`, true);
+      } finally {
+        batchReplaceBtn.disabled = false;
       }
-    } catch (err) {
-      showBanner(`批量替换失败: ${err.message}`, true);
-    }
+    });
   });
 }
 
@@ -5097,29 +5422,36 @@ attachEditorAssist({
     renderDocContent(docEditor.value);
   },
   onImageFile: (file) => {
-    if (!currentFilePath) return;
+    if (!currentFilePath || currentFileReadOnly) return;
     if (typeof file.size === "number" && file.size > MAX_ASSET_UPLOAD_BYTES) {
       showBanner("图片超过 512 KiB 上传限制，无法内联保存。", true);
       return;
     }
+    const reqPath = currentFilePath;
     const reader = new FileReader();
     reader.onload = async () => {
+      if (currentFilePath !== reqPath || currentFileReadOnly) return;
       const dataUrl = String(reader.result || "");
       const b64 = dataUrl.includes(",") ? dataUrl.split(",", 2)[1] : "";
       if (!b64) return;
-      const estimatedBytes = Math.floor((b64.length * 3) / 4);
+      const pad = b64.endsWith("==") ? 2 : (b64.endsWith("=") ? 1 : 0);
+      const estimatedBytes = Math.floor((b64.length * 3) / 4) - pad;
       if (estimatedBytes > MAX_ASSET_UPLOAD_BYTES) {
         showBanner("图片超过 512 KiB 上传限制，无法内联保存。", true);
         return;
       }
       try {
         const res = await callScopedTool("save_markdown_asset", {
-          docPath: currentFilePath,
+          docPath: reqPath,
           filename: file.name || "pasted.png",
           data: b64,
         });
         if (res.isError) throw new Error(res.content?.[0]?.text || "保存图片失败");
-        const out = res.structuredContent || JSON.parse(res.content[0].text);
+        const out = parseToolJson(res, {});
+        if (currentFilePath !== reqPath || currentFileReadOnly) {
+          showToast(`图片已保存至 ${out.assetHref}（当前已切换文档，未插入编辑器）`);
+          return;
+        }
         const start = docEditor.selectionStart;
         const snippet = `![${file.name || "图片"}](${out.assetHref})`;
         docEditor.value = docEditor.value.slice(0, start) + snippet + docEditor.value.slice(docEditor.selectionEnd);
@@ -5179,6 +5511,10 @@ function openSlidesModal() {
     onAssetMount: (figureEl, assetHref, alt) => {
       assetLoader.mountProjectImage(figureEl, currentFilePath, assetHref, alt, openLightbox);
     },
+    onDataview: (doc, hostEl, queryText) => {
+      const token = renderHydrateToken;
+      hydrateDataviewBlocks(hostEl.parentElement || slidesModal, token);
+    },
     onClose: closeSlidesModal,
   });
 }
@@ -5199,17 +5535,25 @@ async function openDailyNote() {
     guardUnsavedAction(() => openProjectFile(targetPath));
     return;
   }
-  const tpl = `---\ntitle: ${today} 工作日志\ndate: ${today}\ntags: [daily, journal]\n---\n\n# 📅 ${today} 工作日志\n\n## 今日聚焦\n\n- [ ] 梳理今日核心推进事项 P1 📅 ${today} status:doing\n\n## 进展与记录\n\n- \n\n## 明日计划\n\n- \n`;
   try {
+    // Always probe disk so repositories with >500 files never overwrite an existing daily note
+    const probe = await callScopedTool("read_markdown_file", { path: targetPath });
+    if (probe && !probe.isError) {
+      guardUnsavedAction(() => openProjectFile(targetPath));
+      return;
+    }
+    const tpl = `---\ntitle: ${today} 工作日志\ndate: ${today}\ntags: [daily, journal]\n---\n\n# 📅 ${today} 工作日志\n\n## 今日聚焦\n\n- [ ] 梳理今日核心推进事项 P1 📅 ${today} status:doing\n\n## 进展与记录\n\n- \n\n## 明日计划\n\n- \n`;
     const res = await callScopedTool("save_markdown_file", {
       path: targetPath,
       content: tpl,
       createDirs: true,
     });
     if (res.isError) throw new Error(res.content?.[0]?.text || "创建日记失败");
-    await loadFiles();
-    await openProjectFile(targetPath);
-    showToast(`已打开今日日记：${targetPath}`);
+    guardUnsavedAction(async () => {
+      await loadFiles();
+      await openProjectFile(targetPath);
+      showToast(`已打开今日日记：${targetPath}`);
+    });
   } catch (err) {
     showBanner(`创建今日日记失败: ${err.message}`, true);
   }
@@ -5232,14 +5576,18 @@ if (randomNoteBtn) randomNoteBtn.addEventListener("click", openRandomNote);
 
 if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
   window.addEventListener("beforeunload", (event) => {
+    flushPendingDraftAndState();
     if (
       isDirty &&
       currentFilePath &&
       !currentFileReadOnly &&
-      (activeDraftExceedsQuota || !canPersistDraft(store, currentProjectName, currentFilePath, docEditor.value, currentBaseEtag))
+      (activeDraftExceedsQuota || !canSaveDraftFor(currentFilePath, docEditor.value, currentBaseEtag))
     ) {
       event.preventDefault();
       event.returnValue = "";
     }
+  });
+  window.addEventListener("pagehide", () => {
+    flushPendingDraftAndState();
   });
 }

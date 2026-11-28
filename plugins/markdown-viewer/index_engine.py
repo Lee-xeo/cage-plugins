@@ -12,12 +12,107 @@ SKIP_DIRS = {"node_modules", "_output", "__pycache__", "dist", "build", "target"
 MAX_INDEX_FILE_BYTES = 512 * 1024
 
 WIKILINK_RE = re.compile(r"\[\[([^\[\]]+)\]\]")
-MD_LINK_RE = re.compile(r"!?\[[^\]]*\]\(([^)\s]+)(?:\s+[\"'][^\"']*[\"'])?\)")
+MD_LINK_RE = re.compile(r"!?\[[^\[\]\n]*\]\(([^)\s]+)(?:\s+[\"'][^\"']*[\"'])?\)")
 INLINE_CODE_RE = re.compile(r"`+[^`]*`+")
 INLINE_TAG_RE = re.compile(r"(?:^|[\s(（])#([a-zA-Z\u4e00-\u9fa5][a-zA-Z0-9_\-/\u4e00-\u9fa5]*)")
 TASK_LINE_RE = re.compile(r"^(\s*(?:[-*+]|\d{1,9}[.)])\s+\[)([ xX])(\]\s*)(.*)$")
-HEADING_RE = re.compile(r"^\s{0,3}#{1,6}\s+(.*?)(?:\s+#+\s*)?$")
+HEADING_RE = re.compile(r"^\s{0,3}#{1,6}\s+(.+)$")
 FENCE_RE = re.compile(r"^\s{0,3}(`{3,}|~{3,})")
+
+
+def _strip_leading_dot_slash(path: str) -> str:
+    text = str(path or "")
+    while text.startswith("./"):
+        text = text[2:]
+    return text
+
+
+def _extract_heading_text(line: str) -> str | None:
+    m = HEADING_RE.match(line)
+    if not m:
+        return None
+    raw = m.group(1).rstrip()
+    # Strip optional ATX closing hash sequence preceded by whitespace (linear scan, no ReDoS)
+    i = len(raw)
+    while i > 0 and raw[i - 1] == "#":
+        i -= 1
+    if i < len(raw) and (i == 0 or raw[i - 1].isspace()):
+        raw = raw[:i].rstrip()
+    return raw.strip()
+
+
+def _detect_unsafe_regex(pattern_str: str) -> bool:
+    """Detect common catastrophic backtracking (nested quantifier) patterns in user regexes."""
+    if not pattern_str:
+        return False
+    # Track nesting depth of groups and whether each group contains an unbounded quantifier or alternation
+    group_has_repeat: list[bool] = []
+    escaped = False
+    in_class = False
+    i = 0
+    n = len(pattern_str)
+    while i < n:
+        ch = pattern_str[i]
+        if escaped:
+            escaped = False
+            i += 1
+            continue
+        if ch == "\\":
+            escaped = True
+            i += 1
+            continue
+        if in_class:
+            if ch == "]":
+                in_class = False
+            i += 1
+            continue
+        if ch == "[":
+            in_class = True
+            i += 1
+            continue
+        if ch == "(":
+            group_has_repeat.append(False)
+            i += 1
+            continue
+        if ch == ")":
+            had_inner = group_has_repeat.pop() if group_has_repeat else False
+            # Check if the closed group is immediately followed by a quantifier
+            j = i + 1
+            has_outer_quant = False
+            if j < n and pattern_str[j] in ("+", "*"):
+                has_outer_quant = True
+            elif j < n and pattern_str[j] == "{":
+                close_brace = pattern_str.find("}", j + 1)
+                if close_brace != -1:
+                    brace_body = pattern_str[j + 1 : close_brace]
+                    if "," in brace_body:
+                        has_outer_quant = True
+                    elif brace_body.isdigit() and int(brace_body) >= 2:
+                        has_outer_quant = True
+            if had_inner and has_outer_quant:
+                return True
+            if group_has_repeat and (had_inner or has_outer_quant):
+                group_has_repeat[-1] = True
+            i += 1
+            continue
+        if ch in ("+", "*"):
+            if group_has_repeat:
+                group_has_repeat[-1] = True
+            i += 1
+            continue
+        if ch == "{":
+            close_brace = pattern_str.find("}", i + 1)
+            if close_brace != -1:
+                brace_body = pattern_str[i + 1 : close_brace]
+                if ("," in brace_body or (brace_body.isdigit() and int(brace_body) >= 2)) and group_has_repeat:
+                    group_has_repeat[-1] = True
+            i += 1
+            continue
+        if ch == "|" and group_has_repeat:
+            # Alternation inside a quantified group can also cause exponential backtracking (e.g. (a|a)+)
+            group_has_repeat[-1] = True
+        i += 1
+    return False
 
 VALID_TASK_COLORS = {"red", "orange", "amber", "green", "blue", "purple", "pink"}
 VALID_PRIORITIES = {"high", "medium", "low"}
@@ -105,39 +200,55 @@ def parse_task_metadata(raw_text: str, checked: bool = False) -> dict:
 
 def format_task_metadata(
     raw_text: str,
-    priority: str = "",
-    due: str = "",
-    assignee: str = "",
-    group: str = "",
-    color: str = "",
-    status: str = "",
-    clean_text: str = "",
+    priority: str | None = None,
+    due: str | None = None,
+    assignee: str | None = None,
+    group: str | None = None,
+    color: str | None = None,
+    status: str | None = None,
+    clean_text: str | None = None,
 ) -> str:
-    """Rewrite task metadata tokens cleanly while preserving or replacing the base task text."""
-    base = clean_text.strip() if isinstance(clean_text, str) and clean_text.strip() else parse_task_metadata(raw_text)["cleanText"]
+    """Rewrite task metadata tokens cleanly while preserving omitted fields (None) and clearing empty strings ("")."""
+    existing = parse_task_metadata(raw_text)
+
+    if clean_text is not None:
+        if not isinstance(clean_text, str):
+            raise ValueError("Parameter 'cleanText' must be a string.")
+        if any(ord(ch) < 32 or ord(ch) == 127 for ch in clean_text):
+            raise ValueError("Parameter 'cleanText' cannot contain line breaks or control characters.")
+        base = clean_text.strip() or existing["cleanText"]
+    else:
+        base = existing["cleanText"]
     parts = [base] if base else []
 
-    p = str(priority or "").strip().lower()
+    eff_priority = existing["priority"] if priority is None else priority
+    eff_due = existing["due"] if due is None else due
+    eff_assignee = existing["assignee"] if assignee is None else assignee
+    eff_group = existing["group"] if group is None else group
+    eff_color = existing["color"] if color is None else color
+    eff_status = existing["status"] if status is None else status
+
+    p = str(eff_priority or "").strip().lower()
     if p in VALID_PRIORITIES:
         parts.append({"high": "P1", "medium": "P2", "low": "P3"}[p])
 
-    d = str(due or "").strip()
+    d = str(eff_due or "").strip()
     if re.match(r"^\d{4}-\d{2}-\d{2}$", d):
         parts.append(f"📅 {d}")
 
-    a = str(assignee or "").strip().lstrip("@")
+    a = str(eff_assignee or "").strip().lstrip("@")
     if a and not re.search(r"[\s\x00-\x1f\x7f]", a):
         parts.append(f"@{a}")
 
-    g = str(group or "").strip()
+    g = str(eff_group or "").strip()
     if g and not re.search(r"[\s\x00-\x1f\x7f]", g):
         parts.append(f"group:{g}")
 
-    c = str(color or "").strip().lower()
+    c = str(eff_color or "").strip().lower()
     if c in VALID_TASK_COLORS:
         parts.append(f"color:{c}")
 
-    st = str(status or "").strip().lower()
+    st = str(eff_status or "").strip().lower()
     if st in ("doing", "review"):
         parts.append(f"status:{st}")
 
@@ -199,7 +310,7 @@ def _parse_frontmatter_tags(lines: list[str]) -> tuple[list[str], int]:
     return tags, end_idx + 1
 
 
-def _extract_file_data(rel_path: str, raw: bytes, mtime_ns: int, size: int) -> dict:
+def _extract_file_data(rel_path: str, raw: bytes, mtime_ns: int, size: int, ino: int = 0) -> dict:
     etag = hashlib.sha256(raw).hexdigest()[:16]
     text = raw.decode("utf-8")
     lines = text.splitlines()
@@ -236,9 +347,9 @@ def _extract_file_data(rel_path: str, raw: bytes, mtime_ns: int, size: int) -> d
             line_headings[idx] = current_heading
             continue
 
-        h_match = HEADING_RE.match(line)
-        if h_match:
-            current_heading = h_match.group(1).strip()
+        h_text = _extract_heading_text(line)
+        if h_text is not None:
+            current_heading = h_text
         line_headings[idx] = current_heading
 
         task_match = TASK_LINE_RE.match(line)
@@ -308,6 +419,7 @@ def _extract_file_data(rel_path: str, raw: bytes, mtime_ns: int, size: int) -> d
         "path": rel_path,
         "mtimeNs": mtime_ns,
         "size": size,
+        "ino": ino,
         "etag": etag,
         "tags": sorted(tags),
         "tasks": tasks,
@@ -325,6 +437,11 @@ class ProjectIndex:
         self._entries: dict[str, dict] = {}
         self._root: str = ""
         self._multi: dict[str, "ProjectIndex"] = {}
+
+    def invalidate(self) -> None:
+        self._entries.clear()
+        for sub in self._multi.values():
+            sub._entries.clear()
 
     def refresh_multi(self, workspace_roots: dict[str, str]) -> dict[str, dict]:
         """Refresh and merge incremental indexes across multiple named workspace directories."""
@@ -398,7 +515,12 @@ class ProjectIndex:
                 seen.add(rel_path)
 
                 prev = self._entries.get(rel_path)
-                if prev and prev["mtimeNs"] == st.st_mtime_ns and prev["size"] == st.st_size:
+                if (
+                    prev
+                    and prev["mtimeNs"] == st.st_mtime_ns
+                    and prev["size"] == st.st_size
+                    and prev.get("ino") == st.st_ino
+                ):
                     continue
 
                 try:
@@ -407,7 +529,9 @@ class ProjectIndex:
                     if b"\x00" in raw:
                         self._entries.pop(rel_path, None)
                         continue
-                    self._entries[rel_path] = _extract_file_data(rel_path, raw, st.st_mtime_ns, st.st_size)
+                    self._entries[rel_path] = _extract_file_data(
+                        rel_path, raw, st.st_mtime_ns, st.st_size, ino=st.st_ino
+                    )
                 except (OSError, UnicodeDecodeError):
                     self._entries.pop(rel_path, None)
 
@@ -442,8 +566,12 @@ def summarize_tasks(
         limit = 500
     if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
         raise ValueError("Parameter 'limit' must be a positive integer.")
+    if path_prefix is None:
+        path_prefix = ""
+    if not isinstance(path_prefix, str):
+        raise ValueError("Parameter 'pathPrefix' must be a string.")
     limit = min(limit, 1000)
-    prefix = path_prefix.strip().lstrip("./")
+    prefix = _strip_leading_dot_slash(path_prefix.strip())
     tasks = []
     truncated = False
 
@@ -465,6 +593,49 @@ def summarize_tasks(
     return {"tasks": tasks, "total": len(tasks), "truncated": truncated}
 
 
+def _resolve_wikilink_candidates(
+    raw_target: str,
+    src_path: str,
+    workspace: str,
+    lower_paths: dict[str, str],
+    lower_no_ext: dict[str, str],
+    stem_map: dict[str, list[str]],
+) -> list[str]:
+    target = str(raw_target or "").strip().replace("\\", "/")
+    if not target:
+        return []
+    src_dir = pathlib.PurePosixPath(src_path).parent.as_posix()
+    # Try relative resolution first for ./ or ../ targets
+    if target.startswith("./") or target.startswith("../"):
+        rel_base = src_dir if src_dir not in ("", ".") else ""
+        rel_joined = os.path.normpath(os.path.join(rel_base, target)).replace("\\", "/") if rel_base else os.path.normpath(target).replace("\\", "/")
+        rel_low = rel_joined.lower()
+        rel_no_ext = _strip_ext(rel_low)
+        if rel_low in lower_paths:
+            return [lower_paths[rel_low]]
+        if rel_no_ext in lower_no_ext:
+            return [lower_no_ext[rel_no_ext]]
+        return []
+
+    clean = target.lstrip("/").lower()
+    no_ext = _strip_ext(clean)
+    if clean in lower_paths:
+        return [lower_paths[clean]]
+    if no_ext in lower_no_ext:
+        return [lower_no_ext[no_ext]]
+    if workspace:
+        ws_prefix = f"{workspace.lower()}/"
+        ws_clean = ws_prefix + clean
+        ws_no_ext = ws_prefix + no_ext
+        if ws_clean in lower_paths:
+            return [lower_paths[ws_clean]]
+        if ws_no_ext in lower_no_ext:
+            return [lower_no_ext[ws_no_ext]]
+    if "/" not in clean and no_ext in stem_map:
+        return stem_map[no_ext]
+    return []
+
+
 def inspect_links(entries: dict[str, dict]) -> dict:
     all_paths = set(entries.keys())
     lower_paths = {p.lower(): p for p in all_paths}
@@ -484,16 +655,13 @@ def inspect_links(entries: dict[str, dict]) -> dict:
     for src_path in sorted(all_paths):
         entry = entries[src_path]
         src_dir = pathlib.PurePosixPath(src_path).parent
+        ws = str(entry.get("workspace") or "")
 
         for wl in entry["wikilinks"]:
-            clean = wl["target"].lstrip("./").lower()
-            no_ext = _strip_ext(clean)
-            matched = (
-                clean in lower_paths
-                or no_ext in lower_no_ext
-                or no_ext in stem_map
+            targets = _resolve_wikilink_candidates(
+                wl["target"], src_path, ws, lower_paths, lower_no_ext, stem_map
             )
-            if not matched:
+            if not targets:
                 broken_links.append({
                     "sourcePath": src_path,
                     "line": wl["line"],
@@ -567,17 +735,12 @@ def build_project_graph(entries: dict[str, dict]) -> dict:
     for src_path in all_paths:
         entry = entries[src_path]
         src_dir = pathlib.PurePosixPath(src_path).parent
+        ws = str(entry.get("workspace") or "")
 
         for wl in entry["wikilinks"]:
-            clean = wl["target"].lstrip("./").lower()
-            no_ext = _strip_ext(clean)
-            targets = []
-            if clean in lower_paths:
-                targets = [lower_paths[clean]]
-            elif no_ext in lower_no_ext:
-                targets = [lower_no_ext[no_ext]]
-            elif no_ext in stem_map:
-                targets = stem_map[no_ext]
+            targets = _resolve_wikilink_candidates(
+                wl["target"], src_path, ws, lower_paths, lower_no_ext, stem_map
+            )
 
             if targets:
                 for dst in targets:
@@ -681,20 +844,25 @@ def parse_search_query(query: str, regex: bool = False) -> dict:
     }
 
 
-def _compile_term_pattern(term: str, case_sensitive: bool, whole_word: bool, is_regex: bool) -> re.Pattern:
+def compile_search_pattern(term: str, case_sensitive: bool, whole_word: bool, is_regex: bool) -> re.Pattern:
     flags = 0 if case_sensitive else re.IGNORECASE
     if is_regex:
+        if _detect_unsafe_regex(term):
+            raise ValueError("Regular expression contains unsafe nested quantifiers; please simplify the pattern.")
         try:
             compiled = re.compile(term, flags)
         except re.error as exc:
             raise ValueError(f"Invalid regular expression: {exc}") from exc
-        if compiled.search("") is not None and not term.strip("^$"):
+        if compiled.search("") is not None:
             raise ValueError("Regular expression matches empty strings; please narrow the pattern.")
         return compiled
     escaped = re.escape(term)
     if whole_word:
         escaped = rf"(?<![A-Za-z0-9_]){escaped}(?![A-Za-z0-9_])"
     return re.compile(escaped, flags)
+
+
+_compile_term_pattern = compile_search_pattern
 
 
 def _merge_ranges(ranges: list[tuple[int, int]]) -> list[list[int]]:
@@ -754,7 +922,11 @@ def filter_entries_by_scope(
     exclude_paths: list[str] | None = None,
 ) -> dict[str, dict]:
     """Filter indexed Markdown entries by shared search/replace path prefix, path tokens, and tags."""
-    norm_prefix = (path_prefix or "").strip().lstrip("./").lower()
+    if path_prefix is not None and not isinstance(path_prefix, str):
+        raise ValueError("Parameter 'pathPrefix' must be a string.")
+    if tags is not None and not isinstance(tags, list):
+        raise ValueError("Parameter 'tags' must be a list of tag strings.")
+    norm_prefix = _strip_leading_dot_slash((path_prefix or "").strip()).lower()
     required_tags = {t.strip().lstrip("#").lower() for t in (tags or []) if isinstance(t, str) and t.strip()}
     inc_paths = [p.strip().lower() for p in (include_paths or []) if isinstance(p, str) and p.strip()]
     exc_paths = [p.strip().lower() for p in (exclude_paths or []) if isinstance(p, str) and p.strip()]
@@ -804,6 +976,8 @@ def search_entries(
         for h in parsed["headings"]
     ]
 
+    if tags is not None and not isinstance(tags, list):
+        raise ValueError("Parameter 'tags' must be a list of tag strings.")
     required_tags = {t.strip().lstrip("#").lower() for t in (tags or []) if isinstance(t, str) and t.strip()}
     required_tags.update(parsed["tags"])
 
@@ -868,7 +1042,7 @@ def search_entries(
 
         for idx, line in enumerate(lines):
             enclosing_h = line_headings[idx] if idx < len(line_headings) else ""
-            is_heading_line = bool(HEADING_RE.match(line))
+            is_heading_line = _extract_heading_text(line) is not None
 
             if heading_patterns:
                 heading_hay = enclosing_h or (line if is_heading_line else "")

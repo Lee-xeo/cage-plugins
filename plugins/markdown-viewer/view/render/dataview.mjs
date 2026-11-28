@@ -21,9 +21,44 @@ function parseCondition(expr) {
   return { field: "text", op: "contains", value: stripQuotes(clean) };
 }
 
-/**
- * Parse a concise Dataview query string into structured clauses.
- */
+const CANONICAL_FIELDS = Object.assign(Object.create(null), {
+  path: "path",
+  workspace: "workspace",
+  bytes: "bytes",
+  mtime: "mtime",
+  mtimens: "mtimeNs",
+  doctype: "docType",
+  tags: "tags",
+  taskstotal: "tasksTotal",
+  tasksopen: "tasksOpen",
+  line: "line",
+  indent: "indent",
+  checked: "checked",
+  status: "status",
+  text: "text",
+  cleantext: "cleanText",
+  priority: "priority",
+  due: "due",
+  assignee: "assignee",
+  group: "group",
+  color: "color",
+  heading: "heading",
+  subtaskstotal: "subtasksTotal",
+  subtasksdone: "subtasksDone",
+});
+
+function parseWhereLine(expr) {
+  // Split top-level OR first, then AND within each OR branch
+  const orBranches = expr
+    .split(/\s+OR\s+/i)
+    .map((branch) => branch.split(/\s+AND\s+/i).map(parseCondition).filter(Boolean))
+    .filter((b) => b.length > 0);
+  return orBranches;
+}
+
+function matchWhereGroup(row, orBranches) {
+  return orBranches.some((andTerms) => andTerms.every((c) => matchCondition(row, c)));
+}
 export function parseDataviewQuery(queryText) {
   const lines = String(queryText || "")
     .split(/\r?\n/)
@@ -56,8 +91,7 @@ export function parseDataviewQuery(queryText) {
     columns,
     fromPath: "",
     fromTag: "",
-    whereClauses: [],
-    whereJoin: "and",
+    whereGroups: [],
     sortField: "",
     sortDir: "asc",
     limit: 50,
@@ -71,13 +105,8 @@ export function parseDataviewQuery(queryText) {
       else parsed.fromPath = stripQuotes(target).replace(/^\/+/, "");
     } else if (/^WHERE\s+/i.test(line)) {
       const expr = line.replace(/^WHERE\s+/i, "").trim();
-      if (/\s+OR\s+/i.test(expr)) {
-        parsed.whereJoin = "or";
-        parsed.whereClauses.push(...expr.split(/\s+OR\s+/i).map(parseCondition).filter(Boolean));
-      } else {
-        parsed.whereJoin = "and";
-        parsed.whereClauses.push(...expr.split(/\s+AND\s+/i).map(parseCondition).filter(Boolean));
-      }
+      const group = parseWhereLine(expr);
+      if (group.length > 0) parsed.whereGroups.push(group);
     } else if (/^SORT\s+/i.test(line)) {
       const m = line.replace(/^SORT\s+/i, "").trim().match(/^([A-Za-z_][A-Za-z0-9_]*)(?:\s+(ASC|DESC))?$/i);
       if (m) {
@@ -93,10 +122,13 @@ export function parseDataviewQuery(queryText) {
 }
 
 function getFieldValue(row, field) {
-  if (!row) return "";
-  if (field === "file" || field === "name") return row.path ? row.path.split("/").pop() : "";
-  if (field === "task" || field === "title") return row.cleanText || row.text || "";
-  if (field in row) return row[field];
+  if (!row || typeof field !== "string") return "";
+  const low = field.toLowerCase();
+  if (low === "file" || low === "name") return row.path ? row.path.split("/").pop() : "";
+  if (low === "task" || low === "title") return row.cleanText || row.text || "";
+  const canonical = CANONICAL_FIELDS[low];
+  if (canonical && Object.hasOwn(row, canonical)) return row[canonical];
+  if (Object.hasOwn(row, field)) return row[field];
   return "";
 }
 
@@ -167,12 +199,8 @@ export function evaluateDataviewQuery(queryText, dataContext = {}) {
     });
   }
 
-  if (q.whereClauses.length > 0) {
-    pool = pool.filter((row) =>
-      q.whereJoin === "or"
-        ? q.whereClauses.some((c) => matchCondition(row, c))
-        : q.whereClauses.every((c) => matchCondition(row, c)),
-    );
+  if (q.whereGroups.length > 0) {
+    pool = pool.filter((row) => q.whereGroups.every((group) => matchWhereGroup(row, group)));
   }
 
   if (q.sortField) {

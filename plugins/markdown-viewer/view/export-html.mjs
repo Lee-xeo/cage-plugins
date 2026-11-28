@@ -1,9 +1,21 @@
+function escapeStyleText(cssText) {
+  return String(cssText || "").replace(/<\/style/gi, "<\\/style");
+}
+
 function collectInlineStyles() {
   const chunks = [];
   for (const sheet of document.styleSheets) {
     try {
+      const rules = [];
       for (const rule of sheet.cssRules) {
-        chunks.push(rule.cssText);
+        rules.push(rule.cssText);
+      }
+      if (rules.length === 0) continue;
+      const mediaText = sheet.media && sheet.media.mediaText ? sheet.media.mediaText.trim() : "";
+      if (mediaText && mediaText.toLowerCase() !== "all") {
+        chunks.push(`@media ${mediaText} {\n${rules.join("\n")}\n}`);
+      } else {
+        chunks.push(rules.join("\n"));
       }
     } catch {
       // Ignore inaccessible stylesheets
@@ -16,7 +28,7 @@ function collectInlineStyles() {
   ]
     .map((k) => `--${k}: ${rootStyle.getPropertyValue(`--${k}`).trim()};`)
     .join(" ");
-  return `:root { ${vars} }\n` + chunks.join("\n");
+  return escapeStyleText(`:root { ${vars} }\n` + chunks.join("\n"));
 }
 
 /**
@@ -24,9 +36,18 @@ function collectInlineStyles() {
  */
 export function buildStandaloneHtml(filePath, contentEl) {
   const doc = document.implementation.createHTMLDocument(filePath || "Markdown Export");
+  const scheme = document.documentElement.getAttribute("data-scheme");
+  if (scheme) {
+    doc.documentElement.setAttribute("data-scheme", scheme);
+  }
   const metaCharset = doc.createElement("meta");
   metaCharset.setAttribute("charset", "utf-8");
   doc.head.appendChild(metaCharset);
+
+  const metaCsp = doc.createElement("meta");
+  metaCsp.setAttribute("http-equiv", "Content-Security-Policy");
+  metaCsp.setAttribute("content", "default-src 'none'; style-src 'unsafe-inline'; img-src data:;");
+  doc.head.appendChild(metaCsp);
 
   const styleEl = doc.createElement("style");
   styleEl.textContent = collectInlineStyles() + "\nbody { max-width: 860px; margin: 28px auto; padding: 0 20px; }";
@@ -39,7 +60,10 @@ export function buildStandaloneHtml(filePath, contentEl) {
   }
   doc.body.appendChild(clone);
 
-  const serialized = "<!doctype html>\n" + new XMLSerializer().serializeToString(doc.documentElement);
+  const htmlBody = typeof doc.documentElement.outerHTML === "string"
+    ? doc.documentElement.outerHTML
+    : new XMLSerializer().serializeToString(doc.documentElement);
+  const serialized = "<!doctype html>\n" + htmlBody;
   const baseName = (filePath || "document").split("/").pop().replace(/\.(md|markdown|mdx)$/i, "") || "document";
   return {
     filename: `${baseName}.html`,
