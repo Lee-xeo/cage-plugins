@@ -4,10 +4,10 @@ Offline, strictly read-only host network and client privacy boundary audit plugi
 
 ## What It Does
 
-- **Unified Tri-State Health Report (`privacy_boundary_report`)**: Collects redacted host network, tunnel/default routing, IPv6 surface, DNS/DoH, and firewall outbound policy observations (including active Windows per-app/MSIX outbound Allow bypass counts under default-block profiles) together with local client footprints, CLI anti-telemetry switches, local MCP bridge counts, and a 10-check tri-state summary (`pass` / `gap` / `unknown`) classified by evidence tier (`observed_local`, `static_config`, `external_blind_spot`).
-- **Fast Host Client Boundary Audit (`privacy_client_boundary`)**: Quickly inspects host OS timezone, UTC offset, locale, native Desktop / MSIX / CLI data footprints, the 5 CLI anti-telemetry switches (`DISABLE_TELEMETRY`, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`, `DISABLE_ERROR_REPORTING`, `DISABLE_AUTOUPDATER`, `DISABLE_GROWTHBOOK`), and local MCP server counts.
-- **Offline Web Login Triage Checklist (`privacy_web_login_triage`)**: Provides a structured stage-by-stage troubleshooting checklist distinguishing challenge widget load failures, challenge loops, and post-challenge site notices, along with redaction reminders.
-- **Interactive Workbench View**: Displays tri-state summary cards, evidence-tier filters, host boundary switches, login triage steps, and one-click redacted Markdown report copy (`ui/copy`) with automatic light/dark theme synchronization.
+- **Unified Tri-State Health Report (`privacy_boundary_report`, app-only)**: Collects host network, tunnel/default routing, IPv6 surface, DNS/DoH, and firewall outbound policy observations together with client footprints, CLI anti-telemetry switches, MCP configuration observations, and a 10-check tri-state summary (`pass` / `gap` / `unknown`). Detailed results are intended for the local workbench.
+- **Fast Host Client Boundary Audit (`privacy_client_boundary`, app-only)**: Inspects host OS timezone, UTC offset, locale, native Desktop / MSIX / CLI footprints, the 5 CLI anti-telemetry switches, and local-process versus remote MCP configuration entries. This result contains real host metadata even though names, paths, credentials, and command strings are omitted.
+- **Offline Web Login Triage Checklist (`privacy_web_login_triage`, model and app)**: Provides a generic stage-by-stage troubleshooting checklist and redaction reminders. It does not collect host observations.
+- **Interactive Workbench View**: Displays local details with evidence-tier filters, bilingual text, and light/dark theme support. Users select individual check statuses for a minimal Markdown summary and decide whether to paste it into another conversation. Detailed JSON copying requires a separate explicit choice.
 
 ## Why `host`?
 
@@ -18,14 +18,33 @@ This plugin audits the **host computer** itself (host OS routing tables, host fi
 - Pure **Python 3.9+ standard library** (`python3` on the host path), zero third-party packages, zero runtime downloads.
 - On Windows, resolves the system Windows directory via `GetSystemWindowsDirectoryW` and invokes built-in Windows PowerShell (`Collect-WindowsEvidence.ps1`, read-only) to inspect active tunnel/default routing, DNS/DoH, firewall profiles, and native client/MSIX outbound Allow rules.
 - On macOS and Linux, invokes bundled pure-Python `inspect_unix_network.py` (read-only) to inspect local route and resolver metadata.
-- The Unix routing check reports `unknown` when IPv6 default or split-default evidence is incomplete or the observed candidates disagree. MCP bridge counts are `null` where the matching `McpObservation` field is `unknown`.
+- The Unix routing check reports `unknown` when IPv6 default or split-default evidence is incomplete or the observed candidates disagree.
+- MCP collection includes CLI user entries and stored project-local entries, plus explicitly scoped project configuration when available. Results label checked and uninspected scopes. Missing session, project, or managed-policy coverage prevents a global "no tools configured" result. Remote HTTP/SSE entries do not imply a local child process; an unrecognized entry remains unknown.
 
 ## Security & Data Flow
 
-- **100% Offline**: Makes **zero** outbound or inbound network connections.
-- **Strictly Read-Only**: Does **not** write files, change firewall/DNS/proxy rules, or modify any user configuration.
-- **Redacted by Default**: Omits personal paths, usernames, tokens, API keys, proxy credentials, interface names, and MCP command strings; reports only boolean footprints, counts, and coarse status labels.
+- **Offline collection**: The collectors make zero outbound or inbound network connections. This does not prevent a host application from transmitting a tool result if that result is made available to a model.
+- **Read-only diagnostics**: The collectors do not write files or change firewall, DNS, proxy, or client configuration. The workbench may save navigation preferences through the host's `ui/setState`; it does not save collected reports through that method.
+- **Disclosure control**: Both collection tools declare `_meta.ui.visibility: ["app"]` in `server.py` and `tools.json`. The host must enforce that declaration when listing model tools and forwarding results. It is not authentication for direct stdio clients, and a host that ignores it cannot provide this boundary.
+- **Local details and sharing**: Personal paths, usernames, tokens, API keys, proxy credentials, interface names, and MCP command strings are omitted. Real timezone, language, footprints, and counts remain private local details. The selected-summary path excludes those values and per-check details; the separate JSON path includes them. A detailed report exceeding the host's 65,536-character clipboard limit stays visible and produces an explicit error instead of being truncated. No report is automatically sent to a model conversation, and earlier saved reports are not restored into the workbench.
 - **Honest Blind Spots**: External exit IP reputation, runtime graphics/TPM health, and service-provider regional policies are explicitly marked `unknown` (`external_blind_spot`) rather than falsely marked `pass`.
+
+## Verification
+
+Run the Python regression suite with bytecode disabled:
+
+```sh
+python3 -B -m unittest discover -s plugins/privacy-boundary-audit/tests -p "test_*.py"
+```
+
+Frontend disclosure checks use the existing Node.js runtime and synthetic observations:
+
+```sh
+node --test plugins/privacy-boundary-audit/tests/test_ui_sharing.cjs
+node --check plugins/privacy-boundary-audit/view/app.js
+```
+
+They do not collect real host data. Native application loading and minimum-Python-version checks must be recorded separately from synthetic tests.
 
 ## License
 

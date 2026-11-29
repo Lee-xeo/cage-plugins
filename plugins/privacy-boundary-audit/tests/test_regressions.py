@@ -132,9 +132,9 @@ class PrivacyBoundaryAuditRegressionTests(unittest.TestCase):
                 })
                 self.assertEqual(_check_map(summary)["local_mcp_host_bridges"]["status"], status)
 
-            assert_audit(0, "observed", "pass")
+            assert_audit(0, "observed", "unknown")
             state.write_text('{"mcpServers":{}}', encoding="utf-8")
-            assert_audit(0, "observed", "pass")
+            assert_audit(0, "observed", "unknown")
             with mock.patch.object(pathlib.Path, "open", side_effect=PermissionError):
                 assert_audit(None, "unknown", "unknown")
 
@@ -147,7 +147,7 @@ class PrivacyBoundaryAuditRegressionTests(unittest.TestCase):
                     state.write_text(config, encoding="utf-8")
                     assert_audit(None, "unknown", "unknown")
 
-            settings.write_text('{"mcpServers":{"fixture":{}}}', encoding="utf-8")
+            settings.write_text('{"mcpServers":{"fixture":{"command":"python3"}}}', encoding="utf-8")
             assert_audit(None, "unknown", "gap")
             state.write_text('{}', encoding="utf-8")
             assert_audit(1, "observed", "gap")

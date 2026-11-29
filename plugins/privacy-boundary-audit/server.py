@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Privacy Boundary Audit MCP Server (v0.1.0)
+Privacy Boundary Audit MCP Server (v0.1.1)
 Offline, strictly read-only host network and client privacy boundary audit over
 newline-delimited JSON-RPC 2.0 stdin/stdout with zero external dependencies.
 """
@@ -25,7 +25,7 @@ import audit_client_boundary  # noqa: E402
 import environment_report  # noqa: E402
 
 PROTOCOL_VERSION = "2024-11-05"
-SERVER_INFO = {"name": "privacy-boundary-audit", "version": "0.1.0"}
+SERVER_INFO = {"name": "privacy-boundary-audit", "version": "0.1.1"}
 _STDOUT_LOCK = threading.Lock()
 
 WEB_LOGIN_TRIAGE_STAGES: list[dict[str, Any]] = [
@@ -97,7 +97,7 @@ TOOLS: list[dict[str, Any]] = [
     {
         "name": "privacy_boundary_report",
         "description": (
-            "Run an offline, strictly read-only, redacted host audit covering active routes, "
+            "Run an offline, strictly read-only host audit for the app view. Detailed results cover active routes, "
             "IPv6 exposure, DNS configuration, firewall outbound defaults and native app Allow rules, local client data footprints, "
             "CLI anti-telemetry switches, local MCP bridge counts, and a 10-check tri-state summary "
             "(pass, gap, unknown) with explicit evidence tiers."
@@ -107,12 +107,12 @@ TOOLS: list[dict[str, Any]] = [
             "properties": {},
             "additionalProperties": False,
         },
-        "_meta": {"ui": {"visibility": ["model", "app"]}},
+        "_meta": {"ui": {"visibility": ["app"]}},
     },
     {
         "name": "privacy_client_boundary",
         "description": (
-            "Run a fast, offline, strictly read-only redacted check of host OS timezone and locale, "
+            "Run a fast, offline, strictly read-only check for the app view. Detailed results include host OS timezone and locale, "
             "local Claude Desktop/MSIX and CLI data footprints, the 5 CLI anti-telemetry switches, "
             "and local MCP server bridge counts without querying OS routing or firewall tables."
         ),
@@ -121,7 +121,7 @@ TOOLS: list[dict[str, Any]] = [
             "properties": {},
             "additionalProperties": False,
         },
-        "_meta": {"ui": {"visibility": ["model", "app"]}},
+        "_meta": {"ui": {"visibility": ["app"]}},
     },
     {
         "name": "privacy_web_login_triage",

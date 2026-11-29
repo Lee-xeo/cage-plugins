@@ -91,7 +91,7 @@ def capture_json(command):
     return {"status": "collected", "data": data}
 
 
-def _collect_client_boundary(system, config_dir=None):
+def _collect_client_boundary(system, config_dir=None, project_dir=None):
     boundary_script = ROOT / "audit_client_boundary.py"
     if not _ensure_unlinked_script(boundary_script):
         return {"status": "unavailable", "reason": "collector-script-invalid"}
@@ -99,6 +99,7 @@ def _collect_client_boundary(system, config_dir=None):
         data = audit_client_boundary.collect_boundary_audit(
             system=system,
             config_dir=config_dir,
+            project_dir=project_dir,
         )
     except Exception:
         return {"status": "unavailable", "reason": "boundary-audit-error"}
@@ -644,34 +645,52 @@ def build_tri_state_summary(report):
             ))
 
         mcp = boundary_data.get("localMcpBridges") or {}
-        desktop_count = mcp.get("claudeDesktopMcpServerCount")
-        cli_count = mcp.get("claudeCliMcpServerCount")
-        counts_observed = (
-            mcp.get("claudeDesktopMcpObservation") == mcp.get("claudeCliMcpObservation") == "observed"
-            and desktop_count is not None and cli_count is not None
+        local_count = sum(
+            count for count in (
+                mcp.get("claudeDesktopMcpLocalProcessCount"),
+                mcp.get("claudeCliMcpLocalProcessCount"),
+            ) if type(count) is int and count > 0
         )
-        known_count = (desktop_count or 0) + (cli_count or 0)
-        if known_count or mcp.get("claudeDesktopMcpConfigured") or mcp.get("claudeCliMcpConfigured"):
-            detail = (
-                f"Detected {known_count} configured local MCP server entry/entries."
-                if counts_observed else "Local MCP server configuration was detected; the total count is unknown."
-            )
+        scope_labels = {
+            "desktop_user", "cli_settings", "cli_user", "cli_project_local", "cli_selected_project"
+        }
+        checked_scopes = mcp.get("checkedScopes")
+        checked_scopes = checked_scopes if isinstance(checked_scopes, list) else []
+        scope_detail = ", ".join(
+            scope["scope"] + " (" + scope["status"] + ")"
+            for scope in checked_scopes
+            if isinstance(scope, dict) and scope.get("scope") in scope_labels
+            and scope.get("status") in {"observed", "missing", "unknown"}
+        ) or "none recorded"
+        scope_note = f" Checked configuration scopes: {scope_detail}."
+        if local_count:
             checks.append(_make_check(
                 "local_mcp_host_bridges",
                 "client_boundary",
                 "Local MCP / host-tool bridges",
                 "gap",
                 "static_config",
-                f"{detail} Host-side MCP tools can expose host timezone or filesystem metadata.",
+                f"Observed {local_count} local process MCP configuration entry/entries. If enabled, "
+                "these processes may expose host timezone or filesystem metadata; execution was not "
+                f"verified and additional scopes remain uninspected.{scope_note}",
             ))
-        elif counts_observed:
+        elif (
+            mcp.get("coverageStatus") == "complete"
+            and checked_scopes
+            and not mcp.get("uninspectedScopes")
+            and all(
+                isinstance(scope, dict) and scope.get("status") in {"observed", "missing"}
+                and scope.get("unknownTransportCount") == 0
+                for scope in checked_scopes
+            )
+        ):
             checks.append(_make_check(
                 "local_mcp_host_bridges",
                 "client_boundary",
                 "Local MCP / host-tool bridges",
                 "pass",
                 "static_config",
-                "No local Claude Desktop or CLI MCP server bridges configured.",
+                f"No local process MCP entries observed within the recorded configuration scopes.{scope_note}",
             ))
         else:
             checks.append(_make_check(
@@ -680,7 +699,9 @@ def build_tri_state_summary(report):
                 "Local MCP / host-tool bridges",
                 "unknown",
                 "static_config",
-                "One or more local MCP configurations could not be inspected.",
+                "No local process MCP entry was positively identified, but uninspected scopes or "
+                "unknown configuration/transport prevent an absence conclusion. Remote endpoint "
+                f"configuration does not establish a local server process.{scope_note}",
             ))
 
     if local_payload is not None:
@@ -781,7 +802,9 @@ def build_report(system, config_dir=None, project_dir=None, evidence_directory=N
             report["network"] = capture_json([sys.executable, "-B", str(unix_collector)])
 
     report["claudeLocalData"] = _collect_claude_local_data(config_dir=config_dir, project_dir=project_dir)
-    report["clientBoundary"] = _collect_client_boundary(system, config_dir=config_dir)
+    report["clientBoundary"] = _collect_client_boundary(
+        system, config_dir=config_dir, project_dir=project_dir
+    )
     report["summary"] = build_tri_state_summary(report)
     return report
 

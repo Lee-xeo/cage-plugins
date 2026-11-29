@@ -35,11 +35,11 @@
   const COPY = {
     zh: {
       title: "隐私边界体检",
-      scopePill: "离线 · 只读脱敏",
+      scopePill: "离线 · 只读 · 含环境信息",
       subtitle: "核查宿主机路由、防火墙、DNS、本地客户端痕迹与 MCP 桥接边界",
       btnFull: "运行完整体检",
       btnQuick: "快速边界检查",
-      btnCopy: "复制脱敏摘要",
+      btnCopy: "复制所选最小摘要",
       runningFull: "正在运行本机只读体检（路由 / 防火墙 / DNS / 客户端边界）…",
       runningQuick: "正在运行快速边界检查…",
       kpiPass: "已通过 (pass)",
@@ -56,7 +56,7 @@
       tabChecks: "十项三态体检",
       tabBoundary: "客户端与 MCP 边界",
       tabTriage: "网页登录分步排查",
-      tabJson: "脱敏 JSON",
+      tabJson: "详细私有 JSON",
       filterAll: "全部",
       filterGap: "存在缺口",
       filterUnknown: "未知盲区",
@@ -75,16 +75,26 @@
       triageTitle: "网页登录卡在哪一步？",
       triageLead: "先记录首次出现提示的时间（含时区）、使用的客户端和提示原文；时间不详时明确记为“未知”。",
       btnCopyTriage: "复制排查模板",
-      jsonTitle: "脱敏原始观测数据",
-      jsonLead: "已省略路径、用户名、密钥、节点凭据与具体 MCP 命令，仅保留布尔值、计数与状态摘要。",
-      btnCopyJson: "复制 JSON",
-      copiedSummary: "已复制脱敏体检摘要",
-      copiedJson: "已复制脱敏 JSON",
+      shareTitle: "手动分享最小摘要",
+      shareLead: "勾选需要分享的检查项，预览后手动复制。摘要仅包含固定检查名称、状态和证据层级，不含原始详情、时区、语言、数量、客户端痕迹或时间戳。",
+      shareSelection: "选择要分享的检查项",
+      shareEmpty: "运行完整体检后可选择检查项。快速检查的环境详情不会进入摘要。",
+      shareQuick: "快速边界检查已在本页取得结果；环境详情已从此摘要省略。运行完整体检后可选择检查状态。",
+      shareNone: "未选择检查项。",
+      shareNote: "unknown 表示证据不足，不等于通过。摘要仍可能透露所选检查的状态，请审阅后分享。",
+      unknownTier: "证据层级未知",
+      visibilityNote: "详细工具的 app-only 可见性依赖宿主应用执行元数据约束，不是服务器认证；直接 MCP 客户端仍可调用。页面不会自动发送模型消息，宿主应用的工具传输与日志策略仍由宿主控制。",
+      jsonTitle: "详细私有观测数据",
+      jsonLead: "此视图仍含时区、语言、客户端痕迹和数量等环境信息。复制会将完整报告写入剪贴板；请审阅后仅向预期接收方分享。",
+      btnCopyJson: "复制详细私有 JSON",
+      copiedSummary: "已复制所选最小摘要",
+      copiedJson: "已复制详细私有 JSON，请审阅后分享",
+      jsonTooLarge: "完整 JSON 超过宿主剪贴板 64 KiB 字符上限，未复制或截断。完整内容仍显示在 JSON 视图中；可审阅并选择所需内容，或使用最小摘要。",
       copiedTriage: "已复制网页登录分步记录模板",
       btnLoadTriage: "同步核查清单",
       syncedTriage: "已从后端同步排查清单",
-      jsonCompactNote: "当前展示的是面板持久化精简快照（已省略大体积原始子字段）；点击“运行完整体检”可重新加载完整脱敏 JSON。",
-      footMeta: "Privacy Boundary Audit v0.1.0 · MIT · 100% 离线只读",
+      jsonPrivateNote: "报告只保留在本页当前会话中，不通过页面状态保存；旧版保存的报告不再恢复。重新打开页面后请重新采集。",
+      footMeta: "Privacy Boundary Audit v0.1.1 · MIT · 100% 离线只读",
       notCollected: "尚未采集",
       lastCollected: (ts) => `最近采集：${ts}`,
       noMatches: "当前筛选条件下没有匹配项。",
@@ -101,7 +111,7 @@
         system_dns_observations: "系统 DNS 与加密传输观测",
         firewall_and_fail_closed: "防火墙默认出站与断线兜底",
         host_client_boundary: "宿主机原生客户端边界",
-        cli_anti_telemetry_switches: "CLI 5 项防后台外联开关",
+        cli_anti_telemetry_switches: "CLI 防后台外联开关",
         local_mcp_host_bridges: "本地 MCP 与宿主机桥接工具",
         claude_local_data_audit: "本地 Claude 数据脱敏盘点",
         exit_ip_reputation: "出口 IP 历史信誉与代理库标记",
@@ -123,6 +133,11 @@
         desktopMsix: "Windows MSIX 包",
         desktopMcp: "桌面端 MCP 数量",
         cliMcp: "CLI MCP 数量",
+        localProcesses: "已观测本地进程配置",
+        remoteServers: "已观测远程传输配置",
+        unknownTransports: "传输方式未知",
+        mcpCoverage: "MCP 检查范围",
+        mcpCoverageNote: "有限范围；数量是配置条目，不证明批准或运行。未检查范围可能另有配置，详见详细私有 JSON。",
         baseUrl: "ANTHROPIC_BASE_URL",
         configDir: "CLAUDE_CONFIG_DIR",
         proxyEnv: "HTTP(S)/ALL_PROXY",
@@ -130,11 +145,11 @@
     },
     en: {
       title: "Privacy Boundary Audit",
-      scopePill: "Offline · Read-Only Redacted",
+      scopePill: "Offline · Read-Only · Environment Data",
       subtitle: "Audit host routes, firewall defaults, DNS, local client footprints, and local MCP bridge counts",
       btnFull: "Run Full Audit",
       btnQuick: "Quick Boundary Check",
-      btnCopy: "Copy Summary",
+      btnCopy: "Copy Selected Minimal Summary",
       runningFull: "Running offline read-only host audit (routes / firewall / DNS / client boundary)…",
       runningQuick: "Running fast host boundary check…",
       kpiPass: "Passed (pass)",
@@ -151,7 +166,7 @@
       tabChecks: "10 Tri-State Checks",
       tabBoundary: "Client & MCP Boundary",
       tabTriage: "Web Login Triage",
-      tabJson: "Redacted JSON",
+      tabJson: "Detailed Private JSON",
       filterAll: "All",
       filterGap: "Gaps",
       filterUnknown: "Unknown",
@@ -170,16 +185,26 @@
       triageTitle: "Where did web login stall?",
       triageLead: "Record first-seen timestamp (with timezone), client used, and exact message text first. Write 'unknown' if timing is uncertain.",
       btnCopyTriage: "Copy Triage Template",
-      jsonTitle: "Redacted Raw Observation JSON",
-      jsonLead: "Paths, usernames, secrets, node credentials, and MCP commands are omitted; only booleans, counts, and status labels are shown.",
-      btnCopyJson: "Copy JSON",
-      copiedSummary: "Redacted audit summary copied",
-      copiedJson: "Redacted JSON copied",
+      shareTitle: "Manually Share a Minimal Summary",
+      shareLead: "Select checks, review the preview, then manually copy. The summary includes only fixed check labels, statuses, and evidence tiers. Raw details, timezone, locale, counts, client footprints, and timestamps are omitted.",
+      shareSelection: "Select checks to share",
+      shareEmpty: "Run the full audit to select checks. Quick-check environment details are excluded from the summary.",
+      shareQuick: "A quick boundary result is available on this page; environment details are omitted from this summary. Run the full audit to select check statuses.",
+      shareNone: "No checks selected.",
+      shareNote: "unknown means insufficient evidence, not pass. The summary still reveals selected check statuses; review before sharing.",
+      unknownTier: "Unknown evidence tier",
+      visibilityNote: "The host must honor app-only visibility metadata for detailed tools. This is not server authentication; direct MCP clients can still call them. This page never sends model messages automatically; tool transport and logging remain controlled by the host.",
+      jsonTitle: "Detailed Private Observation JSON",
+      jsonLead: "This view still contains environment information such as timezone, locale, client footprints, and counts. Copying places the complete report on the clipboard; review it and share only with intended recipients.",
+      btnCopyJson: "Copy Detailed Private JSON",
+      copiedSummary: "Selected minimal summary copied",
+      copiedJson: "Detailed private JSON copied; review before sharing",
+      jsonTooLarge: "The complete JSON exceeds the host clipboard limit of 64 KiB characters. Nothing was copied or truncated. The full report remains visible in the JSON view; review and select the needed content or use the minimal summary.",
       copiedTriage: "Web login triage template copied",
       btnLoadTriage: "Sync Checklist",
       syncedTriage: "Synced triage checklist from server",
-      jsonCompactNote: "Showing compacted saved panel snapshot (large raw sub-sections omitted); click 'Run Full Audit' to reload full redacted JSON.",
-      footMeta: "Privacy Boundary Audit v0.1.0 · MIT · 100% Offline Read-Only",
+      jsonPrivateNote: "Reports remain in this page session and are not saved in page state. Reports saved by older versions are no longer restored. Run collection again after reopening.",
+      footMeta: "Privacy Boundary Audit v0.1.1 · MIT · 100% Offline Read-Only",
       notCollected: "Not collected yet",
       lastCollected: (ts) => `Last collected: ${ts}`,
       noMatches: "No checks match the current filter.",
@@ -190,7 +215,18 @@
         static_config: "Static Config",
         external_blind_spot: "External Blind Spot",
       },
-      checkLabels: {},
+      checkLabels: {
+        network_collector: "Network and system observations",
+        routing_and_ipv6_surface: "Default routes and IPv6 surface",
+        system_dns_observations: "System DNS and encrypted transport observations",
+        firewall_and_fail_closed: "Firewall outbound defaults and disconnect fallback",
+        host_client_boundary: "Native host client boundary",
+        cli_anti_telemetry_switches: "CLI background-traffic switches",
+        local_mcp_host_bridges: "Local MCP and host bridge tools",
+        claude_local_data_audit: "Local Claude data inventory",
+        exit_ip_reputation: "Exit IP reputation and proxy classification",
+        runtime_environment_and_policy_boundaries: "Runtime graphics, TPM, and provider policy boundaries",
+      },
       yes: "Present / Set",
       no: "Absent / Unset",
       enabled: "Enabled",
@@ -207,6 +243,11 @@
         desktopMsix: "Windows MSIX Package",
         desktopMcp: "Desktop MCP Servers",
         cliMcp: "CLI MCP Servers",
+        localProcesses: "Observed local process entries",
+        remoteServers: "Observed remote transport entries",
+        unknownTransports: "Unknown transport entries",
+        mcpCoverage: "MCP Inspection Coverage",
+        mcpCoverageNote: "Partial coverage; counts describe configuration entries, not approval or execution. Uninspected scopes may contain more entries; see Detailed Private JSON.",
         baseUrl: "ANTHROPIC_BASE_URL",
         configDir: "CLAUDE_CONFIG_DIR",
         proxyEnv: "HTTP(S)/ALL_PROXY",
@@ -269,13 +310,18 @@
   let activeTab = "checks";
   let activeFilter = "all";
   let fullReport = null;
-  let fullReportCompacted = false;
   let boundaryData = null;
   let triageData = DEFAULT_TRIAGE;
   let triageLoadedFromServer = false;
   let lastTimestamp = "";
   let busy = false;
-  const AUDIT_RESULTS_VERSION = 1;
+  const VIEW_STATE_VERSION = 2;
+  const COPY_LIMIT = 65536;
+  const TAB_NAMES = ["checks", "boundary", "triage", "json"];
+  const FILTER_NAMES = ["all", "gap", "unknown", "pass", "observed_local", "static_config", "external_blind_spot"];
+  const SHARE_CHECK_IDS = new Set(Object.keys(COPY.zh.checkLabels));
+  const SHARE_TIERS = new Set(Object.keys(COPY.zh.tierLabels));
+  const selectedCheckIds = new Set(SHARE_CHECK_IDS);
   const appliedTokenKeys = new Set();
 
   const byId = (id) => document.getElementById(id);
@@ -347,6 +393,10 @@
     byId("triage-lead").textContent = copy.triageLead;
     byId("btn-load-triage").textContent = copy.btnLoadTriage;
     byId("btn-copy-triage").textContent = copy.btnCopyTriage;
+    byId("share-title").textContent = copy.shareTitle;
+    byId("share-lead").textContent = copy.shareLead;
+    byId("share-selection-label").textContent = copy.shareSelection;
+    byId("visibility-note").textContent = copy.visibilityNote;
     byId("json-title").textContent = copy.jsonTitle;
     byId("json-lead").textContent = copy.jsonLead;
     byId("btn-copy-json").textContent = copy.btnCopyJson;
@@ -393,43 +443,9 @@
   }
 
   function persistState() {
-    const fullCandidate = {
-      auditResultsVersion: AUDIT_RESULTS_VERSION,
-      activeTab,
-      activeFilter,
-      lastTimestamp,
-      boundaryData,
-      fullReport,
-      fullReportCompacted: false,
-    };
-    const fullSerialized = JSON.stringify(fullCandidate);
-    if (fullSerialized.length < 56000) {
-      rpc("ui/setState", { state: fullCandidate }).catch(() => {});
-      return;
-    }
-    const compact = {
-      auditResultsVersion: AUDIT_RESULTS_VERSION,
-      activeTab,
-      activeFilter,
-      lastTimestamp,
-      boundaryData,
-      fullReportCompacted: Boolean(fullReport),
-      fullReport: fullReport
-        ? {
-            schemaVersion: fullReport.schemaVersion,
-            kitVersion: fullReport.kitVersion,
-            generatedAtUtc: fullReport.generatedAtUtc,
-            platform: fullReport.platform,
-            scope: fullReport.scope,
-            summary: fullReport.summary,
-            clientBoundary: fullReport.clientBoundary,
-          }
-        : null,
-    };
-    const serialized = JSON.stringify(compact);
-    if (serialized.length < 56000) {
-      rpc("ui/setState", { state: compact }).catch(() => {});
-    }
+    rpc("ui/setState", {
+      state: { viewStateVersion: VIEW_STATE_VERSION, activeTab, activeFilter },
+    }).catch(() => {});
   }
 
   function renderKpis() {
@@ -449,15 +465,19 @@
       byId("kpi-host-sub").textContent = copy.kpiHostSub;
     }
 
-    byId("btn-copy-summary").disabled = !(fullReport || boundaryData);
     byId("btn-copy-json").disabled = !(fullReport || boundaryData);
     byId("foot-timestamp").textContent = lastTimestamp ? copy.lastCollected(lastTimestamp) : copy.notCollected;
   }
 
-  function renderChecks() {
+  function reportChecks() {
     const checks = fullReport && fullReport.summary && Array.isArray(fullReport.summary.checks)
       ? fullReport.summary.checks
       : [];
+    return checks.filter((item) => item && typeof item === "object" && !Array.isArray(item));
+  }
+
+  function renderChecks() {
+    const checks = reportChecks();
     const listEl = byId("checks-list");
     const emptyEl = byId("checks-empty");
 
@@ -592,6 +612,15 @@
     kvMcp.textContent = "";
     addKv(kvMcp, copy.kv.desktopMcp, String(mcp.claudeDesktopMcpServerCount ?? copy.statusLabels.unknown));
     addKv(kvMcp, copy.kv.cliMcp, String(mcp.claudeCliMcpServerCount ?? copy.statusLabels.unknown));
+    for (const [prefix, label] of [
+      ["claudeDesktopMcp", copy.kv.desktopMcp],
+      ["claudeCliMcp", copy.kv.cliMcp],
+    ]) {
+      addKv(kvMcp, `${label} · ${copy.kv.localProcesses}`, String(mcp[`${prefix}LocalProcessCount`] ?? copy.statusLabels.unknown));
+      addKv(kvMcp, `${label} · ${copy.kv.remoteServers}`, String(mcp[`${prefix}RemoteServerCount`] ?? copy.statusLabels.unknown));
+      addKv(kvMcp, `${label} · ${copy.kv.unknownTransports}`, String(mcp[`${prefix}UnknownTransportCount`] ?? copy.statusLabels.unknown));
+    }
+    addKv(kvMcp, copy.kv.mcpCoverage, copy.kv.mcpCoverageNote);
     addKv(kvMcp, copy.kv.baseUrl, envFlags.ANTHROPIC_BASE_URL_set ? copy.yes : copy.no);
     addKv(kvMcp, copy.kv.configDir, envFlags.CLAUDE_CONFIG_DIR_set ? copy.yes : copy.no);
     const anyProxy = Boolean(envFlags.HTTP_PROXY_set || envFlags.HTTPS_PROXY_set || envFlags.ALL_PROXY_set);
@@ -661,23 +690,69 @@
 
   function renderJson() {
     const noteEl = byId("json-compact-note");
-    if (fullReport && fullReportCompacted) {
-      noteEl.hidden = false;
-      noteEl.textContent = copy.jsonCompactNote;
-    } else {
-      noteEl.hidden = true;
-      noteEl.textContent = "";
-    }
+    noteEl.hidden = false;
+    noteEl.textContent = copy.jsonPrivateNote;
     const payload = fullReport || boundaryData || {};
     byId("json-output").textContent = JSON.stringify(payload, null, 2);
   }
 
+  function sharingChecks() {
+    const seen = new Set();
+    return reportChecks().filter((item) => {
+      if (!SHARE_CHECK_IDS.has(item.id) || seen.has(item.id)) return false;
+      seen.add(item.id);
+      return true;
+    }).map((item) => ({
+      id: item.id,
+      status: ["pass", "gap", "unknown"].includes(item.status) ? item.status : "unknown",
+      evidenceTier: SHARE_TIERS.has(item.evidenceTier) ? item.evidenceTier : null,
+    }));
+  }
+
+  function renderSharePreview() {
+    byId("share-preview").textContent = buildMarkdownSummary();
+    byId("btn-copy-summary").disabled = !(fullReport || boundaryData);
+  }
+
+  function renderSharing() {
+    const options = byId("share-options");
+    options.textContent = "";
+    const checks = sharingChecks();
+    if (!checks.length) {
+      const note = document.createElement("p");
+      note.className = "muted";
+      note.textContent = copy.shareEmpty;
+      options.appendChild(note);
+    }
+    for (const item of checks) {
+      const label = document.createElement("label");
+      label.className = "switch-row";
+      const checkbox = document.createElement("input");
+      checkbox.type = "checkbox";
+      checkbox.id = `share-${item.id}`;
+      checkbox.checked = selectedCheckIds.has(item.id);
+      checkbox.addEventListener("change", () => {
+        if (checkbox.checked) selectedCheckIds.add(item.id);
+        else selectedCheckIds.delete(item.id);
+        renderSharePreview();
+      });
+      const caption = document.createElement("span");
+      caption.textContent = copy.checkLabels[item.id];
+      label.appendChild(checkbox);
+      label.appendChild(caption);
+      options.appendChild(label);
+    }
+    renderSharePreview();
+  }
+
   function renderAll() {
+    byId("btn-copy-summary").disabled = true;
     renderKpis();
     renderChecks();
     renderBoundary();
     renderTriage();
     renderJson();
+    renderSharing();
   }
 
   function syncTabUI(tabName) {
@@ -714,25 +789,20 @@
   }
 
   function buildMarkdownSummary() {
-    const lines = [];
-    lines.push(`# ${copy.title} (${lastTimestamp || "local"})`);
-    if (fullReport && fullReport.summary) {
-      const counts = fullReport.summary.counts || {};
-      lines.push(`- Summary: pass=${counts.pass ?? 0}, gap=${counts.gap ?? 0}, unknown=${counts.unknown ?? 0}`);
-      lines.push("");
-      for (const item of fullReport.summary.checks || []) {
-        const label = (lang === "zh" && copy.checkLabels[item.id]) || item.title || item.id;
-        lines.push(`- [${String(item.status || "unknown").toUpperCase()} | ${item.evidenceTier}] ${label}: ${item.detail}`);
+    const lines = [`# ${copy.title} — ${copy.shareTitle}`, ""];
+    const checks = sharingChecks().filter((item) => selectedCheckIds.has(item.id));
+    if (checks.length) {
+      for (const item of checks) {
+        const tier = copy.tierLabels[item.evidenceTier] || copy.unknownTier;
+        lines.push(`- [${item.status.toUpperCase()} | ${tier}] ${copy.checkLabels[item.id]}`);
       }
     } else if (boundaryData) {
-      const host = boundaryData.hostEnvironment || {};
-      lines.push(`- Host: ${boundaryData.platform} | ${host.timezoneName} (${formatUtcOffset(host.utcOffsetHours)}) | ${host.detectedLocale}`);
-      for (const note of boundaryData.boundaryNotes || []) {
-        lines.push(`- ${note}`);
-      }
+      lines.push(fullReport ? copy.shareNone : copy.shareQuick);
+    } else {
+      lines.push(copy.shareNone);
     }
     lines.push("");
-    lines.push("> Note: `unknown` items are offline blind spots and must not be treated as `pass`.");
+    lines.push(`> ${copy.shareNote}`);
     return lines.join("\n");
   }
 
@@ -756,7 +826,6 @@
       const res = await rpc("tools/call", { name: "privacy_boundary_report", arguments: {} });
       const data = parseToolPayload(res);
       fullReport = data;
-      fullReportCompacted = false;
       if (data.clientBoundary && data.clientBoundary.status === "collected" && data.clientBoundary.data) {
         boundaryData = data.clientBoundary.data;
       }
@@ -816,21 +885,11 @@
       return pretty;
     }
     const minified = JSON.stringify(payload);
-    if (minified.length <= 60000) {
-      return minified;
+    if (minified.length > COPY_LIMIT) {
+      showBanner(copy.jsonTooLarge, "error");
+      return null;
     }
-    return JSON.stringify(
-      {
-        truncatedForClipboard: true,
-        schemaVersion: payload.schemaVersion ?? 1,
-        generatedAtUtc: payload.generatedAtUtc ?? lastTimestamp,
-        platform: payload.platform ?? null,
-        summary: payload.summary ?? null,
-        clientBoundary: payload.clientBoundary ?? null,
-      },
-      null,
-      2
-    );
+    return minified;
   }
 
   async function copyText(text, successMsg) {
@@ -844,8 +903,11 @@
 
   byId("btn-full-audit").addEventListener("click", runFullAudit);
   byId("btn-quick-audit").addEventListener("click", runQuickAudit);
-  byId("btn-copy-summary").addEventListener("click", () => copyText(buildMarkdownSummary(), copy.copiedSummary));
-  byId("btn-copy-json").addEventListener("click", () => copyText(buildClipboardJsonText(), copy.copiedJson));
+  byId("btn-copy-summary").addEventListener("click", () => copyText(byId("share-preview").textContent, copy.copiedSummary));
+  byId("btn-copy-json").addEventListener("click", () => {
+    const text = buildClipboardJsonText();
+    if (text !== null) return copyText(text, copy.copiedJson);
+  });
   byId("btn-load-triage").addEventListener("click", () => loadTriageFromServer(true));
   byId("btn-copy-triage").addEventListener("click", () => copyText(buildTriageTemplate(), copy.copiedTriage));
 
@@ -863,14 +925,9 @@
       if (init && init.locale) applyLocale(init.locale);
       const saved = init && init.state && typeof init.state === "object" ? init.state : null;
       if (saved) {
-        if (saved.auditResultsVersion === AUDIT_RESULTS_VERSION) {
-          if (saved.fullReport) fullReport = saved.fullReport;
-          fullReportCompacted = Boolean(saved.fullReportCompacted);
-          if (saved.boundaryData) boundaryData = saved.boundaryData;
-          if (saved.lastTimestamp) lastTimestamp = saved.lastTimestamp;
-        }
-        if (saved.activeFilter) activeFilter = saved.activeFilter;
-        if (saved.activeTab) activeTab = saved.activeTab;
+        if (FILTER_NAMES.includes(saved.activeFilter)) activeFilter = saved.activeFilter;
+        if (TAB_NAMES.includes(saved.activeTab)) activeTab = saved.activeTab;
+        persistState();
       }
       syncTabUI(activeTab);
       syncFilterUI(activeFilter);

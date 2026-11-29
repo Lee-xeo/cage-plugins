@@ -10,6 +10,9 @@ from pathlib import Path
 import platform
 import stat
 import sys
+from urllib.parse import urlsplit
+
+from config_snapshot import SnapshotError, check_ancestors, checked_stat, local_path
 
 
 CLI_ANTI_TELEMETRY_KEYS = (
@@ -88,10 +91,12 @@ def _has_msix_claude(local_appdata):
 
 def _read_json_file_bounded(file_path, max_bytes=1024 * 1024):
     try:
-        info = os.lstat(file_path)
+        file_path = local_path(file_path)
+        check_ancestors(file_path.parent, allow_missing=True)
+        info = checked_stat(file_path)
     except FileNotFoundError:
         return "missing", None
-    except OSError:
+    except (OSError, SnapshotError, ValueError):
         return "unknown", None
 
     try:
@@ -112,21 +117,93 @@ def _cli_settings_env(data):
     return {}
 
 
-def _count_mcp_servers(observation):
+def _mcp_transport(definition):
+    if not isinstance(definition, dict):
+        return "unknown"
+    transport = definition.get("type", "stdio")
+    command = definition.get("command")
+    endpoint = definition.get("url")
+    if transport == "stdio" and isinstance(command, str) and command.strip() and not endpoint:
+        return "local"
+    schemes = {
+        "http": {"http", "https"},
+        "sse": {"http", "https"},
+        "ws": {"ws", "wss"},
+        "websocket": {"ws", "wss"},
+    }
+    if isinstance(transport, str) and transport in schemes and not command and isinstance(endpoint, str):
+        try:
+            parsed = urlsplit(endpoint)
+            if parsed.scheme in schemes[transport] and parsed.hostname and parsed.port != 0:
+                return "remote"
+        except ValueError:
+            pass
+    return "unknown"
+
+
+def _mcp_scope(scope, observation, project_local=False):
     status, data = observation
+    result = {
+        "scope": scope,
+        "status": status,
+        "serverCount": 0,
+        "localProcessCount": 0,
+        "remoteServerCount": 0,
+        "unknownTransportCount": 0,
+    }
     if status == "missing":
-        return 0
+        return result
     if status != "observed" or not isinstance(data, dict):
-        return None
-    servers = data.get("mcpServers", {})
-    return len(servers) if isinstance(servers, dict) else None
+        result.update(status="unknown", serverCount=None)
+        return result
+    containers = [data]
+    if project_local:
+        projects = data.get("projects", {})
+        if not isinstance(projects, dict):
+            result.update(status="unknown", serverCount=None)
+            return result
+        containers = projects.values()
+    transport_fields = {
+        "local": "localProcessCount",
+        "remote": "remoteServerCount",
+        "unknown": "unknownTransportCount",
+    }
+    observed_count = 0
+    for container in containers:
+        if not isinstance(container, dict) or not isinstance(container.get("mcpServers", {}), dict):
+            result["status"] = "unknown"
+            continue
+        servers = container.get("mcpServers", {})
+        observed_count += len(servers)
+        for definition in servers.values():
+            result[transport_fields[_mcp_transport(definition)]] += 1
+    result["serverCount"] = None if result["status"] == "unknown" else observed_count
+    return result
+
+
+def _mcp_fields(prefix, scopes):
+    complete = all(scope["serverCount"] is not None for scope in scopes)
+    observed_count = sum(
+        scope["localProcessCount"] + scope["remoteServerCount"] + scope["unknownTransportCount"]
+        for scope in scopes
+    )
+    configured = True if observed_count else (False if complete else None)
+    return {
+        prefix + "Configured": configured,
+        prefix + "Observation": "observed" if complete else "unknown",
+        prefix + "ServerCount": observed_count if complete else None,
+        prefix + "LocalProcessCount": sum(scope["localProcessCount"] for scope in scopes),
+        prefix + "RemoteServerCount": sum(scope["remoteServerCount"] for scope in scopes),
+        prefix + "UnknownTransportCount": sum(scope["unknownTransportCount"] for scope in scopes),
+    }
 
 
 def _flag_enabled(value):
     return str(value or "").strip().lower() in ("1", "true", "yes")
 
 
-def collect_boundary_audit(system=None, home=None, env=None, now_local=None, config_dir=None):
+def collect_boundary_audit(system=None, home=None, env=None, now_local=None, config_dir=None,
+                           project_dir=None):
     sys_name = system or platform.system()
     env_map = os.environ if env is None else env
     home_dir = Path(home) if home is not None else Path.home()
@@ -139,7 +216,11 @@ def collect_boundary_audit(system=None, home=None, env=None, now_local=None, con
         cli_dir = Path(config_override)
     else:
         cli_dir = home_dir / ".claude"
-    cli_json = home_dir / ".claude.json"
+    cli_json = (
+        cli_dir / ".claude.json"
+        if config_dir is not None or config_override
+        else home_dir / ".claude.json"
+    )
     settings = _read_json_file_bounded(cli_dir / "settings.json")
     settings_env = _cli_settings_env(settings[1])
 
@@ -162,26 +243,46 @@ def collect_boundary_audit(system=None, home=None, env=None, now_local=None, con
         desktop_config_dir = base / "Claude"
         desktop_appdata_present = _safe_exists(desktop_config_dir)
 
-    desktop_mcp_count = (
-        _count_mcp_servers(_read_json_file_bounded(desktop_config_dir / "claude_desktop_config.json"))
+    desktop_observation = (
+        _read_json_file_bounded(desktop_config_dir / "claude_desktop_config.json")
         if desktop_config_dir is not None
-        else None
+        else ("unknown", None)
     )
-    cli_counts = (
-        _count_mcp_servers(settings),
-        _count_mcp_servers(_read_json_file_bounded(cli_json)),
-    )
-    cli_observed_count = sum(count for count in cli_counts if count is not None)
-    cli_mcp_count = None if None in cli_counts else cli_observed_count
-    desktop_configured = None if desktop_mcp_count is None else desktop_mcp_count > 0
-    cli_configured = True if cli_observed_count > 0 else (None if cli_mcp_count is None else False)
+    state_observation = _read_json_file_bounded(cli_json)
+    desktop_scopes = [_mcp_scope("desktop_user", desktop_observation)]
+    cli_scopes = [
+        _mcp_scope("cli_settings", settings),
+        _mcp_scope("cli_user", state_observation),
+        _mcp_scope("cli_project_local", state_observation, project_local=True),
+    ]
+    uninspected_scopes = ["managed_mcp", "session_mcp", "plugin_and_connector_mcp"]
+    if project_dir is None:
+        uninspected_scopes.append("cli_project_files")
+    else:
+        cli_scopes.append(_mcp_scope(
+            "cli_selected_project", _read_json_file_bounded(Path(project_dir) / ".mcp.json")
+        ))
+        uninspected_scopes.append("cli_other_project_files")
+    checked_scopes = desktop_scopes + cli_scopes
+    limitations = [
+        "counts_are_observed_configuration_entries_not_active_or_unique_servers",
+        "remote_counts_describe_endpoint_transport_not_host_location",
+        "server_approval_and_execution_not_checked",
+        "uninspected_scopes_may_contain_additional_servers",
+        "stored_project_paths_are_not_traversed",
+        "linked_or_nonlocal_paths_are_not_inspected",
+    ]
+    if any(scope["status"] == "unknown" for scope in checked_scopes):
+        limitations.append("unreadable_or_malformed_configuration")
+    if any(scope["unknownTransportCount"] for scope in checked_scopes):
+        limitations.append("unknown_mcp_transports")
     local_mcp_bridges = {
-        "claudeDesktopMcpConfigured": desktop_configured,
-        "claudeDesktopMcpObservation": "unknown" if desktop_mcp_count is None else "observed",
-        "claudeDesktopMcpServerCount": desktop_mcp_count,
-        "claudeCliMcpConfigured": cli_configured,
-        "claudeCliMcpObservation": "unknown" if cli_mcp_count is None else "observed",
-        "claudeCliMcpServerCount": cli_mcp_count,
+        **_mcp_fields("claudeDesktopMcp", desktop_scopes),
+        **_mcp_fields("claudeCliMcp", cli_scopes),
+        "coverageStatus": "partial",
+        "checkedScopes": checked_scopes,
+        "uninspectedScopes": uninspected_scopes,
+        "limitations": limitations,
     }
 
     env_flags = {
@@ -227,17 +328,18 @@ def collect_boundary_audit(system=None, home=None, env=None, now_local=None, con
             "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1) are not both enabled; cold-start CLI runs "
             "may still contact api.anthropic.com:443 even when logged out or using a custom base URL."
         )
-    if desktop_configured or cli_configured:
+    if any(scope["localProcessCount"] for scope in checked_scopes):
         warnings.append(
-            "Local MCP / host-tool bridge configuration detected. Local MCP servers run in the host OS "
-            "context and may expose host clock, timezone, or local filesystem metadata into sessions; "
-            "review enabled bridges when strict host isolation is required."
+            "Local process MCP configuration entries were observed in the checked scopes. If enabled, "
+            "these processes may expose host clock, timezone, or local filesystem metadata into sessions; "
+            "configuration does not establish approval or execution."
         )
 
     return {
         "schemaVersion": 1,
         "platform": sys_name,
-        "scope": "Read-only redacted host boundary audit. Values, paths, usernames, and tokens are omitted.",
+        "scope": "Read-only host boundary audit for local review. Names, paths, commands, URLs and "
+                 "credentials are omitted; real host timezone, locale, footprints and counts remain.",
         "hostEnvironment": {
             "timezoneName": _detect_timezone_name(sys_name, local_time),
             "utcOffsetHours": _utc_offset_hours(local_time),
@@ -261,8 +363,9 @@ def collect_boundary_audit(system=None, home=None, env=None, now_local=None, con
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config-dir", type=Path, help="Override the Claude CLI configuration directory.")
+    parser.add_argument("--project-dir", type=Path, help="Inspect one explicit project MCP configuration.")
     args = parser.parse_args(argv)
-    result = collect_boundary_audit(config_dir=args.config_dir)
+    result = collect_boundary_audit(config_dir=args.config_dir, project_dir=args.project_dir)
     print(json.dumps(result, indent=2, ensure_ascii=True))
     return 0
 

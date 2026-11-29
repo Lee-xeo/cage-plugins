@@ -19,7 +19,7 @@
       <div class="brand-copy">
         <div class="brand-row">
           <h1 id="ui-title">隐私边界体检</h1>
-          <span class="badge badge-neutral" id="ui-scope-pill">离线 · 只读脱敏</span>
+          <span class="badge badge-neutral" id="ui-scope-pill">离线 · 只读 · 含环境信息</span>
         </div>
         <p class="subtitle" id="ui-subtitle">核查宿主机路由、防火墙、DNS、本地客户端痕迹与 MCP 桥接边界</p>
       </div>
@@ -27,7 +27,7 @@
     <div class="actions">
       <button type="button" class="btn btn-primary" id="btn-full-audit">运行完整体检</button>
       <button type="button" class="btn btn-ghost" id="btn-quick-audit">快速边界检查</button>
-      <button type="button" class="btn btn-ghost" id="btn-copy-summary" disabled>复制脱敏摘要</button>
+      <button type="button" class="btn btn-ghost" id="btn-copy-summary" disabled>复制所选最小摘要</button>
     </div>
   </header>
 
@@ -61,11 +61,22 @@
     <span id="callout-body">本面板完全离线且只读，不会修改系统配置或发送任何网络请求。外部出口 IP 信誉、运行态图形/TPM 健康度及平台地区政策固定标为 unknown，切勿将其视为已通过。</span>
   </section>
 
+  <section class="card" aria-labelledby="share-title">
+    <h3 id="share-title">手动分享最小摘要</h3>
+    <p class="muted" id="share-lead">勾选需要分享的检查项，预览后手动复制。摘要仅包含固定检查名称、状态和证据层级，不含原始详情、时区、语言、数量、客户端痕迹或时间戳。</p>
+    <p class="muted" id="visibility-note">详细工具的 app-only 可见性依赖宿主应用执行元数据约束，不是服务器认证；直接 MCP 客户端仍可调用。页面不会自动发送模型消息，宿主应用的工具传输与日志策略仍由宿主控制。</p>
+    <details>
+      <summary id="share-selection-label">选择要分享的检查项</summary>
+      <div class="switch-list" id="share-options" role="group" aria-labelledby="share-selection-label"></div>
+    </details>
+    <pre class="json-view" id="share-preview" aria-live="polite"></pre>
+  </section>
+
   <nav class="tabs" role="tablist" aria-label="Audit views">
     <button type="button" class="tab is-active" role="tab" aria-selected="true" data-tab="checks" id="tab-checks">十项三态体检</button>
     <button type="button" class="tab" role="tab" aria-selected="false" data-tab="boundary" id="tab-boundary">客户端与 MCP 边界</button>
     <button type="button" class="tab" role="tab" aria-selected="false" data-tab="triage" id="tab-triage">网页登录分步排查</button>
-    <button type="button" class="tab" role="tab" aria-selected="false" data-tab="json" id="tab-json">脱敏 JSON</button>
+    <button type="button" class="tab" role="tab" aria-selected="false" data-tab="json" id="tab-json">详细私有 JSON</button>
   </nav>
 
   <main class="panel-wrap">
@@ -132,10 +143,10 @@
       <article class="card">
         <div class="card-head">
           <div>
-            <h3 id="json-title">脱敏原始观测数据</h3>
-            <p class="muted" id="json-lead">已省略路径、用户名、密钥、节点凭据与具体 MCP 命令，仅保留布尔值、计数与状态摘要。</p>
+            <h3 id="json-title">详细私有观测数据</h3>
+            <p class="muted" id="json-lead">此视图仍含时区、语言、客户端痕迹和数量等环境信息。复制会将完整报告写入剪贴板；请审阅后仅向预期接收方分享。</p>
           </div>
-          <button type="button" class="btn btn-ghost btn-sm" id="btn-copy-json" disabled>复制 JSON</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-copy-json" disabled>复制详细私有 JSON</button>
         </div>
         <p class="muted compact-note" id="json-compact-note" hidden></p>
         <pre class="json-view" id="json-output">{}</pre>
@@ -145,7 +156,7 @@
 
   <footer class="foot">
     <span id="foot-timestamp">尚未采集</span>
-    <span id="foot-meta">Privacy Boundary Audit v0.1.0 · MIT · 100% 离线只读</span>
+    <span id="foot-meta">Privacy Boundary Audit v0.1.1 · MIT · 100% 离线只读</span>
   </footer>
 </div>
 <script src="app.js"></script>
