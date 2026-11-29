@@ -5,7 +5,7 @@ Summarizes local Windows routing, DNS, and existing firewall evidence.
 
 .DESCRIPTION
 Emits redacted JSON. Reads the active configuration, existing Windows Security
-events, and optional saved Test-ProxyState JSON. No probes are sent and no
+events, and optional saved stage probe JSON. No probes are sent and no
 settings or logs are changed. An ordinary terminal is sufficient; Windows may
 deny access to the Security log, which is reported as unavailable.
 

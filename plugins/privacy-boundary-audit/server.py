@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Privacy Boundary Audit MCP Server (v0.1.1)
+Privacy Boundary Audit MCP Server (v0.1.2)
 Offline, strictly read-only host network and client privacy boundary audit over
 newline-delimited JSON-RPC 2.0 stdin/stdout with zero external dependencies.
 """
@@ -25,7 +25,7 @@ import audit_client_boundary  # noqa: E402
 import environment_report  # noqa: E402
 
 PROTOCOL_VERSION = "2024-11-05"
-SERVER_INFO = {"name": "privacy-boundary-audit", "version": "0.1.1"}
+SERVER_INFO = {"name": "privacy-boundary-audit", "version": "0.1.2"}
 _STDOUT_LOCK = threading.Lock()
 
 WEB_LOGIN_TRIAGE_STAGES: list[dict[str, Any]] = [

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import pathlib
 import re
 import subprocess
@@ -301,6 +302,111 @@ class PrivacyBoundaryAuditRegressionTests(unittest.TestCase):
             self.assertFalse(hasattr(claude_local_data, forbidden_attr))
         for forbidden_attr in ("render_html_report", "_write_text_safely"):
             self.assertFalse(hasattr(environment_report, forbidden_attr))
+
+    def test_version_alignment_v0_1_2_and_kit_v0_4_3(self) -> None:
+        source_meta = json.loads((PLUGIN_DIR / "source.json").read_text(encoding="utf-8"))
+        plugin_meta = json.loads((PLUGIN_DIR / "plugin.json").read_text(encoding="utf-8"))
+        self.assertEqual(source_meta["version"], "0.4.3")
+        self.assertEqual(environment_report.KIT_VERSION, "0.4.3")
+        self.assertEqual(plugin_meta["version"], "0.1.2")
+        self.assertEqual(server.SERVER_INFO["version"], "0.1.2")
+
+    def test_windows_onedrive_synced_storage_flags_local_data_gap_and_excludes_sessions(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            base = pathlib.Path(temp)
+            onedrive = base / "OneDrive"
+            claude_dir = onedrive / ".claude"
+            (claude_dir / "projects" / "demo").mkdir(parents=True)
+            (claude_dir / "projects" / "demo" / "session.jsonl").write_text("{}", encoding="utf-8")
+            (claude_dir / "history.jsonl").write_text("{}", encoding="utf-8")
+            (claude_dir / "CLAUDE.md").write_text("# rules\n", encoding="utf-8")
+
+            if sys.platform == "win32":
+                with mock.patch.dict(os.environ, {"OneDrive": str(onedrive)}, clear=False):
+                    self.assertIsNotNone(config_snapshot.storage_problem(claude_dir))
+                    full_inv = claude_local_data.audit(claude_dir, include_sessions=True)
+                    no_sess = claude_local_data.audit(claude_dir, include_sessions=False)
+            else:
+                fake_win = r"C:\Users\alice\OneDrive\.claude"
+                with mock.patch.object(sys, "platform", "win32"), \
+                     mock.patch.object(config_snapshot, "_windows_drive_type", return_value=3), \
+                     mock.patch.dict(os.environ, {"OneDrive": r"C:\Users\alice\OneDrive"}, clear=False):
+                    self.assertIsNotNone(config_snapshot.storage_problem(pathlib.PureWindowsPath(fake_win)))
+                with mock.patch.object(config_snapshot, "storage_problem", return_value="synced"):
+                    full_inv = claude_local_data.audit(claude_dir, include_sessions=True)
+                    no_sess = claude_local_data.audit(claude_dir, include_sessions=False)
+
+            self.assertTrue(full_inv.get("network_or_synced_storage"))
+            self.assertEqual(full_inv["files"], 3)
+            self.assertTrue(no_sess.get("sessions_excluded"))
+            self.assertEqual(no_sess["files"], 1)
+
+            synced_summary = environment_report.build_tri_state_summary(
+                {"claudeLocalData": {"status": "collected", "data": full_inv}}
+            )
+            synced_check = _check_map(synced_summary)["claude_local_data_audit"]
+            self.assertEqual(synced_check["status"], "gap")
+            self.assertIn("OneDrive", synced_check["detail"])
+            self.assertIn("Plaintext session/history", synced_check["detail"])
+
+            incomplete_inv = dict(full_inv, network_or_synced_storage=False, unsafe_or_unavailable=2)
+            incomplete_summary = environment_report.build_tri_state_summary(
+                {"claudeLocalData": {"status": "collected", "data": incomplete_inv}}
+            )
+            self.assertEqual(_check_map(incomplete_summary)["claude_local_data_audit"]["status"], "unknown")
+
+    def test_cli_presence_switches_tradeoff_note_and_unreadable_settings(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            home = pathlib.Path(temp)
+            cli_dir = home / ".claude"
+            cli_dir.mkdir()
+
+            data = audit_client_boundary.collect_boundary_audit(
+                system="Linux",
+                home=home,
+                env={"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "0"},
+            )
+            self.assertTrue(data["cliAntiTelemetryFlags"]["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC_enabled"])
+            self.assertIn("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", data["cliFalsyPresenceFlags"])
+            self.assertTrue(
+                any("GrowthBook feature-flag" in note and "unset" in note for note in data["boundaryNotes"])
+            )
+            summary = environment_report.build_tri_state_summary(
+                {"clientBoundary": {"status": "collected", "data": data}}
+            )
+            switch_check = _check_map(summary)["cli_anti_telemetry_switches"]
+            self.assertEqual(switch_check["status"], "pass")
+            self.assertIn("falsy-looking", switch_check["detail"])
+
+            (cli_dir / "settings.json").write_text("{broken", encoding="utf-8")
+            broken = audit_client_boundary.collect_boundary_audit(system="Linux", home=home, env={})
+            self.assertEqual(broken["cliSettingsReadState"], "unreadable")
+            broken_summary = environment_report.build_tri_state_summary(
+                {"clientBoundary": {"status": "collected", "data": broken}}
+            )
+            self.assertEqual(_check_map(broken_summary)["cli_anti_telemetry_switches"]["status"], "unknown")
+
+    def test_macos_interface_scoped_routes_and_linux_kernel_disabled_ipv6(self) -> None:
+        netstat_v6 = "\n".join([
+            "Routing tables",
+            "Internet6:",
+            "Destination Gateway Flags Netif Expire",
+            "default fe80::1%en0 UGcIg en0",
+            "default fe80::2%utun4 UGc utun4",
+        ])
+        default_summary, _ = inspect_unix_network.mac_routes("ipv6", lambda *_a: netstat_v6)
+        self.assertEqual(default_summary["forwarding_candidate_count"], 1)
+        self.assertEqual(default_summary["interface_scoped_route_count"], 1)
+        self.assertEqual(default_summary["candidate_interface_types"], {"tunnel_candidate": 1})
+
+        tun_v4 = inspect_unix_network.route_summary([(True, ("tun0",))], "iproute2", {})
+        disabled_v6 = {"status": "unavailable", "reason": "address_family_unsupported"}
+        kernel_disabled_check = environment_report._evaluate_routing_check({
+            "default_routes": {"ipv4": tun_v4, "ipv6": disabled_v6},
+            "split_tunnel_routes": {"ipv6": disabled_v6},
+        })
+        self.assertEqual(kernel_disabled_check["status"], "pass")
+        self.assertIn("disabled in the kernel", kernel_disabled_check["detail"])
 
     def test_no_reserved_words_or_missing_external_script_names_in_plugin_files(self) -> None:
         build_script = REPO_ROOT / "scripts" / "build.py"

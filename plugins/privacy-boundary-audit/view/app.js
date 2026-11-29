@@ -94,7 +94,7 @@
       btnLoadTriage: "同步核查清单",
       syncedTriage: "已从后端同步排查清单",
       jsonPrivateNote: "报告只保留在本页当前会话中，不通过页面状态保存；旧版保存的报告不再恢复。重新打开页面后请重新采集。",
-      footMeta: "Privacy Boundary Audit v0.1.1 · MIT · 100% 离线只读",
+      footMeta: "Privacy Boundary Audit v0.1.2 · MIT · 100% 离线只读",
       notCollected: "尚未采集",
       lastCollected: (ts) => `最近采集：${ts}`,
       noMatches: "当前筛选条件下没有匹配项。",
@@ -204,7 +204,7 @@
       btnLoadTriage: "Sync Checklist",
       syncedTriage: "Synced triage checklist from server",
       jsonPrivateNote: "Reports remain in this page session and are not saved in page state. Reports saved by older versions are no longer restored. Run collection again after reopening.",
-      footMeta: "Privacy Boundary Audit v0.1.1 · MIT · 100% Offline Read-Only",
+      footMeta: "Privacy Boundary Audit v0.1.2 · MIT · 100% Offline Read-Only",
       notCollected: "Not collected yet",
       lastCollected: (ts) => `Last collected: ${ts}`,
       noMatches: "No checks match the current filter.",
@@ -594,7 +594,9 @@
       "DISABLE_GROWTHBOOK",
     ];
     for (const key of switchKeys) {
-      const enabled = Boolean(flags[`${key}_enabled`]);
+      const rawState = flags[`${key}_enabled`];
+      const enabled = rawState === true;
+      const undetermined = rawState === null;
       const row = document.createElement("div");
       row.className = "switch-row";
       const keyEl = document.createElement("span");
@@ -602,7 +604,7 @@
       keyEl.textContent = key;
       const badge = document.createElement("span");
       badge.className = `badge ${enabled ? "badge-pass" : "badge-unknown"}`;
-      badge.textContent = enabled ? copy.enabled : copy.disabled;
+      badge.textContent = enabled ? copy.enabled : (undetermined ? copy.statusLabels.unknown : copy.disabled);
       row.appendChild(keyEl);
       row.appendChild(badge);
       swList.appendChild(row);

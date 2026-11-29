@@ -1892,7 +1892,7 @@
     },
     {
       "name": "privacy-boundary-audit",
-      "version": "0.1.1",
+      "version": "0.1.2",
       "description": "Offline read-only host network, firewall, DNS, local client footprint, and tri-state privacy boundary audit with a workbench view.",
       "permissions": [
         "files",
@@ -2002,14 +2002,14 @@
       "runtime": "python3",
       "source": {
         "project": "cross-platform-privacy-environment-kit",
-        "version": "0.4.1",
+        "version": "0.4.3",
         "license": "MIT",
         "url": "https://github.com/rumpelpalmour757-lgtm/cross-platform-privacy-environment-kit"
       },
       "icon": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/plugins/privacy-boundary-audit/icon.svg",
-      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/privacy-boundary-audit-0.1.1.tar.gz",
-      "sha256": "2541f0d9247a383db019283ada70fb6da40462638e025c7834950167cabe8a79",
-      "bytes": 62257
+      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/privacy-boundary-audit-0.1.2.tar.gz",
+      "sha256": "55bab51d4e8db0d39b038089f45203a329b0ac3d6e91d14a25d2a449212432c3",
+      "bytes": 68590
     },
     {
       "name": "sqlite",

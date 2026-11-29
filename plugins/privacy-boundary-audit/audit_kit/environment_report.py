@@ -17,7 +17,7 @@ from config_snapshot import SnapshotError, checked_stat
 
 
 ROOT = Path(__file__).resolve().parent
-KIT_VERSION = "0.4.1"
+KIT_VERSION = "0.4.3"
 
 IPV6_DEFAULT_PREFIXES = {"::/0", "::/1", "8000::/1"}
 
@@ -168,6 +168,22 @@ def _unix_routing_result(default_routes, split_routes):
     v4_types = _unix_route_interface_types(ipv4) | _unix_route_interface_types(split_routes.get("ipv4"))
     if "tunnel_candidate" not in v4_types:
         return "gap", "No tunnel interface candidate observed in local IPv4 default or split-tunnel routes."
+
+    v6_default = default_routes.get("ipv6")
+    v6_split = split_routes.get("ipv6")
+    if (
+        isinstance(v6_default, dict)
+        and isinstance(v6_split, dict)
+        and v6_default.get("status") != "observed"
+        and v6_split.get("status") != "observed"
+        and v6_default.get("reason") == "address_family_unsupported"
+        and v6_split.get("reason") == "address_family_unsupported"
+    ):
+        return (
+            "pass",
+            "An IPv4 tunnel candidate was observed. IPv6 address family is disabled in the kernel. "
+            "Policy-routing precedence was not tested.",
+        )
 
     v6_types = set()
     for route in (default_routes.get("ipv6"), split_routes.get("ipv6")):
@@ -491,6 +507,104 @@ def _evaluate_firewall_check(platform_name, network_data):
     )
 
 
+CLI_FOOTPRINTS = ("claudeCliConfigDirPresent", "claudeCliStateFilePresent")
+DESKTOP_FOOTPRINTS = ("claudeDesktopDataPresent", "claudeDesktopMsixPresent")
+
+
+def _footprint_state(footprints, keys):
+    if any(footprints.get(key) is True for key in keys):
+        return True
+    if all(footprints.get(key) is False for key in keys):
+        return False
+    return None
+
+
+def _evaluate_cli_privacy_check(boundary_data, has_cli):
+    controls = boundary_data.get("cliPrivacyControls")
+    read_state = boundary_data.get("cliSettingsReadState")
+    unread = read_state not in (None, "absent", "read")
+    flags = boundary_data.get("cliAntiTelemetryFlags")
+    project_present = (boundary_data.get("localClientFootprints") or {}).get("claudeProjectSettingsPresent") is True
+
+    if (
+        has_cli is False
+        and not project_present
+        and not unread
+        and isinstance(flags, dict)
+        and all(value is False for value in flags.values())
+        and not boundary_data.get("cliAntiTelemetryUndetermined")
+        and (
+            controls is None
+            or (
+                isinstance(controls, dict)
+                and all(controls.get(key) is False for key in audit_client_boundary.CORE_CONTROLS)
+            )
+        )
+    ):
+        status = "pass"
+        detail = "No host Claude CLI footprint or enabled switch observed in inspected locations."
+    elif isinstance(controls, dict):
+        unknown = [key for key in audit_client_boundary.CORE_CONTROLS if type(controls.get(key)) is not bool]
+        gaps = [key for key in audit_client_boundary.CORE_CONTROLS if controls.get(key) is False]
+        if unread or unknown:
+            reasons = unknown or [str(read_state)]
+            status = "unknown"
+            detail = "CLI privacy configuration undetermined (" + ", ".join(reasons) + ")."
+        elif has_cli is False and not project_present and boundary_data.get("cliAntiTelemetryUndetermined"):
+            status = "unknown"
+            detail = "Inspected environment contains undetermined CLI switch values."
+        elif gaps:
+            status = "gap"
+            detail = "CLI opt-outs not configured for: " + ", ".join(gaps) + "."
+        else:
+            status = "pass"
+            detail = (
+                "Inspected sources configure metrics, error, update, feature-flag, and nonessential-traffic "
+                "opt-outs (note: CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC also disables feature-flag evaluation "
+                "and auto-updates; unset the variable to restore)."
+            )
+        if boundary_data.get("cliFalsyPresenceFlags") or boundary_data.get("cliWhitespacePresenceFlags"):
+            detail += (
+                " A presence-based switch used falsy-looking or whitespace text; Claude Code treats any "
+                "non-empty string as enabled."
+            )
+        detail += " Static evidence only; managed or session overrides and live traffic were not verified."
+    else:
+        anti_flags = flags if isinstance(flags, dict) else {}
+        enabled_count = sum(1 for val in anti_flags.values() if val is True)
+        total_flags = len(anti_flags) or 5
+        if unread:
+            status = "unknown"
+            detail = f"Claude CLI settings.json could not be read ({read_state})."
+        elif any(val is None for val in anti_flags.values()):
+            status = "unknown"
+            detail = "One or more Claude CLI switch states could not be determined."
+        elif has_cli is None:
+            status = "unknown"
+            detail = "Host Claude CLI footprint could not be determined."
+        elif not has_cli:
+            status = "pass"
+            detail = f"No host Claude CLI footprint detected ({enabled_count}/{total_flags} switches set in env)."
+        elif enabled_count == total_flags:
+            status = "pass"
+            detail = f"All {total_flags}/{total_flags} Claude CLI anti-telemetry switches are enabled."
+        else:
+            status = "gap"
+            detail = (
+                f"Only {enabled_count}/{total_flags} Claude CLI anti-telemetry switches are enabled; "
+                "unset switches allow background telemetry, GrowthBook, or update checks."
+            )
+
+    return _make_check(
+        "cli_anti_telemetry_switches",
+        "client_boundary",
+        "Claude CLI 5 anti-telemetry switches",
+        status,
+        "static_config",
+        detail,
+    )
+
+
 def build_tri_state_summary(report):
     platform_name = report.get("platform") or "unknown"
     network = report.get("network") if isinstance(report.get("network"), dict) else {}
@@ -574,12 +688,10 @@ def build_tri_state_summary(report):
         ))
     else:
         footprints = boundary_data.get("localClientFootprints") or {}
-        has_desktop = bool(
-            footprints.get("claudeDesktopDataPresent") or footprints.get("claudeDesktopMsixPresent")
-        )
-        has_cli = bool(
-            footprints.get("claudeCliConfigDirPresent") or footprints.get("claudeCliStateFilePresent")
-        )
+        desktop_state = _footprint_state(footprints, DESKTOP_FOOTPRINTS)
+        cli_state = _footprint_state(footprints, CLI_FOOTPRINTS)
+        has_desktop = desktop_state is True
+        has_cli = cli_state
         env_flags = boundary_data.get("environmentVariableFlags") or {}
         base_url_set = bool(env_flags.get("ANTHROPIC_BASE_URL_set"))
         if has_desktop:
@@ -592,7 +704,7 @@ def build_tri_state_summary(report):
                 "Native Claude Desktop footprint detected on host; Desktop reads host OS locale/timezone and "
                 "issues cold-start requests (Sentry, updates, events) even when logged out.",
             ))
-        elif has_cli or base_url_set:
+        elif cli_state is True or base_url_set:
             checks.append(_make_check(
                 "host_client_boundary",
                 "client_boundary",
@@ -601,6 +713,15 @@ def build_tri_state_summary(report):
                 "static_config",
                 "Host Claude CLI footprint or ANTHROPIC_BASE_URL detected; keep host CLI sessions separated "
                 "from isolated browser profiles.",
+            ))
+        elif desktop_state is None or cli_state is None:
+            checks.append(_make_check(
+                "host_client_boundary",
+                "client_boundary",
+                "Host native client boundary",
+                "unknown",
+                "static_config",
+                "Host native client footprint locations could not all be inspected.",
             ))
         else:
             checks.append(_make_check(
@@ -612,37 +733,7 @@ def build_tri_state_summary(report):
                 "No native Claude Desktop or CLI footprints detected in default host locations.",
             ))
 
-        anti_flags = boundary_data.get("cliAntiTelemetryFlags") or {}
-        enabled_count = sum(1 for val in anti_flags.values() if val is True)
-        total_flags = len(anti_flags) or 5
-        if not has_cli:
-            checks.append(_make_check(
-                "cli_anti_telemetry_switches",
-                "client_boundary",
-                "Claude CLI 5 anti-telemetry switches",
-                "pass",
-                "static_config",
-                f"No host Claude CLI footprint detected ({enabled_count}/{total_flags} switches set in env).",
-            ))
-        elif enabled_count == total_flags:
-            checks.append(_make_check(
-                "cli_anti_telemetry_switches",
-                "client_boundary",
-                "Claude CLI 5 anti-telemetry switches",
-                "pass",
-                "static_config",
-                f"All {total_flags}/{total_flags} Claude CLI anti-telemetry switches are enabled.",
-            ))
-        else:
-            checks.append(_make_check(
-                "cli_anti_telemetry_switches",
-                "client_boundary",
-                "Claude CLI 5 anti-telemetry switches",
-                "gap",
-                "static_config",
-                f"Only {enabled_count}/{total_flags} Claude CLI anti-telemetry switches are enabled; "
-                "unset switches allow background telemetry, GrowthBook, or update checks.",
-            ))
+        checks.append(_evaluate_cli_privacy_check(boundary_data, has_cli))
 
         mcp = boundary_data.get("localMcpBridges") or {}
         local_count = sum(
@@ -707,14 +798,49 @@ def build_tri_state_summary(report):
     if local_payload is not None:
         file_count = int(local_payload.get("files") or 0)
         byte_count = int(local_payload.get("bytes") or 0)
-        checks.append(_make_check(
-            "claude_local_data_audit",
-            "local_data",
-            "Redacted local Claude data inventory",
-            "pass",
-            "static_config",
-            f"Inventory collected ({file_count} file(s), {byte_count} bytes); file contents were not read.",
-        ))
+        unavailable_count = int(local_payload.get("unsafe_or_unavailable") or 0)
+        categories = local_payload.get("categories") if isinstance(local_payload.get("categories"), dict) else {}
+        has_plaintext_sessions = any(
+            key in categories and int((categories.get(key) or {}).get("files") or 0) > 0
+            for key in ("sessions_and_project_data", "history")
+        )
+        session_note = (
+            " Plaintext session/history files (projects/ or history.jsonl) are present on disk."
+            if has_plaintext_sessions
+            else ""
+        )
+        if local_payload.get("network_or_synced_storage") is True:
+            checks.append(_make_check(
+                "claude_local_data_audit",
+                "local_data",
+                "Redacted local Claude data inventory",
+                "gap",
+                "static_config",
+                "Local Claude data directory resides on cloud-synced or network storage (such as Windows "
+                f"OneDrive or macOS CloudStorage; {file_count} file(s), {byte_count} bytes).{session_note} "
+                "File contents were not read.",
+            ))
+        elif unavailable_count > 0:
+            checks.append(_make_check(
+                "claude_local_data_audit",
+                "local_data",
+                "Redacted local Claude data inventory",
+                "unknown",
+                "static_config",
+                f"Inventory incomplete ({unavailable_count} symlinked, special, or unreadable entry/entries "
+                f"skipped; {file_count} regular file(s), {byte_count} bytes counted).{session_note} "
+                "File contents were not read.",
+            ))
+        else:
+            checks.append(_make_check(
+                "claude_local_data_audit",
+                "local_data",
+                "Redacted local Claude data inventory",
+                "pass",
+                "static_config",
+                f"Inventory collected ({file_count} file(s), {byte_count} bytes);{session_note} "
+                "file contents were not read.",
+            ))
     else:
         reason = local_data.get("reason") or local_data.get("status") or "missing"
         checks.append(_make_check(
