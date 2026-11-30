@@ -24,7 +24,7 @@ Antigravity 后端**默认关闭**（`enabled: false`, `risk_acknowledged: false
    - Antigravity CLI 官方文档提供了无头模式与流式 JSON 接口（上游文档：[Antigravity Headless Mode](https://antigravity.google/docs/cli/headless)、[Permissions](https://antigravity.google/docs/permissions)），但通过第三方工具进行非交互桥接或自动化编排是否符合你的账号类型与地区政策需自行核对（参见 [Google 服务条款](https://policies.google.com/terms) 及账号所属套餐协议），存在触发风控、限制或封禁的风险。请自行评估后再决定是否启用。
 2. **文件与执行权限边界（覆盖子目录到仓库根的实际加载范围）**：
    - 按照 [Antigravity 官方配置发现规则](https://antigravity.google/docs/customization-discovery?tab=cli#workspace-folders-and-parent-directories)，`agy` 从仓库子目录启动时会向上遍历父目录直到仓库根（如 `.git` 所在目录）加载工作区自定义项，且无 CLI 参数可整体关闭该发现机制。
-   - 因此在 `read-only` 与 `workspace-write` 受限档位下，插件在启动 `agy` **之前**会从 `${PROJECT_DIR}` 一路向上核验至仓库根目录（`.git` / `.hg` / `.svn` / `.jj` / `.sl`）：检查每一层的 `.agents/`、`.agent/`、`_agents/`、`_agent/`、`.gemini/`、`.antigravity/` 中是否存在 `hooks.json`、`mcp_config.json`、`plugins.json`、`plugins/`、`workflows/`，以及 `.gemini/config.json` 的 `personal_customization_dir` 个人目录重定向；**一旦命中或遇到符号链接/权限不可读/非法配置导致无法确认实际加载范围，立即在启动 CLI 前拒绝本次受限任务**。
+   - 因此在 `read-only` 与 `workspace-write` 受限档位下，插件在启动 `agy` **之前**会从 `${PROJECT_DIR}` 一路向上核验至仓库根目录（`.git` / `.hg` / `.svn` / `.jj` / `.sl`）：检查每一层的 `.agents/`、`.agent/`、`_agents/`、`_agent/`、`.gemini/`、`.antigravity/` 中是否存在 `hooks.json`、`mcp_config.json`、`plugins.json`、`plugins/`、`workflows/`，并对 `.gemini/config.json` 的 `personal_customization_dir` 先展开用户名再执行零 I/O 纯路径校验（在任何文件系统访问前拒绝 UNC 网络共享、设备路径、绝对路径与越出仓库的 `..` 路径，仅对合法仓库内相对目录从已核验仓库根逐段无跟随检查）；**一旦命中自动化项，或遇到越界路径、符号链接/重解析点、权限不可读、非法配置导致无法确认实际加载范围，立即在启动 CLI 前拒绝本次受限任务**。
    - `agy` 目前仍无独立开关禁用内置 `run_workflow` 或本机全局 `~/.gemini` hooks；如对项目来源不信任，请优先使用具备 OS 级只读沙箱的 Codex `read-only` 审查。
 
 ## 权限分层：普通只读审查 vs 独立高风险覆盖

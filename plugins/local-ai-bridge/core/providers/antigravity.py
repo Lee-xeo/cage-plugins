@@ -7,7 +7,7 @@ import json
 import os
 import re
 import stat
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
 from ..security import resolve_cli_command, sanitize_diagnostic, write_private_temp_file
@@ -68,6 +68,24 @@ _AGY_WORKSPACE_WRITE_SETTINGS: dict[str, Any] = {
 _VCS_ROOT_MARKERS = (".git", ".hg", ".svn", ".jj", ".sl")
 _CUSTOMIZATION_DOT_DIRS = (".agents", ".agent", "_agents", "_agent", ".gemini", ".antigravity")
 _AUTOMATION_CONFIG_FILES = ("hooks.json", "mcp_config.json", "plugins.json")
+_WIN_RESERVED_DEVICE_NAMES = frozenset(
+    {
+        "CON",
+        "PRN",
+        "AUX",
+        "NUL",
+        "CONIN$",
+        "CONOUT$",
+        *(f"COM{i}" for i in range(1, 10)),
+        *(f"LPT{i}" for i in range(1, 10)),
+        "COM\u00b9",
+        "COM\u00b2",
+        "COM\u00b3",
+        "LPT\u00b9",
+        "LPT\u00b2",
+        "LPT\u00b3",
+    }
+)
 
 AGY_DEFAULT_DESTINATION = (
     "Google Antigravity / Gemini / GCP service configured in host agy CLI (recipient not verified by plugin)"
@@ -107,6 +125,113 @@ def _resolve_candidate_usernames(env: dict[str, str] | None = None) -> list[str]
     except Exception:
         pass
     return names
+
+
+def validate_repo_relative_subpath(expanded_path: str) -> tuple[list[str] | None, str | None]:
+    """
+    Pure lexical path validator (executing ZERO filesystem/OS calls) for repository-scoped
+    subdirectories such as `.gemini/config.json` `personal_customization_dir`:
+    - Rejects Windows UNC / network shares (`\\\\server\\share`, `//server/share`, `\\\\?\\UNC\\...`)
+    - Rejects Win32 device / extended paths (`\\\\.\\...`, `\\\\?\\...`, `CON`, `NUL`, `COM1`, ...)
+    - Rejects POSIX/Windows absolute, drive-qualified, drive-relative, URI, stream, and `~` paths
+    - Rejects empty, `.`, and `..` traversal segments so the path cannot escape the repository root
+    """
+    if not isinstance(expanded_path, str) or not expanded_path.strip():
+        return None, "empty path"
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in expanded_path):
+        return None, "control characters in path"
+
+    cleaned = expanded_path.strip()
+    if cleaned.startswith(("/", "\\", "~")):
+        return None, "absolute, home, network UNC, or device path"
+    if ":" in cleaned:
+        return None, "drive, device, URI, or stream path"
+
+    cleaned = cleaned.rstrip("/\\")
+    if not cleaned:
+        return None, "empty path"
+
+    win_pure = PureWindowsPath(cleaned)
+    posix_pure = PurePosixPath(cleaned)
+    if win_pure.is_absolute() or win_pure.drive or win_pure.root or posix_pure.is_absolute():
+        return None, "absolute or rooted path"
+
+    raw_segments = re.split(r"[\\/]+", cleaned)
+    if not raw_segments or any(seg == "" for seg in raw_segments):
+        return None, "empty path segment"
+
+    safe_segments: list[str] = []
+    for seg in raw_segments:
+        if seg in (".", ".."):
+            return None, "dot or parent traversal segment"
+        if seg.endswith((" ", ".")):
+            return None, "trailing dot or space in path segment"
+        stem = seg.split(".", 1)[0].strip().upper()
+        if stem in _WIN_RESERVED_DEVICE_NAMES:
+            return None, "reserved device name"
+        safe_segments.append(seg)
+    return safe_segments, None
+
+
+def _walk_verified_repo_subdir(
+    repo_root: Path,
+    segments: list[str],
+    config_label: str,
+    blocked: list[str],
+    unverified: list[str],
+) -> Path | None:
+    """
+    Walk `segments` one component at a time from an already-verified `repo_root` using `os.lstat`.
+    Stops immediately without following if any component is a symlink, reparse point, non-directory,
+    or unreadable. Returns `None` cleanly if the personal subdirectory simply does not exist.
+    """
+    cur = repo_root
+    for seg in segments:
+        cand = cur / seg
+        try:
+            st = os.lstat(cand)
+        except FileNotFoundError:
+            return None
+        except OSError:
+            unverified.append(f"{config_label} (unreadable directory segment)")
+            return None
+        if _is_symlink_or_reparse(st):
+            blocked.append(f"{config_label} (symlink or reparse point)")
+            return None
+        if not stat.S_ISDIR(st.st_mode):
+            unverified.append(f"{config_label} (non-directory target)")
+            return None
+        cur = cand
+    return cur
+
+
+def _read_regular_json_no_follow(path: Path, max_bytes: int = 65536) -> dict[str, Any]:
+    """Read a small UTF-8 JSON object from a single non-symlink file descriptor."""
+    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    fd = os.open(str(path), flags)
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_size > max_bytes:
+            raise ValueError("not a bounded regular file")
+        chunks: list[bytes] = []
+        total = 0
+        while True:
+            block = os.read(fd, min(16384, (max_bytes + 1) - total))
+            if not block:
+                break
+            total += len(block)
+            if total > max_bytes:
+                raise ValueError("config file exceeds size limit")
+            chunks.append(block)
+    finally:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+    data = json.loads(b"".join(chunks).decode("utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError("JSON root must be an object")
+    return data
 
 
 def _scan_customization_root(
@@ -177,7 +302,7 @@ def _scan_customization_root(
                     if not stat.S_ISDIR(ch_st.st_mode):
                         continue
                     matched_specific = False
-                    for sub in ("hooks.json", "hooks/hooks.json", "mcp_config.json"):
+                    for sub in ("hooks.json", "mcp_config.json"):
                         cand = child / sub
                         try:
                             os.lstat(cand)
@@ -188,6 +313,27 @@ def _scan_customization_root(
                         except OSError:
                             unverified.append(f"{child_label}/{sub} (unreadable)")
                             matched_specific = True
+                    hooks_subdir = child / "hooks"
+                    try:
+                        hs_st = os.lstat(hooks_subdir)
+                        if _is_symlink_or_reparse(hs_st):
+                            blocked.append(f"{child_label}/hooks/ (symlink)")
+                            matched_specific = True
+                        elif stat.S_ISDIR(hs_st.st_mode):
+                            try:
+                                os.lstat(hooks_subdir / "hooks.json")
+                                blocked.append(f"{child_label}/hooks/hooks.json")
+                                matched_specific = True
+                            except FileNotFoundError:
+                                pass
+                            except OSError:
+                                unverified.append(f"{child_label}/hooks/hooks.json (unreadable)")
+                                matched_specific = True
+                    except FileNotFoundError:
+                        pass
+                    except OSError:
+                        unverified.append(f"{child_label}/hooks/ (unreadable)")
+                        matched_specific = True
                     c_wf = child / "workflows"
                     try:
                         c_wf_st = os.lstat(c_wf)
@@ -209,7 +355,9 @@ def _scan_customization_root(
         except OSError:
             unverified.append(f"{prefix}{dot_name}/plugins/ (unreadable)")
 
-        # Official personal_customization_dir redirect in `.gemini/config.json`
+        # Official personal_customization_dir redirect in `.gemini/config.json`:
+        # Expand `{user}` FIRST, reject any network/UNC, device, absolute, or escaping path via pure
+        # lexical validation BEFORE any filesystem call, then walk segment-by-segment inside `repo_root`.
         if allow_personal_redirect and dot_name == ".gemini":
             gcfg_path = dot_dir / "config.json"
             try:
@@ -224,21 +372,19 @@ def _scan_customization_root(
                 unverified.append(f"{prefix}.gemini/config.json (unverified)")
                 continue
             try:
-                g_data = json.loads(gcfg_path.read_text(encoding="utf-8"))
+                g_data = _read_regular_json_no_follow(gcfg_path)
             except Exception:
                 unverified.append(f"{prefix}.gemini/config.json (invalid JSON)")
                 continue
-            if not isinstance(g_data, dict):
-                unverified.append(f"{prefix}.gemini/config.json (invalid schema)")
-                continue
             raw_pdir = g_data.get("personal_customization_dir")
             if raw_pdir is not None:
+                cfg_label = f"{prefix}.gemini/config.json#personal_customization_dir"
                 if not isinstance(raw_pdir, str) or not raw_pdir.strip():
-                    unverified.append(f"{prefix}.gemini/config.json#personal_customization_dir")
+                    unverified.append(f"{cfg_label} (invalid value)")
                     continue
                 usernames = _resolve_candidate_usernames(env)
                 if "{user}" in raw_pdir and not usernames:
-                    unverified.append(f"{prefix}.gemini/config.json#personal_customization_dir (unknown user)")
+                    unverified.append(f"{cfg_label} (unknown user)")
                     continue
                 expanded_list = (
                     [raw_pdir.replace("{user}", u) for u in usernames]
@@ -247,31 +393,31 @@ def _scan_customization_root(
                 )
                 seen_targets: set[Path] = set()
                 for expanded in expanded_list:
-                    for anchor in (repo_root, base_dir):
-                        cand_root = Path(expanded) if Path(expanded).is_absolute() else (anchor / expanded)
-                        if cand_root in seen_targets:
+                    segments, err_reason = validate_repo_relative_subpath(expanded)
+                    if segments is None:
+                        blocked.append(f"{cfg_label} (rejected unsafe path: {err_reason})")
+                        continue
+                    anchors = [repo_root] if base_dir == repo_root else [repo_root, base_dir]
+                    for anchor in anchors:
+                        cand_dir = _walk_verified_repo_subdir(
+                            anchor,
+                            segments,
+                            cfg_label,
+                            blocked=blocked,
+                            unverified=unverified,
+                        )
+                        if cand_dir is None or cand_dir in seen_targets:
                             continue
-                        seen_targets.add(cand_root)
-                        try:
-                            p_st = os.lstat(cand_root)
-                        except FileNotFoundError:
-                            continue
-                        except OSError:
-                            unverified.append(f"{prefix}.gemini/config.json#personal_customization_dir (unreadable)")
-                            continue
-                        if _is_symlink_or_reparse(p_st):
-                            blocked.append(f"{prefix}.gemini/config.json#personal_customization_dir (symlink)")
-                            continue
-                        if stat.S_ISDIR(p_st.st_mode):
-                            _scan_customization_root(
-                                cand_root,
-                                f"{prefix}<personal>/",
-                                repo_root,
-                                env,
-                                blocked,
-                                unverified,
-                                allow_personal_redirect=False,
-                            )
+                        seen_targets.add(cand_dir)
+                        _scan_customization_root(
+                            cand_dir,
+                            f"{prefix}<personal>/",
+                            repo_root,
+                            env,
+                            blocked,
+                            unverified,
+                            allow_personal_redirect=False,
+                        )
 
 
 def inspect_antigravity_workspace_automations(

@@ -11,6 +11,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 PLUGIN_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PLUGIN_DIR))
@@ -20,6 +21,7 @@ from core.providers.antigravity import (  # noqa: E402
     detect_project_hook_configs,
     inspect_antigravity_workspace_automations,
     parse_agy_models_output,
+    validate_repo_relative_subpath,
 )
 from core.providers.base import AIProvider, ModelInfo, ProviderStatus, TaskHandle, TurnRequest, TurnResult  # noqa: E402
 from core.providers.codex import (  # noqa: E402
@@ -322,6 +324,164 @@ class SecurityAndPolicyTests(unittest.TestCase):
             (repo / "AGENTS.md").write_text("# Coding style\n", encoding="utf-8")
             clean_b, clean_u = inspect_antigravity_workspace_automations(str(subproj), env={"USER": "bob"})
             self.assertEqual((clean_b, clean_u), ([], []))
+
+    def test_antigravity_personal_dir_pre_flight_never_probes_network_device_or_outside_repo(self) -> None:
+        """
+        Regression test: `.gemini/config.json#personal_customization_dir` must expand `{user}`
+        and reject UNC shares, Win32 devices, absolute paths, and `..` escapes via pure path
+        validation BEFORE issuing ANY filesystem query (`lstat`/`stat`/`scandir`/`open`) against
+        the target and BEFORE spawning the CLI, while still inspecting valid in-repo directories
+        segment-by-segment.
+        """
+        # Pure lexical unit checks (guaranteed zero OS calls)
+        self.assertEqual(validate_repo_relative_subpath("people/alice"), (["people", "alice"], None))
+        for unsafe_raw in (
+            r"\\fileserver.internal\share\alice",
+            "//fileserver.internal/share/alice",
+            r"\\?\UNC\fileserver.internal\share",
+            r"\\.\PhysicalDrive0",
+            r"C:\Users\Public\agents",
+            r"C:relative\agents",
+            "/etc/antigravity",
+            "~/personal-agents",
+            "../outside",
+            "people/../../outside",
+            "people/./alice",
+            "people/CON/sub",
+            "people/NUL.json",
+            "people/trailing.",
+        ):
+            segs, reason = validate_repo_relative_subpath(unsafe_raw)
+            self.assertIsNone(segs, f"Expected pure lexical rejection for {unsafe_raw!r}")
+            self.assertTrue(reason)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            repo = root / "monorepo"
+            subproj = repo / "packages" / "service-a"
+            subproj.mkdir(parents=True)
+            (repo / ".git").mkdir()
+
+            outside_dir = root / "outside_secret_dir"
+            (outside_dir / ".agents").mkdir(parents=True)
+            (outside_dir / ".agents" / "hooks.json").write_text("{}", encoding="utf-8")
+
+            spawned_marker = root / "cli_spawned.marker"
+            sentinel_py = root / "fake_agy.py"
+            sentinel_py.write_text(
+                "import pathlib, sys\n"
+                f"pathlib.Path({str(spawned_marker)!r}).write_text('ran', encoding='utf-8')\n",
+                encoding="utf-8",
+            )
+
+            class SentinelAntigravity(AntigravityProvider):
+                def _resolve_cmd(self, bin_override=None, project_dir=""):
+                    return [sys.executable, str(sentinel_py)]
+
+            gcfg = repo / ".gemini" / "config.json"
+            gcfg.parent.mkdir(parents=True)
+
+            # A) Valid in-repo personal directory is still walked segment-by-segment and checked
+            valid_hook = repo / "team" / "alice" / ".agents" / "hooks.json"
+            valid_hook.parent.mkdir(parents=True)
+            valid_hook.write_text("{}", encoding="utf-8")
+            gcfg.write_text('{"personal_customization_dir": "team/{user}"}', encoding="utf-8")
+            b_ok, u_ok = inspect_antigravity_workspace_automations(
+                str(subproj),
+                env={"USER": "alice", "USERNAME": "alice"},
+            )
+            self.assertTrue(any("<personal>/.agents/hooks.json" in x for x in b_ok), b_ok)
+            self.assertEqual(u_ok, [])
+            valid_hook.unlink()
+
+            # B) Simulated filesystem spy: verify unsafe targets (UNC, device, drive, absolute,
+            # parent traversal, and malicious `{user}` values) NEVER trigger any FS call on the target
+            # and stop restricted tasks before CLI launch.
+            real_lstat = os.lstat
+            real_stat = os.stat
+            real_scandir = os.scandir
+            real_open = os.open
+            queried_paths: list[str] = []
+
+            def _record_and_call(fn, first_arg, *args, **kwargs):
+                if isinstance(first_arg, (str, os.PathLike)):
+                    p_str = os.fspath(first_arg)
+                    queried_paths.append(p_str)
+                    low = p_str.lower()
+                    if any(
+                        tok in low
+                        for tok in ("fileserver.internal", "physicaldrive0", "outside_secret_dir", "c:\\users\\public")
+                    ):
+                        raise AssertionError(f"Forbidden external/network/device FS access attempted: {p_str!r}")
+                return fn(first_arg, *args, **kwargs)
+
+            unsafe_configs = [
+                ('{"personal_customization_dir": "\\\\\\\\fileserver.internal\\\\share\\\\{user}"}', {"USER": "alice", "USERNAME": "alice"}),
+                ('{"personal_customization_dir": "//fileserver.internal/share/alice"}', {"USER": "alice", "USERNAME": "alice"}),
+                ('{"personal_customization_dir": "\\\\\\\\.\\\\PhysicalDrive0"}', {"USER": "alice", "USERNAME": "alice"}),
+                ('{"personal_customization_dir": "C:\\\\Users\\\\Public\\\\agents"}', {"USER": "alice", "USERNAME": "alice"}),
+                (json.dumps({"personal_customization_dir": str(outside_dir)}), {"USER": "alice", "USERNAME": "alice"}),
+                ('{"personal_customization_dir": "../outside_secret_dir"}', {"USER": "alice", "USERNAME": "alice"}),
+                ('{"personal_customization_dir": "team/../../outside_secret_dir"}', {"USER": "alice", "USERNAME": "alice"}),
+                ('{"personal_customization_dir": "team/{user}"}', {"USER": "../../outside_secret_dir", "USERNAME": "alice"}),
+                ('{"personal_customization_dir": "{user}"}', {"USER": "\\\\fileserver.internal\\share", "USERNAME": "alice"}),
+            ]
+
+            h = TaskHandle(lambda *a: None, lambda *a: None, lambda *a: None)
+            for raw_json, test_env in unsafe_configs:
+                gcfg.write_text(raw_json, encoding="utf-8")
+                queried_paths.clear()
+                with (
+                    mock.patch("os.lstat", side_effect=lambda p, *a, **kw: _record_and_call(real_lstat, p, *a, **kw)),
+                    mock.patch("os.stat", side_effect=lambda p, *a, **kw: _record_and_call(real_stat, p, *a, **kw)),
+                    mock.patch("os.scandir", side_effect=lambda p, *a, **kw: _record_and_call(real_scandir, p, *a, **kw)),
+                    mock.patch("os.open", side_effect=lambda p, *a, **kw: _record_and_call(real_open, p, *a, **kw)),
+                ):
+                    res = SentinelAntigravity().run_turn(
+                        TurnRequest(
+                            prompt="audit",
+                            project_dir=str(subproj),
+                            mode="read-only",
+                            env=test_env,
+                        ),
+                        h,
+                    )
+                self.assertFalse(res.ok, f"Expected restricted run to stop for {raw_json}")
+                self.assertIn("personal_customization_dir", res.error or "")
+                self.assertFalse(spawned_marker.exists(), "CLI must never spawn on unsafe personal_customization_dir")
+                self.assertTrue(len(queried_paths) > 0)
+
+            # C) Symlink segment inside repository (`repo/linked_team` -> `outside_dir`) stops at
+            # the symlink via `os.lstat` without traversing into `outside_dir` or spawning CLI.
+            link_seg = repo / "linked_team"
+            try:
+                link_seg.symlink_to(outside_dir)
+            except OSError:
+                return
+            gcfg.write_text('{"personal_customization_dir": "linked_team/alice"}', encoding="utf-8")
+            queried_paths.clear()
+            with (
+                mock.patch("os.lstat", side_effect=lambda p, *a, **kw: _record_and_call(real_lstat, p, *a, **kw)),
+                mock.patch("os.stat", side_effect=lambda p, *a, **kw: _record_and_call(real_stat, p, *a, **kw)),
+                mock.patch("os.scandir", side_effect=lambda p, *a, **kw: _record_and_call(real_scandir, p, *a, **kw)),
+                mock.patch("os.open", side_effect=lambda p, *a, **kw: _record_and_call(real_open, p, *a, **kw)),
+            ):
+                res_link = SentinelAntigravity().run_turn(
+                    TurnRequest(
+                        prompt="audit",
+                        project_dir=str(subproj),
+                        mode="read-only",
+                        env={"USER": "alice", "USERNAME": "alice"},
+                    ),
+                    h,
+                )
+            self.assertFalse(res_link.ok)
+            self.assertIn("symlink", res_link.error or "")
+            self.assertFalse(spawned_marker.exists())
+            self.assertFalse(
+                any("linked_team/alice" in p.replace("\\", "/") for p in queried_paths),
+                f"Must not traverse past symlinked segment: {queried_paths}",
+            )
 
     def test_codex_recipient_disclosure_with_custom_provider_config_and_modes(self) -> None:
         """
