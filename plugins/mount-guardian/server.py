@@ -356,11 +356,34 @@ def mirror_sync_project(cfg: dict, proj: dict, table) -> dict:
                         pass
                 return {"project": name, "synced": False, "reason": f"copy failed: {exc}"[:200]}
         old = dst.with_name(dst.name + ".old")
-        if dst.exists():
-            os.rename(dst, old)
-        tmp.rename(dst)
-        if old.exists():
-            _rmtree_force(old)
+        switched = False
+        try:
+            if dst.exists():
+                if old.exists():
+                    _rmtree_force(old)
+                os.rename(dst, old)
+            tmp.rename(dst)
+            switched = True
+        except OSError as exc:
+            # The old mirror is the last known-good copy. Restore it if the
+            # new copy cannot take its place, and never leave a half mirror.
+            try:
+                if not dst.exists() and old.exists():
+                    os.rename(old, dst)
+            except OSError as rollback_exc:
+                return {"project": name, "synced": False,
+                        "reason": f"switch failed ({exc}); rollback failed ({rollback_exc})"[:200]}
+            if tmp.exists():
+                try:
+                    _rmtree_force(tmp)
+                except OSError:
+                    pass
+            return {"project": name, "synced": False, "reason": f"switch failed: {exc}"[:200]}
+        if switched and old.exists():
+            try:
+                _rmtree_force(old)
+            except OSError as exc:
+                log(f"old mirror retained after successful switch for {name}: {exc}")
         meta = {
             "synced_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
             "head": current_head(path),
