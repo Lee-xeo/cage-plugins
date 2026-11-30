@@ -1682,8 +1682,8 @@
     },
     {
       "name": "mount-guardian",
-      "version": "0.2.0",
-      "description": "Watches shared project folders, mirrors their git metadata locally, and repairs the workspace catalog when a mapping drops.",
+      "version": "0.3.0",
+      "description": "Reports shared project folder health; for explicitly authorized projects it mirrors git metadata locally and can restore it when a mapping drops.",
       "permissions": [],
       "author": {
         "name": "nierainbow"
@@ -1781,8 +1781,8 @@
         "settings": [
           {
             "id": "auto-mirror",
-            "title": "Auto mirror",
-            "description": "Mirror git metadata into the local mirror directory while a project mapping is live.",
+            "title": "Auto mirror authorized projects",
+            "description": "While a mapping is live, mirror the git metadata of the projects listed below. Only listed projects are ever copied.",
             "type": "boolean",
             "env": "MG_AUTO_MIRROR",
             "default": "true"
@@ -1790,10 +1790,10 @@
           {
             "id": "auto-heal",
             "title": "Auto heal",
-            "description": "Restore git metadata from the local mirror when a mapping drops and git stops resolving.",
+            "description": "Restore git metadata from the mirror when an authorized project's mapping drops and git stops resolving. Keep off unless you accept a copy being placed in the folder while it is unshared.",
             "type": "boolean",
             "env": "MG_AUTO_HEAL",
-            "default": "true"
+            "default": "false"
           },
           {
             "id": "watch-interval",
@@ -1803,19 +1803,26 @@
             "default": "300"
           },
           {
-            "id": "extra-projects",
-            "title": "Extra projects (JSON)",
-            "description": "Optional JSON array of {\"name\", \"path\"} objects to watch in addition to discovered shared folders.",
+            "id": "mirror-projects",
+            "title": "Mirror projects (JSON)",
+            "description": "JSON array of {\"name\", \"path\"} objects you authorize for mirroring and restoring. Leaving it empty keeps the plugin diagnostic-only.",
             "type": "string",
-            "env": "MG_EXTRA_PROJECTS"
+            "env": "MG_MIRROR_PROJECTS"
+          },
+          {
+            "id": "catalog-command",
+            "title": "Catalog command (JSON)",
+            "description": "Optional JSON array naming a program to query workspace catalog counts, e.g. [\"/usr/local/bin/catalog\"]. Without it the plugin simply omits that part of the report.",
+            "type": "string",
+            "env": "MG_CATALOG_CMD"
           }
         ]
       },
       "runtime": "python3",
       "icon": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/plugins/mount-guardian/icon.svg",
-      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/mount-guardian-0.2.0.tar.gz",
-      "sha256": "b45d3f78d653a9cdeba3f8016f317e88e229c519368fcbb60b2556daa2ef41de",
-      "bytes": 15891
+      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/mount-guardian-0.3.0.tar.gz",
+      "sha256": "5a36403398c8c7607fe0604b1b7f930db0fd117a9803c61869e3073ead1278cc",
+      "bytes": 16853
     },
     {
       "name": "powerpoint-slides",

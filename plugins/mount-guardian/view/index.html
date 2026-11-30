@@ -1,22 +1,24 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="en">
 <head>
 <meta charset="utf-8">
-<title>映射守护</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mount Guardian</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <header class="bar">
   <span class="dot" id="overall-dot"></span>
-  <span class="title" id="overall-text">映射守护</span>
+  <span class="title" id="overall-text">Mount Guardian</span>
   <span class="spacer"></span>
-  <button id="btn-refresh" class="btn">刷新</button>
+  <button id="btn-refresh" class="btn" data-i18n="refresh"></button>
 </header>
 <main id="projects" class="list"></main>
 <section class="catalog" id="catalog"></section>
 <footer class="foot">
-  <button id="btn-sync" class="btn">同步镜像</button>
-  <button id="btn-heal" class="btn danger">立即修复</button>
+  <button id="btn-sync" class="btn" data-i18n="sync"></button>
+  <button id="btn-heal" class="btn caution" data-i18n="heal"></button>
+  <button id="btn-release" class="btn" data-i18n="release"></button>
 </footer>
 <script src="app.js"></script>
 </body>
