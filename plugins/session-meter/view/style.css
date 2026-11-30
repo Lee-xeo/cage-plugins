@@ -1,0 +1,300 @@
+/* The overlay floats on a translucent backdrop the workbench draws, so the
+   page itself stays transparent and its surfaces are tints, not solid fills.
+   Text and accent colors follow the workbench theme (set from app.js); the
+   values here are what shows until the first ui/initialize reply. */
+:root {
+  --ink: #1a1c1f;
+  --strong: #0b0c0e;
+  --muted: #5f6b7d;
+  --accent: #339cff;
+  --success: #129b68;
+  --danger: #dc2626;
+  --warn: #d97706;
+  --surface: rgba(255, 255, 255, 0.56);
+  --surface-border: rgba(15, 23, 42, 0.09);
+  --surface-hover: rgba(15, 23, 42, 0.08);
+  --track: rgba(15, 23, 42, 0.1);
+  --halo: rgba(255, 255, 255, 0.9);
+  --page-bg: #f4f6f9;
+}
+:root[data-scheme="dark"] {
+  --ink: #e6e9ee;
+  --strong: #ffffff;
+  --muted: #9aa5b6;
+  --success: #2dd496;
+  --danger: #fb7185;
+  --warn: #f59e0b;
+  --surface: rgba(255, 255, 255, 0.055);
+  --surface-border: rgba(255, 255, 255, 0.09);
+  --surface-hover: rgba(255, 255, 255, 0.11);
+  --track: rgba(255, 255, 255, 0.11);
+  --halo: rgba(0, 0, 0, 0.75);
+  --page-bg: #131720;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  background: transparent;
+  color: var(--ink);
+  font: 12px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+:root[data-presentation="page"] body { background: var(--page-bg); }
+
+.hud {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+}
+:root[data-presentation="page"] .hud { max-width: 520px; margin: 0 auto; padding: 24px 20px; }
+
+.head { display: flex; align-items: center; gap: 7px; }
+h1 {
+  flex: 1;
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--strong);
+  letter-spacing: 0.01em;
+}
+
+.dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--muted);
+  opacity: 0.5;
+}
+.dot.busy { background: var(--accent); opacity: 1; animation: pulse 1.6s ease-in-out infinite; }
+.dot.idle { background: var(--success); opacity: 0.9; }
+@keyframes pulse { 50% { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) { .dot.busy { animation: none; } }
+
+.icon-button, .text-button {
+  border: 0;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+  font: inherit;
+  border-radius: 6px;
+}
+.icon-button { display: grid; place-items: center; width: 22px; height: 22px; padding: 0; }
+.icon-button svg { width: 14px; height: 14px; }
+.icon-button:hover, .text-button:hover { background: var(--surface-hover); color: var(--strong); }
+.icon-button:focus-visible, .text-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.icon-button.spinning svg { animation: spin 0.5s ease-out; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.text-button { flex: none; padding: 2px 7px; color: var(--accent); }
+.text-button:disabled { opacity: 0.5; cursor: default; }
+
+.note { margin: 2px 0; color: var(--muted); }
+.note.error { color: var(--danger); }
+
+.accounts { display: flex; flex-direction: column; gap: 10px; }
+.account { display: flex; flex-direction: column; gap: 8px; }
+.account-label { color: var(--muted); font-size: 10.5px; letter-spacing: 0.04em; }
+
+.card {
+  border: 1px solid var(--surface-border);
+  border-radius: 9px;
+  background: var(--surface);
+}
+
+/* Usage limits: label · bar · percent · time left */
+.limits {
+  display: grid;
+  grid-template-columns: auto 1fr auto auto;
+  align-items: center;
+  gap: 6px 8px;
+  padding: 8px 10px;
+}
+.limit-name { color: var(--muted); font-variant-numeric: tabular-nums; }
+.limit-pct { color: var(--strong); font-weight: 600; text-align: right; min-width: 30px; font-variant-numeric: tabular-nums; }
+.limit-reset { color: var(--muted); text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+
+.bar {
+  position: relative;
+  height: 5px;
+  min-width: 40px;
+  border-radius: 3px;
+  background: var(--track);
+  overflow: hidden;
+}
+.bar > i {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 0;
+  border-radius: 3px;
+  background: var(--accent);
+}
+.bar.warn > i { background: var(--warn); }
+.bar.high > i { background: var(--danger); }
+.pct.warn, .limit-pct.warn { color: var(--warn); }
+.pct.high, .limit-pct.high { color: var(--danger); }
+
+/* Sessions: two lines each */
+.sessions { display: flex; flex-direction: column; padding: 1px 10px; }
+.session { display: flex; flex-direction: column; gap: 5px; padding: 7px 0; }
+.session + .session { border-top: 1px solid var(--surface-border); }
+.session-top { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.session-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--strong);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.session-model { flex: none; color: var(--ink); white-space: nowrap; }
+.session-model .effort { color: var(--muted); }
+.session-ctx {
+  display: grid;
+  grid-template-columns: auto 1fr auto auto;
+  align-items: center;
+  gap: 8px;
+  padding-left: 14px;
+}
+.ctx-label { color: var(--muted); }
+/* A fixed column keeps the bars of every session the same length. */
+.ctx-amount { min-width: 74px; text-align: right; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.pct { color: var(--strong); font-weight: 600; min-width: 30px; text-align: right; font-variant-numeric: tabular-nums; }
+.empty { padding: 8px 0; color: var(--muted); }
+
+/* Where a session will compact, marked on its context bar. */
+.bar > .mark {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--strong);
+  /* A light edge on both sides keeps the mark visible on top of a filled bar. */
+  box-shadow: -1px 0 0 var(--halo), 1px 0 0 var(--halo);
+}
+
+/* The session has not picked the window up yet. */
+.bar > .mark.pending { background: var(--warn); opacity: 1; }
+
+/* Automatic compaction: title · chosen share · switch, then the slider */
+.auto { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; }
+.auto-head { display: flex; align-items: center; gap: 8px; }
+.auto-title { flex: 1; color: var(--strong); font-weight: 600; }
+.auto-value { color: var(--strong); font-weight: 600; font-variant-numeric: tabular-nums; }
+.auto[data-on="false"] .auto-value { color: var(--muted); }
+.auto-hint { margin: 0; color: var(--muted); font-size: 11px; }
+
+.switch {
+  position: relative;
+  flex: none;
+  width: 30px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 9px;
+  background: var(--track);
+  cursor: pointer;
+}
+.switch > i {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
+  transition: transform 0.15s ease;
+}
+.switch[aria-checked="true"] { background: var(--accent); }
+.switch[aria-checked="true"] > i { transform: translateX(12px); }
+.switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* A thin track, filled up to the thumb; --fill is set from app.js. */
+.range {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 16px;
+  margin: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.range::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(to right, var(--accent) 0 var(--fill, 50%), var(--track) var(--fill, 50%) 100%);
+}
+.range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 14px;
+  height: 14px;
+  margin-top: -5px;
+  border: 0;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.12), 0 1px 3px rgba(0, 0, 0, 0.3);
+}
+.range::-moz-range-track { height: 4px; border-radius: 2px; background: var(--track); }
+.range::-moz-range-progress { height: 4px; border-radius: 2px; background: var(--accent); }
+.range::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border: 0;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.12), 0 1px 3px rgba(0, 0, 0, 0.3);
+}
+.range:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+.auto[data-on="false"] .range::-webkit-slider-runnable-track {
+  background: linear-gradient(to right, var(--muted) 0 var(--fill, 50%), var(--track) var(--fill, 50%) 100%);
+}
+.auto[data-on="false"] .range::-moz-range-progress { background: var(--muted); }
+
+/* Sessions still waiting for the window: one notice, the command as a button. */
+.auto-pending {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 2px;
+  padding-top: 7px;
+  border-top: 1px solid var(--surface-border);
+  font-size: 11px;
+}
+.pending-title { color: var(--warn); font-weight: 600; }
+.pending-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 5px 8px; }
+.pending-how { color: var(--muted); }
+.pending-chips { display: flex; flex-wrap: wrap; gap: 5px; }
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 4px 2px 7px;
+  border: 1px solid var(--surface-border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--strong);
+  font: inherit;
+  cursor: pointer;
+}
+.chip:hover { background: var(--surface-hover); }
+.chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.chip code { font: 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.chip-count { color: var(--muted); }
+.chip-action { padding: 0 5px; border-radius: 4px; background: var(--accent); color: #fff; font-size: 10.5px; }
+.switch:disabled, .range:disabled { opacity: 0.45; cursor: default; }
+@media (prefers-reduced-motion: reduce) { .switch > i { transition: none; } }
+
+.foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 20px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.line-state { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

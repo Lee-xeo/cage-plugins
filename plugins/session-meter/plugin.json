@@ -1,0 +1,28 @@
+{
+  "name": "session-meter",
+  "displayName": "Session Meter",
+  "version": "0.2.2",
+  "description": "Shows each running Claude Code session's model, reasoning effort and context use, plus 5-hour and 7-day usage limits, in a floating overlay, the terminal status line and a tool for Claude. Can also set the point at which sessions compact automatically.",
+  "icon": "icon.svg",
+  "engines": { "cage": ">=0.2.1" },
+  "kind": "guest",
+  "permissions": [],
+  "categories": ["developer", "system"],
+  "contributes": {
+    "mcpServers": [
+      { "id": "meter", "command": ["python3", "server.py"] }
+    ],
+    "views": [
+      {
+        "id": "meter",
+        "title": "Session Meter",
+        "icon": "icon.svg",
+        "entry": "view/index.html",
+        "server": "meter",
+        "presentation": "floating",
+        "width": 340,
+        "height": 300
+      }
+    ]
+  }
+}
