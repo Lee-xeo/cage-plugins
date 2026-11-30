@@ -335,6 +335,7 @@ class SecurityAndPolicyTests(unittest.TestCase):
         """
         # Pure lexical unit checks (guaranteed zero OS calls)
         self.assertEqual(validate_repo_relative_subpath("people/alice"), (["people", "alice"], None))
+        self.assertEqual(validate_repo_relative_subpath("people/alice/"), (["people", "alice"], None))
         for unsafe_raw in (
             r"\\fileserver.internal\share\alice",
             "//fileserver.internal/share/alice",
@@ -350,6 +351,13 @@ class SecurityAndPolicyTests(unittest.TestCase):
             "people/CON/sub",
             "people/NUL.json",
             "people/trailing.",
+            " team",
+            "team\u00a0",
+            "team/ ",
+            "team /",
+            "team/alice ",
+            "team/ alice",
+            "team/\u00a0alice",
         ):
             segs, reason = validate_repo_relative_subpath(unsafe_raw)
             self.assertIsNone(segs, f"Expected pure lexical rejection for {unsafe_raw!r}")
@@ -425,6 +433,11 @@ class SecurityAndPolicyTests(unittest.TestCase):
                 ('{"personal_customization_dir": "team/../../outside_secret_dir"}', {"USER": "alice", "USERNAME": "alice"}),
                 ('{"personal_customization_dir": "team/{user}"}', {"USER": "../../outside_secret_dir", "USERNAME": "alice"}),
                 ('{"personal_customization_dir": "{user}"}', {"USER": "\\\\fileserver.internal\\share", "USERNAME": "alice"}),
+                ('{"personal_customization_dir": " team"}', {"USER": "alice", "USERNAME": "alice"}),
+                ('{"personal_customization_dir": "team\\u00a0"}', {"USER": "alice", "USERNAME": "alice"}),
+                ('{"personal_customization_dir": "team/ "}', {"USER": "alice", "USERNAME": "alice"}),
+                ('{"personal_customization_dir": "team/alice "}', {"USER": "alice", "USERNAME": "alice"}),
+                ('{"personal_customization_dir": "team/{user}"}', {"USER": "alice ", "USERNAME": "alice"}),
             ]
 
             h = TaskHandle(lambda *a: None, lambda *a: None, lambda *a: None)

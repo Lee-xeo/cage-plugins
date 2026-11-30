@@ -115,12 +115,12 @@ def _resolve_candidate_usernames(env: dict[str, str] | None = None) -> list[str]
     sources = [env or {}, os.environ]
     for src in sources:
         for key in ("USER", "USERNAME"):
-            val = str(src.get(key) or "").strip()
-            if val and val not in names:
-                names.append(val)
+            raw_val = src.get(key)
+            if isinstance(raw_val, str) and raw_val and raw_val not in names:
+                names.append(raw_val)
     try:
-        os_user = getpass.getuser().strip()
-        if os_user and os_user not in names:
+        os_user = getpass.getuser()
+        if isinstance(os_user, str) and os_user and os_user not in names:
             names.append(os_user)
     except Exception:
         pass
@@ -131,23 +131,26 @@ def validate_repo_relative_subpath(expanded_path: str) -> tuple[list[str] | None
     """
     Pure lexical path validator (executing ZERO filesystem/OS calls) for repository-scoped
     subdirectories such as `.gemini/config.json` `personal_customization_dir`:
+    - Rejects leading/trailing ASCII or Unicode whitespace on the path or any segment (never
+      silently `.strip()`s into a different directory name than `agy` would load)
     - Rejects Windows UNC / network shares (`\\\\server\\share`, `//server/share`, `\\\\?\\UNC\\...`)
     - Rejects Win32 device / extended paths (`\\\\.\\...`, `\\\\?\\...`, `CON`, `NUL`, `COM1`, ...)
     - Rejects POSIX/Windows absolute, drive-qualified, drive-relative, URI, stream, and `~` paths
     - Rejects empty, `.`, and `..` traversal segments so the path cannot escape the repository root
     """
-    if not isinstance(expanded_path, str) or not expanded_path.strip():
+    if not isinstance(expanded_path, str) or not expanded_path:
         return None, "empty path"
+    if expanded_path != expanded_path.strip():
+        return None, "leading or trailing whitespace in path"
     if any(ord(ch) < 32 or ord(ch) == 127 for ch in expanded_path):
         return None, "control characters in path"
 
-    cleaned = expanded_path.strip()
-    if cleaned.startswith(("/", "\\", "~")):
+    if expanded_path.startswith(("/", "\\", "~")):
         return None, "absolute, home, network UNC, or device path"
-    if ":" in cleaned:
+    if ":" in expanded_path:
         return None, "drive, device, URI, or stream path"
 
-    cleaned = cleaned.rstrip("/\\")
+    cleaned = expanded_path.rstrip("/\\")
     if not cleaned:
         return None, "empty path"
 
@@ -162,10 +165,12 @@ def validate_repo_relative_subpath(expanded_path: str) -> tuple[list[str] | None
 
     safe_segments: list[str] = []
     for seg in raw_segments:
+        if seg != seg.strip():
+            return None, "leading or trailing whitespace in path segment"
         if seg in (".", ".."):
             return None, "dot or parent traversal segment"
-        if seg.endswith((" ", ".")):
-            return None, "trailing dot or space in path segment"
+        if seg.endswith("."):
+            return None, "trailing dot in path segment"
         stem = seg.split(".", 1)[0].strip().upper()
         if stem in _WIN_RESERVED_DEVICE_NAMES:
             return None, "reserved device name"
