@@ -44,7 +44,8 @@ export function integrityOf(text, raw) {
     const found = tag.match(/\sintegrity\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i);
     if (found) wanted.push(found[1] ?? found[2] ?? found[3]);
   }
-  for (const m of text.matchAll(new RegExp(`["']${quote(raw)}["']\\s*:\\s*["']((?:sha(?:256|384|512)-[^"']*?\\s*)+)["']`, 'g'))) wanted.push(m[1]);
+  // an import map's integrity: the address as a key, hashes as its value (other kinds of hash may come first)
+  for (const m of text.matchAll(new RegExp(`["']${quote(raw)}["']\\s*:\\s*["']([^"']*)["']`, 'g'))) if (/(^|\s)sha(256|384|512)-/.test(m[1])) wanted.push(m[1]);
   return wanted;
 }
 
@@ -59,7 +60,8 @@ export function meets(body, wanted) {
   if (!named.length) return true;
   const strongest = named.reduce((best, m) => (STRENGTH.indexOf(m[1]) > STRENGTH.indexOf(best) ? m[1] : best), 'sha256');
   const actual = hashOf(strongest, body, 'base64');
-  return named.some((m) => m[1] === strongest && m[2].replaceAll('-', '+').replaceAll('_', '/') === actual);
+  const plain = (hash) => hash.replaceAll('-', '+').replaceAll('_', '/').replace(/=+$/, ''); // base64url, padded or not
+  return named.some((m) => m[1] === strongest && plain(m[2]) === plain(actual));
 }
 
 /** The addresses in a text this can fetch. */
@@ -221,6 +223,7 @@ export async function localize(folder, { say = () => {}, get = fetch } = {}) {
     const before = readFileSync(page, 'utf8');
     let text = before;
     const html = /\.html?$/i.test(page);
+    const placed = new Set(); // what the page names now in place of an address it named before
     for (const raw of addressesIn(text).sort((a, b) => b.length - a.length)) {
       const address = raw.replaceAll('&amp;', '&');
       try {
@@ -239,6 +242,7 @@ export async function localize(folder, { say = () => {}, get = fetch } = {}) {
           const place = await fetched(address);
           checkIntegrity(text, raw, address);
           const local = from(page, place);
+          placed.add(local);
           text = text.replace(new RegExp(`${quote(raw)}(?=[\\s"'\`)<>\\\\]|$)`, 'g'), () => local);
         }
       } catch (error) {
@@ -248,7 +252,9 @@ export async function localize(folder, { say = () => {}, get = fetch } = {}) {
     if (html && text !== before) {
       // what a local file has no use for, or is refused for
       text = text.replace(/<link\b[^>]*\brel\s*=\s*["']?(?:preconnect|dns-prefetch)\b[^>]*>[ \t]*\r?\n?/gi, '');
-      text = text.replace(/<(?:script|link)\b[^>]*assets\/vendor\/[^>]*>/gi, (tag) => tag.replace(/\s+(?:integrity|crossorigin)(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+))?/gi, ''));
+      // on the tags rewritten now only: one the page had already, with its own integrity, is left as it is
+      text = text.replace(/<(?:script|link)\b[^>]*>/gi, (tag) => (before.includes(tag) || ![...placed].some((local) => tag.includes(local)) ? tag
+        : tag.replace(/\s+(?:integrity|crossorigin)(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+))?/gi, '')));
     }
     if (text !== before) { write(page, text); changed += 1; }
   }

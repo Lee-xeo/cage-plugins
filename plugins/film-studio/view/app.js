@@ -41,6 +41,10 @@ const TEXT = {
     filmsEmpty: "还没有影片。在上面新建一个，或者让 Claude 帮你做。",
     newName: "影片名称（建在项目文件夹里）", newCreate: "新建影片",
     newNameBad: "请填写影片名称，不要包含 / 或 \\，也不要以点开头。",
+    previewNote: "检查画面和渲染在断网的浏览器里进行；「在 Studio 中打开」用你的系统浏览器预览，影片页面的代码会在那里运行，预览里仍有一个联网缺口（WebRTC）。",
+    previewConfirmTitle: "在系统浏览器中打开 Studio？",
+    previewConfirm: "Studio 会在你的默认浏览器里打开，用于预览和手动剪辑。影片的页面是程序，会在这个浏览器里运行：检查画面和渲染时它们是断网的，但浏览器预览里还有一个联网缺口（WebRTC，见 README）。只打开你信任的影片。之后不再提示。",
+    previewConfirmLabel: "打开",
     openInStudio: "在 Studio 中打开",
     studioOpened: "已在浏览器中打开",
     studioAlready: "浏览器中的 Studio 已切换到此影片",
@@ -113,6 +117,10 @@ const TEXT = {
     filmsEmpty: "No films yet. Create one above, or ask Claude to make one.",
     newName: "Film name (made in the project folder)", newCreate: "New film",
     newNameBad: "Enter a film name without / or \\, not starting with a dot.",
+    previewNote: "Looks and renders are drawn in a browser with the network closed; Open in Studio previews in your own browser, where the film's pages run, with one gap left in the preview (WebRTC).",
+    previewConfirmTitle: "Open Studio in your browser?",
+    previewConfirm: "Studio opens in your default browser, to preview and cut by hand. A film's pages are programs, and they run in that browser: looks and renders draw them with the network closed, but the browser preview has one gap left (WebRTC, see the README). Open only films you trust. This is not asked again.",
+    previewConfirmLabel: "Open",
     openInStudio: "Open in Studio",
     studioOpened: "Opened in the browser",
     studioAlready: "Studio in the browser now shows this film",
@@ -275,7 +283,7 @@ const baseName = path => String(path || "").split(/[\\/]/).filter(Boolean).pop()
 let dash = null;                       // last film_dashboard result
 let visible = true;
 let problem = null;                    // {code, message} while a card is shown
-let ui = { settingsOpen: false, defaults: { loudness: false } };   // persisted with ui/setState
+let ui = { settingsOpen: false, previewNoted: false, defaults: { loudness: false } };   // persisted with ui/setState
 const thumbs = new Map();              // folder -> {status:"loading"|"ok"|"error", url?, modified}
 const expandedLogs = new Set();        // job ids whose log is open
 let menuFolder = null;                 // "<folder>|render" or "<folder>|more" while that film's menu is open
@@ -581,9 +589,20 @@ function filmItem(film, m) {
 }
 function menuItem(text, handler) { return h("button", { type: "button", role: "menuitem", text, onclick: handler }); }
 
+/** The first time the editor is opened from here, say where it runs and what that means. */
+async function previewNoted() {
+  if (ui.previewNoted) return true;
+  const { confirmed } = await request("ui/confirm", { title: T.previewConfirmTitle, message: T.previewConfirm, confirmLabel: T.previewConfirmLabel });
+  if (!confirmed) return false;
+  ui.previewNoted = true;
+  saveUi();
+  return true;
+}
+
 async function openFilmInStudio(folder, name, button) {
   if (button) button.disabled = true;
   try {
+    if (!await previewNoted()) return;
     const result = await callTool("film_studio", { folder });
     if (toolFailed(result)) return;
     const data = result.structuredContent || {};
@@ -655,6 +674,7 @@ async function createFilm(event) {
   const button = $("new-submit");
   button.disabled = true;
   try {
+    if (!await previewNoted()) return;
     // A bare name is relative to the project; the plugin makes the film there.
     const result = await callTool("film_studio", { folder: name });
     if (toolFailed(result)) return;
@@ -765,6 +785,7 @@ function applyStaticText() {
   $("loading").textContent = T.loading;
   $("films-title").textContent = T.filmsTitle;
   $("films-empty").textContent = T.filmsEmpty;
+  $("preview-note").textContent = T.previewNote;
   $("new-name-label").textContent = T.newName;
   $("new-submit").textContent = T.newCreate;
   $("jobs-title").textContent = T.jobsTitle;
@@ -790,7 +811,7 @@ request("ui/initialize", { protocolVersion: 1 }).then(init => {
   applyTheme(init && init.theme);
   const saved = init && init.state;
   if (saved && typeof saved === "object") {
-    ui = { settingsOpen: !!saved.settingsOpen, defaults: { loudness: !!(saved.defaults && saved.defaults.loudness) } };
+    ui = { settingsOpen: !!saved.settingsOpen, previewNoted: !!saved.previewNoted, defaults: { loudness: !!(saved.defaults && saved.defaults.loudness) } };
   }
   refresh();
 }, failure => {

@@ -327,6 +327,8 @@ test('meets decides as a browser does: by the strongest hash named, any one of t
   assert.ok(meets(body, `${s384} md5-abc`));
   assert.ok(meets(body, 'md5-abc'), 'nothing it can read in it asks for nothing');
   assert.ok(meets(body, ''));
+  assert.ok(meets(body, s512.replace(/=+$/, '').replaceAll('+', '-').replaceAll('/', '_')), 'base64url without its padding');
+  assert.ok(meets(body, s256.replace(/=+$/, '')));
 });
 
 test('integrityOf finds what a tag or an import map asks of an address, and only of it', () => {
@@ -336,6 +338,10 @@ test('integrityOf finds what a tag or an import map asks of an address, and only
   assert.deepEqual(integrityOf(text, CSS), ['sha512-c']);
   assert.deepEqual(integrityOf(text, THREE), ['sha384-d sha512-e']);
   assert.deepEqual(integrityOf(text, MAIN), []);
+  // an import map's value may start with a space, or name another kind of hash first
+  const later = `{"integrity":{"${MAIN}":" md5-x sha384-f","${UTIL}":"not a hash"}}`;
+  assert.deepEqual(integrityOf(later, MAIN), [' md5-x sha384-f']);
+  assert.deepEqual(integrityOf(later, UTIL), []);
 });
 
 test('a file that is not what the page\'s integrity asks for is not used, and the page is left as it is', async () => {
@@ -347,6 +353,16 @@ test('a file that is not what the page\'s integrity asks for is not used, and th
   assert.match(done.problems[0], /film\.html: https:\/\/cdnjs.*integrity asks for \(sha384-.*left as it is/);
   // the one that matches is used, and its integrity, now of a local file, goes
   assert.equal(read(folder, 'scene.html'), '<script src="./assets/vendor/cdn.jsdelivr.net/npm/lib@1.2.3/dist/util.mjs"></script>\n');
+});
+
+test('a tag the page already had in its folder keeps its integrity and crossorigin', async () => {
+  const own = '<script src="./assets/vendor/mine/own.js" integrity="sha384-OWN" crossorigin="anonymous"></script>\n'
+    + '<link rel="stylesheet" href="assets/vendor/mine/own.css" integrity="sha512-OWNCSS" crossorigin>\n';
+  const page = `${own}<script src="${GSAP}" integrity="sha512-${sha('sha512', body(GSAP), 'base64')}" crossorigin="anonymous"></script>\n`;
+  const folder = makeFilm({ 'film.html': page });
+  const done = await localize(folder, { get: fake().get });
+  assert.deepEqual(done.problems, []);
+  assert.equal(read(folder, 'film.html'), `${own}<script src="./assets/vendor/cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js"></script>\n`);
 });
 
 test('an import map whose integrity a module does not meet is left as it is', async () => {
