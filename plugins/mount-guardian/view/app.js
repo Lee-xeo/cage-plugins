@@ -233,9 +233,10 @@
       setBusy(true);
       return callTool("mount_heal").then(function (r) {
         var healed = r.results.filter(function (x) { return x.healed; }).length;
-        notify(t("healDone", { n: healed }) +
-          r.results.filter(function (x) { return !x.healed && /not authorized|disabled/.test(x.reason || ""); }).length
-          ? t("notAuthorized") : "");
+        var blocked = r.results.filter(function (x) {
+          return !x.healed && /not authorized|disabled/.test(x.reason || "");
+        }).length;
+        notify(t("healDone", { n: healed }) + (blocked ? t("notAuthorized") : ""));
         refresh();
       });
     }).catch(function (e) {

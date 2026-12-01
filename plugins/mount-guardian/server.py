@@ -22,7 +22,7 @@ import time
 from collections import defaultdict
 from pathlib import Path
 
-VERSION = "0.3.0"
+VERSION = "0.3.1"
 # sshfs mounts report as fuse.sshfs; a bare "fuse" is far too broad (loopback
 # FUSE mounts of all kinds), so it is deliberately not treated as shared.
 LIVE_FSTYPES = {"fuse.sshfs", "sshfs", "9p", "virtiofs", "fuse.9p"}
@@ -31,7 +31,7 @@ STATE_LOCK = threading.Lock()
 PROJECT_LOCKS: dict[str, threading.Lock] = defaultdict(threading.Lock)
 LOCK_GUARD = threading.Lock()
 STOP = threading.Event()
-PROBE_POOL = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="mg-probe")
+PROBE_POOL = concurrent.futures.ThreadPoolExecutor(max_workers=8, thread_name_prefix="mg-probe")
 
 TOOLS = [
     {
@@ -96,6 +96,7 @@ def load_config() -> dict:
     cfg = {
         "authorized_projects": [],
         "mirror_dir": data_dir() / "mirrors",
+        "restore_dir": data_dir() / "restored",
         "state_file": data_dir() / "status.json",
         "catalog_cmd": None,
         "auto_mirror": env_bool("MG_AUTO_MIRROR", True),
@@ -144,13 +145,14 @@ def load_config() -> dict:
                 cfg[key] = local[key]
         if isinstance(local.get("watch_interval_sec"), int):
             cfg["watch_interval_sec"] = local["watch_interval_sec"]
-        for key in ("mirror_dir", "state_file"):
+        for key in ("mirror_dir", "restore_dir", "state_file"):
             if isinstance(local.get(key), str) and local[key]:
                 cfg[key] = local[key]
         raw_cc = local.get("catalog_cmd")
         if isinstance(raw_cc, str) and raw_cc.strip():
             cfg["catalog_cmd"] = [str(Path(raw_cc).expanduser())]
     cfg["mirror_dir"] = Path(cfg["mirror_dir"]).expanduser()
+    cfg["restore_dir"] = Path(cfg["restore_dir"]).expanduser()
     cfg["state_file"] = Path(cfg["state_file"]).expanduser()
     # De-duplicate authorized projects by resolved path.
     seen: dict[str, dict] = {}
@@ -227,18 +229,21 @@ def is_live_mount(path: str, table: list[tuple[str, str, str]]) -> tuple[bool, s
     # goes through a symlink must still match the canonical mount table, or a
     # live mapping would be misjudged as offline (and healing might write
     # through the symlink into the live mapping).
+    local_cover = None
     for candidate in dict.fromkeys([os.path.normpath(path), normalized(path)]):
         cover = covering_mount(candidate, table)
         if cover is None:
             continue
         target, fstype, _ = cover
         if fstype not in LIVE_FSTYPES:
-            return False, f"local {fstype} on {target}"
+            local_cover = f"local {fstype} on {target}"
+            continue
         alive = probe_alive(candidate)
         if alive is False:
             return False, f"{fstype} on {target} not reachable"
-        return True, f"{fstype} on {target}"
-    return False, "no covering mount"
+        if alive is True:
+            return True, f"{fstype} on {target}"
+    return False, local_cover or "no covering mount"
 
 
 def git_ok(path: str) -> tuple[bool, str]:
@@ -262,8 +267,35 @@ def normalized(path: str) -> str:
 
 
 def project_key(proj: dict) -> str:
-    """A stable, unique identity: the resolved path, not the display name."""
-    return hashlib.sha256(normalized(proj["path"]).encode("utf-8")).hexdigest()[:12] + "-" + safe_name(proj["name"])
+    """A stable, unique identity based only on the resolved path."""
+    return hashlib.sha256(normalized(proj["path"]).encode("utf-8")).hexdigest()[:16]
+
+
+def safe_is_dir(path: Path) -> bool:
+    try:
+        return path.is_dir()
+    except OSError as exc:
+        if exc.errno in DEAD_ERRNOS:
+            return False
+        raise
+
+
+def safe_is_file(path: Path) -> bool:
+    try:
+        return path.is_file()
+    except OSError as exc:
+        if exc.errno in DEAD_ERRNOS:
+            return False
+        raise
+
+
+def safe_exists(path: Path) -> bool:
+    try:
+        return path.exists()
+    except OSError as exc:
+        if exc.errno in DEAD_ERRNOS:
+            return False
+        raise
 
 
 def mirror_path(cfg: dict, proj: dict) -> Path:
@@ -333,7 +365,7 @@ def mirror_sync_project(cfg: dict, proj: dict, table) -> dict:
         src = Path(path) / ".git"
         if src.is_symlink():
             return {"project": name, "synced": False, "reason": ".git is a symlink; not supported"}
-        if not src.is_dir():
+        if not safe_is_dir(src):
             return {"project": name, "synced": False,
                     "reason": ".git is a file (worktree or submodule checkout); not supported"}
         dst = mirror_path(cfg, proj)
@@ -395,7 +427,7 @@ def mirror_sync_project(cfg: dict, proj: dict, table) -> dict:
 
 def _read_marker(git_dir: Path) -> dict | None:
     marker = git_dir / MARKER
-    if not marker.is_file():
+    if not safe_is_file(marker):
         return None
     try:
         return json.loads(marker.read_text(encoding="utf-8"))
@@ -403,117 +435,166 @@ def _read_marker(git_dir: Path) -> dict | None:
         return None
 
 
-def heal_project(cfg: dict, proj: dict, table) -> dict:
-    """Restore .git from the mirror into a dropped folder.
+def restore_dir(cfg: dict, proj: dict) -> Path:
+    return cfg["restore_dir"] / project_key(proj)
 
-    Never deletes: the previous .git (if any) is moved aside and kept, the new
-    copy is fully staged before the switch, and the mirror's recorded source
-    must match the target path exactly.
-    """
+
+def copy_tree(src: Path, dst: Path, pre: list[str]) -> tuple[int, str]:
+    if pre:
+        rc, _, err = run(pre + ["cp", "-a", "--", str(src), str(dst)], timeout=300)
+        return rc, err
+    try:
+        _copytree_force(src, dst)
+        return 0, ""
+    except (OSError, ValueError) as exc:
+        return 1, str(exc)
+
+
+def move_path(src: Path, dst: Path, pre: list[str]) -> tuple[int, str]:
+    if pre:
+        return run(pre + ["mv", "--", str(src), str(dst)], timeout=300)[0:3:2]
+    try:
+        os.rename(src, dst)
+        return 0, ""
+    except OSError as exc:
+        return 1, str(exc)
+
+
+def remove_tree(path: Path, pre: list[str]) -> tuple[int, str]:
+    if pre:
+        rc, _, err = run(pre + ["rm", "-rf", "--", str(path)], timeout=300)
+        return rc, err
+    try:
+        _rmtree_force(path)
+        return 0, ""
+    except OSError as exc:
+        return 1, str(exc)
+
+
+def write_marker(dst: Path, marker: dict, pre: list[str], cfg: dict) -> tuple[int, str]:
+    if not pre:
+        try:
+            (dst / MARKER).write_text(json.dumps(marker, ensure_ascii=False), encoding="utf-8")
+            return 0, ""
+        except OSError as exc:
+            return 1, str(exc)
+    temp = cfg["restore_dir"] / f".marker-{time.time_ns()}.json"
+    try:
+        temp.write_text(json.dumps(marker, ensure_ascii=False), encoding="utf-8")
+        rc, _, err = run(pre + ["cp", "-a", "--", str(temp), str(dst / MARKER)], timeout=60)
+        return rc, err
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+def heal_project(cfg: dict, proj: dict, table) -> dict:
+    """Restore from a verified mirror, keeping all backups outside the folder."""
     name, path = proj["name"], normalized(proj["path"])
     with project_lock(path):
         live, why = is_live_mount(path, table)
         if live:
             return {"project": name, "healed": False, "reason": f"mapping is live ({why}); nothing to heal"}
-        if not Path(path).is_dir():
+        folder = Path(path)
+        if not safe_is_dir(folder):
             return {"project": name, "healed": False, "reason": "folder missing or not a directory"}
         ok, _ = git_ok(path)
         if ok:
             return {"project": name, "healed": False, "reason": "git already resolves; nothing to heal"}
         src = mirror_path(cfg, proj)
-        if not src.is_dir():
+        if not safe_is_dir(src):
             return {"project": name, "healed": False, "reason": "no local mirror available"}
         meta_file = mirror_meta_path(cfg, proj)
         meta = None
-        if meta_file.is_file():
+        if safe_is_file(meta_file):
             try:
                 meta = json.loads(meta_file.read_text(encoding="utf-8"))
             except (OSError, json.JSONDecodeError):
                 meta = None
-        if not isinstance(meta, dict) or meta.get("source") != path:
-            return {"project": name, "healed": False,
-                    "reason": "mirror was taken from a different folder; refusing to restore"}
+        if not isinstance(meta, dict) or normalized(meta.get("source", "")) != path:
+            return {"project": name, "healed": False, "reason": "mirror source does not match target; refusing to restore"}
 
-        dst = Path(path) / ".git"
+        dst = folder / ".git"
         if dst.is_symlink():
             return {"project": name, "healed": False, "reason": ".git is a symlink; refusing"}
+        if safe_exists(dst) and not safe_is_dir(dst):
+            return {"project": name, "healed": False, "reason": ".git is a file (worktree or submodule); refusing"}
         ts = time.strftime("%Y%m%dT%H%M%S")
-        staging = Path(path) / f".git.mg-stage-{ts}"
-        backup = Path(path) / f".git.mg-kept-{ts}"
+        staging = folder / f".git.mg-stage-{ts}"
+        backup = restore_dir(cfg, proj) / f"original-{ts}.git"
+        pre = sudo_prefix(cfg, dst)
         moved_original = False
         try:
-            pre = sudo_prefix(cfg, staging)
-            if pre:
-                rc, _, err = run(pre + ["cp", "-a", "--", str(src), str(staging)], timeout=300)
-            else:
-                try:
-                    _copytree_force(src, staging)
-                    rc, err = 0, ""
-                except (OSError, ValueError) as exc:
-                    rc, err = 1, str(exc)
+            cfg["restore_dir"].mkdir(parents=True, exist_ok=True)
+            restore_dir(cfg, proj).mkdir(parents=True, exist_ok=True)
+            rc, err = copy_tree(src, staging, pre)
             if rc != 0:
                 return {"project": name, "healed": False, "reason": f"staging copy failed: {str(err)[:200]}"}
-            rc, out, _ = run(["git", "--git-dir", str(staging), "rev-parse", "--is-inside-git-dir"], timeout=20)
+            rc, _, _ = run(["git", "--git-dir", str(staging), "rev-parse", "--is-inside-git-dir"], timeout=20)
             if rc != 0:
                 return {"project": name, "healed": False, "reason": "staged mirror does not resolve as git metadata"}
-            if dst.exists():
-                os.rename(dst, backup)
+            live, why = is_live_mount(path, mount_table())
+            if live:
+                return {"project": name, "healed": False, "reason": f"mapping became live before switch ({why}); staging discarded"}
+            if safe_exists(dst):
+                if dst.is_symlink():
+                    return {"project": name, "healed": False, "reason": ".git became a symlink; refusing"}
+                rc, err = copy_tree(dst, backup, pre)
+                if rc != 0:
+                    return {"project": name, "healed": False, "reason": f"original backup failed: {str(err)[:200]}"}
                 moved_original = True
-            os.rename(staging, dst)
+                rc, err = remove_tree(dst, pre)
+                if rc != 0:
+                    return {"project": name, "healed": False, "reason": f"original cleanup failed: {str(err)[:200]}"}
+            rc, err = move_path(staging, dst, pre)
+            if rc != 0:
+                if moved_original:
+                    move_path(backup, dst, pre)
+                return {"project": name, "healed": False, "reason": f"switch failed: {str(err)[:200]}"}
             user = getpass.getuser()
-            run(pre + ["chown", "-R", f"{user}:{user}", "--", str(dst)], timeout=300)
-            marker = {
-                "restored_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
-                "restored_from": str(src),
-                "restored_to": str(dst),
-            }
-            (dst / MARKER).write_text(json.dumps(marker, ensure_ascii=False), encoding="utf-8")
+            if pre:
+                run(pre + ["chown", "-R", f"{user}:{user}", "--", str(dst)], timeout=300)
+            marker = {"restored_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "restored_from": str(src), "restored_to": str(dst)}
+            rc, err = write_marker(dst, marker, pre, cfg)
+            if rc != 0:
+                return {"project": name, "healed": False, "reason": f"restore marker failed: {str(err)[:200]}"}
             ok, why = git_ok(path)
-            actions = ["staged mirror from " + str(src)]
+            actions = ["staged and verified mirror from " + str(src), "switched .git to the restored copy"]
             if moved_original:
-                actions.append(f"kept previous .git as {backup.name}")
-            actions.append("switched .git to the restored copy")
-            return {"project": name, "healed": ok, "actions": actions, "git": why,
-                    "source": str(src), "target": str(dst)}
+                actions.insert(1, f"kept previous .git outside the folder as {backup}")
+            return {"project": name, "healed": ok, "actions": actions, "git": why, "source": str(src), "target": str(dst), "backup": str(backup) if moved_original else None}
         except OSError as exc:
-            # Put things back before reporting failure.
-            if moved_original and not dst.exists() and backup.exists():
-                try:
-                    os.rename(backup, dst)
-                except OSError:
-                    pass
             return {"project": name, "healed": False, "reason": f"restore failed: {exc}"[:200]}
         finally:
-            if staging.exists():
-                try:
-                    _rmtree_force(staging)
-                except OSError:
-                    pass
+            if safe_exists(staging):
+                remove_tree(staging, pre)
 
 
 def release_project(cfg: dict, proj: dict, table) -> dict:
-    """Undo a restore: move the restored .git aside so the folder is empty
-    again and can be re-shared from the host side."""
+    """Move a verified restored .git outside the folder so it can be shared empty."""
     name, path = proj["name"], normalized(proj["path"])
+    if not is_authorized(cfg, path):
+        return {"project": name, "released": False, "reason": "not authorized; release only supports explicitly authorized projects"}
     with project_lock(path):
+        live, why = is_live_mount(path, table)
+        if live:
+            return {"project": name, "released": False, "reason": f"mapping is live ({why}); refusing to alter shared data"}
         dst = Path(path) / ".git"
+        if dst.is_symlink():
+            return {"project": name, "released": False, "reason": ".git is a symlink; refusing"}
         marker = _read_marker(dst)
-        if marker is None:
-            return {"project": name, "released": False,
-                    "reason": "no restore marker found; only folders this tool restored can be released"}
-        ts = time.strftime("%Y%m%dT%H%M%S")
-        aside = Path(path) / f".git.mg-released-{ts}"
-        try:
-            os.rename(dst, aside)
-        except OSError as exc:
-            return {"project": name, "released": False, "reason": f"move failed: {exc}"[:200]}
-        return {"project": name, "released": True, "moved_to": aside.name,
-                "note": "folder is empty again; the restored copy is kept as " + aside.name}
+        if marker is None or normalized(marker.get("restored_to", "")) != normalized(str(dst)):
+            return {"project": name, "released": False, "reason": "no verified restore marker found"}
+        aside = restore_dir(cfg, proj) / f"released-{time.strftime('%Y%m%dT%H%M%S')}.git"
+        aside.parent.mkdir(parents=True, exist_ok=True)
+        rc, err = move_path(dst, aside, sudo_prefix(cfg, dst))
+        if rc != 0:
+            return {"project": name, "released": False, "reason": f"move failed: {str(err)[:200]}"}
+        return {"project": name, "released": True, "moved_to": str(aside), "note": "folder is empty again; the restored copy is kept outside it"}
 
 
 def catalog_status(cfg: dict) -> dict:
     cmd = cfg.get("catalog_cmd")
-    if not cmd or not Path(cmd[0]).exists():
+    if not cmd or not safe_exists(Path(cmd[0])):
         return {"configured": False, "ok": None, "note": "catalog command not configured"}
     rc, out, err = run(cmd + ["worktree", "ps", "--json"], timeout=30)
     if rc != 0:
@@ -540,7 +621,7 @@ def discover_projects(cfg: dict, table) -> list[dict]:
 
     def consider(path: Path) -> None:
         try:
-            if (path / ".git").exists():
+            if safe_exists(path / ".git"):
                 found.setdefault(normalized(str(path)), {"name": path.name, "path": normalized(str(path))})
         except OSError:
             pass
@@ -555,7 +636,7 @@ def discover_projects(cfg: dict, table) -> list[dict]:
         except OSError:
             continue
         for child in children:
-            if child.is_dir():
+            if safe_is_dir(child):
                 consider(child)
 
     for proj in cfg["authorized_projects"]:
@@ -564,7 +645,7 @@ def discover_projects(cfg: dict, table) -> list[dict]:
     state_file = cfg["state_file"]
     with STATE_LOCK:
         saved = {}
-        if state_file.is_file():
+        if safe_is_file(state_file):
             try:
                 saved = json.loads(state_file.read_text(encoding="utf-8"))
             except (OSError, json.JSONDecodeError):
@@ -576,7 +657,7 @@ def discover_projects(cfg: dict, table) -> list[dict]:
         # Drop paths from an old host/mount namespace once they no longer
         # exist. Keep existing skeletons so an offline shared folder remains
         # diagnosable, and keep every explicitly authorized project.
-        if Path(saved_path).is_dir() or is_authorized(cfg, saved_path):
+        if safe_is_dir(Path(saved_path)) or is_authorized(cfg, saved_path):
             found.setdefault(saved_path, {"name": proj["name"], "path": saved_path})
     return sorted(found.values(), key=lambda p: p["name"])
 
@@ -594,11 +675,11 @@ def collect_status(cfg: dict) -> dict:
     for proj in projects:
         name, path = proj["name"], proj["path"]
         live, why = is_live_mount(path, table)
-        exists = Path(path).is_dir()
+        exists = safe_is_dir(Path(path))
         git, git_why = (git_ok(path) if exists else (False, "path missing"))
         meta = None
         meta_file = mirror_meta_path(cfg, proj)
-        if meta_file.is_file():
+        if safe_is_file(meta_file):
             try:
                 meta = json.loads(meta_file.read_text(encoding="utf-8"))
             except (OSError, json.JSONDecodeError):
@@ -659,7 +740,7 @@ def watcher(cfg: dict) -> None:
                     if res.get("synced"):
                         log(f"mirrored {proj['name']} @ {res.get('head', '')[:8]}")
                 elif not live and cfg["auto_heal"]:
-                    ok, _ = git_ok(proj["path"]) if Path(proj["path"]).is_dir() else (False, "missing")
+                    ok, _ = git_ok(proj["path"]) if safe_is_dir(Path(proj["path"])) else (False, "missing")
                     if not ok:
                         res = heal_project(cfg, proj, table)
                         log(f"heal {proj['name']}: {json.dumps(res, ensure_ascii=False)}")
@@ -720,6 +801,8 @@ def err_result(message: str) -> dict:
 def answer(cfg: dict, message: dict) -> dict | None:
     method = message.get("method")
     params = message.get("params") or {}
+    if not isinstance(params, dict):
+        params = {}
     if method == "initialize":
         return {
             "protocolVersion": params.get("protocolVersion", "2024-11-05"),

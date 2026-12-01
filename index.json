@@ -1682,7 +1682,7 @@
     },
     {
       "name": "mount-guardian",
-      "version": "0.3.1",
+      "version": "0.3.2",
       "description": "Reports shared project folder health; for explicitly authorized projects it mirrors git metadata locally and can restore it when a mapping drops.",
       "permissions": [],
       "author": {
@@ -1691,11 +1691,11 @@
       "i18n": {
         "zh-CN": {
           "displayName": "映射守护",
-          "description": "监控共享项目文件夹的挂载状态，本地镜像其 git 元数据，并在映射掉线导致工作区目录断链时自动修复。"
+          "description": "监控共享项目文件夹的挂载状态；仅对明确授权的项目镜像 git 元数据，并可在映射掉线后恢复。"
         },
         "zh-TW": {
           "displayName": "映射守護",
-          "description": "監控共享專案資料夾的掛載狀態，本機鏡像其 git 中繼資料，並在映射離線導致工作區目錄斷鏈時自動修復。"
+          "description": "監控共享專案資料夾的掛載狀態；僅為明確授權的專案鏡像 git 中繼資料，並可在映射離線後恢復。"
         },
         "ru": {
           "displayName": "Mount Guardian",
@@ -1820,9 +1820,9 @@
       },
       "runtime": "python3",
       "icon": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/plugins/mount-guardian/icon.svg",
-      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/mount-guardian-0.3.1.tar.gz",
-      "sha256": "86ca70dcef1c25d4bdafdb481bed8f7e9ae6a41489c2bc4c477455a1c6a00069",
-      "bytes": 17055
+      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/mount-guardian-0.3.2.tar.gz",
+      "sha256": "09336483a2ac728773cc91c9f1237a874898a69869a6c8a2790b90d12cb58f38",
+      "bytes": 17651
     },
     {
       "name": "powerpoint-slides",
