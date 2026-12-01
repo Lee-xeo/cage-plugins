@@ -163,6 +163,11 @@ test('commandArgs leaves the words of --prompt and the like alone, slashes and a
   refuses(['get', 'image', '--prompt', '--src=/etc/passwd']);
   refuses(['get', 'image', '--prompt', '--ref', '/etc/passwd']);
   assert.deepEqual(run(['get', 'image', '--prompt', '--out=a.png']), ['get', 'image', '--prompt', '--out=a.png']);
+  // get video's --voice is a file: it is checked; tts's is the name of a voice
+  refuses(['get', 'video', '--prompt', 'x', '--voice', '/etc/passwd']);
+  refuses(['get', 'video', '--voice=../../../x.wav']);
+  assert.deepEqual(run(['get', 'video', '--voice', 'vo/me.wav']), ['get', 'video', '--voice', 'vo/me.wav']);
+  assert.deepEqual(run(['get', 'tts', '--text', 'hi', '--voice', 'zh_female/warm']), ['get', 'tts', '--text', 'hi', '--voice', 'zh_female/warm']);
   // only get's options are words: elsewhere their value is checked like any other
   refuses(['edit', 'add', '--title', '/etc/passwd']);
   refuses(['color', 'look', '--text=/etc/passwd']);

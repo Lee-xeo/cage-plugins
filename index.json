@@ -1391,8 +1391,8 @@
       },
       "icon": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/plugins/film-studio/icon.svg",
       "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/film-studio-0.1.0.tar.gz",
-      "sha256": "d7547d6350ad21157f6e66bc0ae833abc993290b0d2ad1ae7ce77de571508fcb",
-      "bytes": 105520
+      "sha256": "480e7887ed3bd5d5218d5418e2717f2b96a58ebbd5f417212daff8f70cf2e548",
+      "bytes": 105705
     },
     {
       "name": "freecad",

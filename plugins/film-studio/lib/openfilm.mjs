@@ -75,6 +75,8 @@ export const COMMANDS = {
 };
 /** Options of `get` whose value is words, not a path. */
 const WORDS = new Set(['--prompt', '--text', '--lyrics', '--voice', '--style', '--negative', '--title', '--query']);
+/** Of those, the ones a verb takes a file with instead (get video's --voice is a recording of the voice). */
+const PATHS_OF = { video: new Set(['--voice']) };
 
 export function commandArgs(args, { project, folder }) {
   if (!Array.isArray(args) || !args.length || !args.every((arg) => typeof arg === 'string' && !arg.includes('\0'))) {
@@ -99,7 +101,7 @@ export function commandArgs(args, { project, folder }) {
   for (let i = 0; i < rest.length; i += 1) {
     const arg = rest[i];
     const option = arg.match(/^(--[a-z0-9-]+)(?:=(.*))?$/is);
-    if (name === 'get' && option && WORDS.has(option[1])) {
+    if (name === 'get' && option && WORDS.has(option[1]) && !PATHS_OF[verb]?.has(option[1].toLowerCase())) {
       checked.push(arg);
       // the words that follow, unless what follows is an option of its own (then this one has no value)
       if (option[2] === undefined && i + 1 < rest.length && !rest[i + 1].startsWith('-')) checked.push(rest[i += 1]);
