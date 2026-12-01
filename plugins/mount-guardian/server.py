@@ -22,7 +22,7 @@ import time
 from collections import defaultdict
 from pathlib import Path
 
-VERSION = "0.3.1"
+VERSION = "0.3.3"
 # sshfs mounts report as fuse.sshfs; a bare "fuse" is far too broad (loopback
 # FUSE mounts of all kinds), so it is deliberately not treated as shared.
 LIVE_FSTYPES = {"fuse.sshfs", "sshfs", "9p", "virtiofs", "fuse.9p"}

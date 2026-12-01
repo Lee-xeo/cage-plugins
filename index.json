@@ -1682,7 +1682,7 @@
     },
     {
       "name": "mount-guardian",
-      "version": "0.3.2",
+      "version": "0.3.3",
       "description": "Reports shared project folder health; for explicitly authorized projects it mirrors git metadata locally and can restore it when a mapping drops.",
       "permissions": [],
       "author": {
@@ -1820,9 +1820,9 @@
       },
       "runtime": "python3",
       "icon": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/plugins/mount-guardian/icon.svg",
-      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/mount-guardian-0.3.2.tar.gz",
-      "sha256": "09336483a2ac728773cc91c9f1237a874898a69869a6c8a2790b90d12cb58f38",
-      "bytes": 17651
+      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/mount-guardian-0.3.3.tar.gz",
+      "sha256": "df12001f5dbd89295ce513881bf7b44ea96972dc9c2887fd600ee8a8b613fa91",
+      "bytes": 17649
     },
     {
       "name": "powerpoint-slides",

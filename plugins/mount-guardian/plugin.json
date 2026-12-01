@@ -1,7 +1,7 @@
 {
   "name": "mount-guardian",
   "displayName": "Mount Guardian",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "description": "Reports shared project folder health; for explicitly authorized projects it mirrors git metadata locally and can restore it when a mapping drops.",
   "icon": "icon.svg",
   "engines": { "cage": ">=0.2.0" },
