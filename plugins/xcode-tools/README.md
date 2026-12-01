@@ -36,7 +36,7 @@ The adapter talks to both MCP servers over local stdio. MobileBuildMCP starts on
 | `screen`, `input` | Capture simulator or device UI and send input through supported Xcode interaction tools when requested. |
 | `network` | Setup downloads pinned packages from `registry.npmjs.org`. Xcode may fetch dependencies from the selected project’s configured package sources or contact Apple services for documentation and signing. |
 
-The adapter sets `MOBILEBUILDMCP_SENTRY_DISABLED=1` when it starts MobileBuildMCP. MobileBuildMCP writes its per-project logs and result bundles under `~/Library/Developer/MobileBuildMCP/`.
+The adapter sets `MOBILEBUILDMCP_SENTRY_DISABLED=true` when it starts MobileBuildMCP. MobileBuildMCP writes its per-project logs and result bundles under `~/Library/Developer/MobileBuildMCP/`.
 
 ## Upstream
 

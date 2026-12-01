@@ -2842,8 +2842,8 @@
       },
       "icon": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/plugins/xcode-tools/icon.png",
       "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/xcode-tools-0.1.3.tar.gz",
-      "sha256": "6c02d1262ea185e9af5b4a5323d85e5e023accf09cbb0ba608098fb80ed0c109",
-      "bytes": 178562
+      "sha256": "9383f413ea6c5c9fed0524164081f932e0948f5b7452e73f27b7884256105ee6",
+      "bytes": 178811
     },
     {
       "name": "desktop-control",

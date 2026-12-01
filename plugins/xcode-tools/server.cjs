@@ -6,8 +6,23 @@ const { Project, mobileWorkflows, globalAppleTools, asObject } = require('./proj
 const { data, runtime, installed } = require('./setup.cjs');
 
 if (!installed(runtime)) {
-  console.error('Prepare Xcode Tools with "node setup.cjs" in this plugin folder, then reload it: ' + __dirname);
-  process.exit(1);
+  const message = 'Xcode Tools dependencies are missing. Run "node setup.cjs" in ' + __dirname + ', then reload the plugin.';
+  console.error(message);
+  process.exitCode = 1;
+  if (!process.stdin.isTTY) {
+    // A stdio client can display an initialization error even when it discards stderr.
+    const input = require('node:readline').createInterface({ input: process.stdin });
+    input.once('line', line => {
+      input.close();
+      let request;
+      try { request = JSON.parse(line); } catch { return; }
+      if (request?.method === 'initialize' && request.id !== undefined) {
+        const error = { code: -32603, message };
+        process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: request.id, error }) + '\n');
+      }
+    });
+  }
+  return;
 }
 const load = createRequire(path.join(runtime, 'package.json'));
 const { Server } = load('@modelcontextprotocol/sdk/server/index.js');
@@ -86,7 +101,7 @@ class Backend {
         cwd, env: {
           ...xcodeEnv, MOBILEBUILDMCP_CWD: cwd,
           MOBILEBUILDMCP_ENABLED_WORKFLOWS: 'simulator,device,macos,project-discovery',
-          MOBILEBUILDMCP_DISABLE_SESSION_DEFAULTS: '1', MOBILEBUILDMCP_SENTRY_DISABLED: '1',
+          MOBILEBUILDMCP_DISABLE_SESSION_DEFAULTS: '1', MOBILEBUILDMCP_SENTRY_DISABLED: 'true',
         },
       };
     } else {
