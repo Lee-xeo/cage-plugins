@@ -1,7 +1,7 @@
 {
   "name": "session-meter",
   "displayName": "Session Meter",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "Shows each running Claude Code session's model, reasoning effort and context use, plus 5-hour and 7-day usage limits, in a floating overlay, the terminal status line and a tool for Claude. Can also set the point at which sessions compact automatically.",
   "icon": "icon.svg",
   "engines": { "cage": ">=0.2.1" },

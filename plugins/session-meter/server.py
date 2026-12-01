@@ -15,6 +15,7 @@ import shlex
 import sys
 import tempfile
 import time
+from datetime import datetime
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
@@ -22,7 +23,7 @@ if HERE not in sys.path:
 
 import collector as meter  # noqa: E402  (shared formatting and snapshot location)
 
-VERSION = "0.2.2"
+VERSION = "0.2.3"
 HOME = os.path.expanduser("~")
 SETTINGS_PATH = os.path.join(HOME, ".claude", "settings.json")
 BACKUP_DIR = os.path.join(meter.STATE_DIR, "backups")
@@ -97,6 +98,11 @@ def load_json(path):
 
 def clean_path(path):
     return path.rstrip("/") or "/"
+
+
+def within(path, folder):
+    """Whether path is folder itself or lies below it."""
+    return (clean_path(path) + "/").startswith(clean_path(folder).rstrip("/") + "/")
 
 
 # --- snapshots written by the status line script ---------------------------
@@ -181,8 +187,8 @@ def read_registry(config):
         if not entry:
             continue
         pid, session = entry.get("pid"), entry.get("sessionId")
-        if isinstance(pid, bool) or not isinstance(pid, int) or not isinstance(session, str):
-            continue
+        if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 0 or not isinstance(session, str):
+            continue  # zero and negative numbers are not processes: os.kill reads them as process groups
         if not process_alive(pid, entry.get("procStart")):
             continue
         stamps = [meter.number(entry.get(key)) for key in ("updatedAt", "statusUpdatedAt", "startedAt")]
@@ -526,10 +532,8 @@ def report(directory=None):
         sessions.sort(key=lambda item: (item["status"] != "busy", -(item["updated_at"] or 0)))
         accounts.append({"label": account_label(config), "limits": limits, "sessions": sessions})
     if directory:
-        wanted = clean_path(directory)
         for account in accounts:
-            account["sessions"] = [item for item in account["sessions"]
-                                   if item["cwd"] and (clean_path(item["cwd"]) == wanted or item["cwd"].startswith(wanted + "/"))]
+            account["sessions"] = [item for item in account["sessions"] if item["cwd"] and within(item["cwd"], directory)]
     try:
         auto = auto_compact_report(snapshots, placed)
     except (ValueError, OSError) as failure:
@@ -564,7 +568,8 @@ def summary(data):
             else:
                 usage = "context %s tokens" % meter.format_tokens(context["used_tokens"])
             if context.get("compact_state") == "pending":
-                usage += "; automatic compaction not in effect until the session is restarted or %s is typed in it" % context["compact_command"]
+                how = "the session is restarted or %s is typed in it" if context.get("compact_on_restart") else "%s is typed in it"
+                usage += "; automatic compaction not in effect until " + how % context["compact_command"]
             lines.append("- %s [%s]: %s, %s, in %s" % (item["name"], item["status"], model, usage, item["cwd"] or "an unknown directory"))
         if not account["sessions"]:
             lines.append("- no running sessions match")
@@ -679,6 +684,11 @@ def status_line_setup(action):
 # running keeps the window it started with until the user restarts it or types
 # /autocompact <tokens> in it, so the report says for each session whether the
 # chosen share is in effect yet, and which command brings it into effect.
+#
+# /autocompact also stores what was typed, as the model's entry in the user
+# settings. A value that reached the settings that way, or by an edit, is the
+# user's: the periodic pass that keeps the settings in line leaves it alone,
+# and only a choice made in the overlay writes over it.
 
 AUTO_STATE_PATH = os.path.join(meter.STATE_DIR, "auto-compact.json")
 MIN_WINDOW_TOKENS = 100_000  # the smallest window Claude Code accepts
@@ -709,10 +719,21 @@ def load_auto_state():
         "windows": {name: int(size) for name, size in windows.items()
                     if isinstance(name, str) and (meter.number(size) or 0) >= MIN_WINDOW_TOKENS},
         "files": stored.get("files") if isinstance(stored.get("files"), dict) else {},
-        "typed": {session: tokens for session, tokens in stored["typed"].items()
-                  if isinstance(session, str) and isinstance(tokens, int) and not isinstance(tokens, bool)}
+        "typed": {session: typed_entry(reading) for session, reading in stored["typed"].items()
+                  if isinstance(session, str) and typed_entry(reading)}
                  if isinstance(stored.get("typed"), dict) else {},
     }
+
+
+def typed_entry(reading):
+    """A stored /autocompact reading as [tokens, time], or None when it is unusable."""
+    if isinstance(reading, int) and not isinstance(reading, bool):
+        return [reading, None]  # stored before the time was kept
+    if (isinstance(reading, list) and len(reading) == 2
+            and isinstance(reading[0], int) and not isinstance(reading[0], bool)
+            and (reading[1] is None or meter.number(reading[1]) is not None)):
+        return reading
+    return None
 
 
 def save_auto_state(state):
@@ -769,51 +790,79 @@ def model_key(model_settings, name):
     return name
 
 
-def apply_window(path, state):
-    """Bring one settings file in line with the chosen share. True when it was rewritten."""
+def settle(mapping, wanted, change, explicit, now, seen):
+    """Bring one autoCompactWindow in line with the chosen share. True when mapping was changed.
+
+    change is what is on record about the key, and is brought up to date:
+      original    what the key held before this plugin first wrote it
+      written     what this plugin last wrote
+      applied_at  since when the key has held the wanted window
+      overridden_at  since when it has held something else that is the user's
+
+    The periodic pass (explicit false) writes only where the key is missing or
+    still holds what this plugin last wrote. Anything else was put there by the
+    user, and is written over only when they choose a share in the overlay.
+    seen is the time to put on what was not done here: the file's own age.
+    """
+    key = "autoCompactWindow"
+    ours = "written" in change
+    if key in mapping and mapping[key] == wanted:
+        if "overridden_at" in change or "applied_at" not in change or change.get("written", wanted) != wanted:
+            # It came to hold this without being written here, most likely by /autocompact.
+            # Sessions that started before then do not have it.
+            change["applied_at"] = seen
+        change.pop("overridden_at", None)
+        if ours:
+            change["written"] = wanted
+        return False
+    intact = ours and key in mapping and mapping[key] == change["written"]
+    vacant = not ours and key not in mapping
+    if not (explicit or intact or vacant):
+        change.setdefault("overridden_at", seen)
+        return False
+    if not ours:
+        change["original"] = held(mapping, key)
+    mapping[key] = wanted
+    change["written"] = wanted
+    change["applied_at"] = now
+    change.pop("overridden_at", None)
+    return True
+
+
+def apply_window(path, state, explicit=False):
+    """Bring one settings file in line with the chosen share. True when it was rewritten.
+
+    explicit says the user has just chosen the share in the overlay; see settle.
+    """
     settings, original = read_settings(path)
-    record = state["files"].setdefault(path, {"top": None, "models": {}})
-    if not isinstance(record.get("models"), dict):
-        record["models"] = {}
-    changed = False
+    record = state["files"].setdefault(path, {})
+    for part in ("top", "models"):
+        if not isinstance(record.get(part), dict):
+            record[part] = {}
     now = int(time.time())
+    try:
+        seen = min(now, int(os.path.getmtime(path)))
+    except OSError:
+        seen = now
     top = compact_at(state["percent"], max(state["windows"].values()))
-    if settings.get("autoCompactWindow") != top:
-        if not record.get("top"):
-            record["top"] = {"original": held(settings, "autoCompactWindow")}
-        settings["autoCompactWindow"] = top
-        record["top"]["applied_at"] = now
-        changed = True
-    if record.get("top"):
-        record["top"]["written"] = top
+    changed = settle(settings, top, record["top"], explicit, now, seen)
     model_settings = settings.get("modelSettings")
     if model_settings is None:
         model_settings = {}
     if isinstance(model_settings, dict):
         for name, window in sorted(state["windows"].items()):
-            key, wanted = model_key(model_settings, name), compact_at(state["percent"], window)
+            key = model_key(model_settings, name)
             entry = model_settings.get(key)
             if entry is None:
                 entry = {}
             if not isinstance(entry, dict):
                 continue
-            if entry.get("autoCompactWindow") != wanted:
-                if key not in record["models"]:
-                    record["models"][key] = {"original": held(entry, "autoCompactWindow")}
-                entry["autoCompactWindow"] = wanted
+            if not isinstance(record["models"].get(key), dict):
+                record["models"][key] = {}
+            if settle(entry, compact_at(state["percent"], window), record["models"][key], explicit, now, seen):
                 model_settings[key] = entry
                 settings["modelSettings"] = model_settings
-                record["models"][key]["applied_at"] = now
                 changed = True
-            if key in record["models"]:
-                record["models"][key]["written"] = wanted
-    # A record written before these stamps existed: the file's own age is the best evidence left.
-    for change in [record.get("top"), *record["models"].values()]:
-        if isinstance(change, dict) and "written" in change and "applied_at" not in change:
-            try:
-                change["applied_at"] = now if changed else int(os.path.getmtime(path))
-            except OSError:
-                change["applied_at"] = now
     if changed:
         write_settings(path, settings, original)
     return changed
@@ -821,7 +870,7 @@ def apply_window(path, state):
 
 def restore(mapping, key, change):
     """Put back what a key held, unless it no longer holds what this plugin wrote."""
-    if not isinstance(change, dict) or key not in mapping or mapping[key] != change.get("written"):
+    if not isinstance(change, dict) or "written" not in change or key not in mapping or mapping[key] != change["written"]:
         return False
     original = change.get("original") if isinstance(change.get("original"), dict) else {}
     if original.get("had"):
@@ -850,14 +899,18 @@ def remove_window(path, record):
     return changed
 
 
-def reconcile(state, snapshots):
-    """Apply the chosen share wherever it is missing. Returns the files that could not be updated."""
+def reconcile(state, snapshots, explicit=False):
+    """Apply the chosen share wherever it is missing. Returns the files that could not be updated.
+
+    Only with explicit, set when the user has just chosen the share, does it
+    also replace a window the user set some other way.
+    """
     refused = []
     if not state["windows"]:
         return refused
     for path in user_settings_files(snapshots):
         try:
-            apply_window(path, state)
+            apply_window(path, state, explicit)
         except (ValueError, OSError):
             refused.append(path)
     return refused
@@ -883,7 +936,7 @@ def auto_compact_setup(enabled, percent):
         was_enabled = state["enabled"]
         state["enabled"] = True
         save_auto_state(state)  # what was changed must be on record before anything is rewritten
-        refused = reconcile(state, snapshots)
+        refused = reconcile(state, snapshots, explicit=True)
         if len(refused) == len(files) and not was_enabled:
             state["enabled"] = False
             save_auto_state(state)
@@ -927,11 +980,20 @@ def window_argument(text):
     return tokens if tokens >= MIN_WINDOW_TOKENS else None
 
 
-def typed_window(path):
-    """The window last set with /autocompact near the end of a transcript.
+def row_time(row):
+    """When a transcript row was written, in seconds, or None when it does not say."""
+    try:
+        return datetime.fromisoformat(row.get("timestamp").replace("Z", "+00:00")).timestamp()
+    except (AttributeError, ValueError):
+        return None
 
-    Returns a token count, 0 when the last use handed the choice back to
-    Claude Code, or None when the command does not appear.
+
+def typed_window(path):
+    """The window last set with /autocompact near the end of a transcript, and when.
+
+    Returns [tokens, time], or None when the command does not appear. The
+    count is 0 when the last use handed the choice back to Claude Code; the
+    time is None when the row carries none.
     """
     try:
         stat = os.stat(path)
@@ -941,7 +1003,7 @@ def typed_window(path):
     cached = _typed_cache.get(path)
     if cached and cached[0] == key:
         return cached[1]
-    found, awaiting_output = None, 0
+    found, typed_at, asked_at, awaiting_output = None, None, None, 0
     try:
         with open(path, "rb") as file:
             file.seek(max(0, stat.st_size - TAIL_BYTES[0]))
@@ -960,35 +1022,37 @@ def typed_window(path):
         text = message_text(row.get("message")) if isinstance(row, dict) and row.get("type") == "user" else ""
         if is_command and AUTOCOMPACT_RECORD in text:
             argument = COMMAND_ARGS.search(text)
-            found = (window_argument(argument.group(1)) or 0) if argument and argument.group(1).strip() else found
+            asked_at = row_time(row)
+            if argument and argument.group(1).strip():
+                found, typed_at = window_argument(argument.group(1)) or 0, asked_at
             awaiting_output = 3
         elif awaiting_output:
             output = COMMAND_OUTPUT.search(text)
             stated = STATED_WINDOW.search(output.group(1)) if output else None
-            if stated:
-                found = window_argument(stated.group(1) + (stated.group(2) or "")) or found
+            if stated and window_argument(stated.group(1) + (stated.group(2) or "")):
+                found, typed_at = window_argument(stated.group(1) + (stated.group(2) or "")), asked_at
             awaiting_output = 0
+    reading = None if found is None else [found, typed_at]
     if len(_typed_cache) > 200:
         _typed_cache.clear()
-    _typed_cache[path] = (key, found)
-    return found
+    _typed_cache[path] = (key, reading)
+    return reading
 
 
 def window_command(tokens):
     return "/autocompact %dk" % (tokens // 1000)
 
 
-def applied_at(state, config, name):
-    """When the window for a model last changed in an account's settings, or None."""
+def deciding_change(state, config, name):
+    """What is on record about the setting that decides a model's window in an account; see settle."""
     record = state["files"].get(os.path.join(config, "settings.json"))
     if not isinstance(record, dict):
-        return None
+        return {}
     models = record.get("models") if isinstance(record.get("models"), dict) else {}
     for key, change in models.items():
-        if canonical_model(key) == name and isinstance(change, dict) and "applied_at" in change:
-            return change["applied_at"]
-    top = record.get("top")
-    return top.get("applied_at") if isinstance(top, dict) else None
+        if canonical_model(key) == name and isinstance(change, dict) and ("applied_at" in change or "overridden_at" in change):
+            return change  # a model's own entry takes precedence
+    return record["top"] if isinstance(record.get("top"), dict) else {}
 
 
 def mark_sessions(state, placed, points):
@@ -1002,19 +1066,26 @@ def mark_sessions(state, placed, points):
             continue
         if window:
             item["context"]["compact_at_tokens"] = min(points[name], window)
-        since = applied_at(state, config, name)
-        if started and since and started >= since:
-            item["context"]["compact_state"] = "active"  # it started after the setting was written
-            continue
-        typed = typed_window(transcript) if transcript else None
-        if typed is not None and state["typed"].get(item["session_id"]) != typed:
-            state["typed"][item["session_id"]] = typed
+        change = deciding_change(state, config, name)
+        since, until = change.get("applied_at"), change.get("overridden_at")
+        reading = typed_window(transcript) if transcript else None
+        if reading is not None and state["typed"].get(item["session_id"]) != reading:
+            state["typed"][item["session_id"]] = reading
             changed = True
-        if state["typed"].get(item["session_id"]) == points[name]:
-            item["context"]["compact_state"] = "active"  # the window was typed into the session
+        typed = state["typed"].get(item["session_id"])
+        if typed and typed[1] and started and typed[1] < started:
+            typed = None  # typed in an earlier run of the session; this run read the settings when it started
+        if typed:
+            in_effect = typed[0] == points[name]  # what is typed in a session replaces what it started with
+        else:
+            in_effect = bool(started and since and started >= since and not (until and started >= until))
+        if in_effect:
+            item["context"]["compact_state"] = "active"
         else:
             item["context"]["compact_state"] = "pending"
             item["context"]["compact_command"] = window_command(points[name])
+            # Restarting helps only while the settings hold the window; typing the command always does.
+            item["context"]["compact_on_restart"] = bool(since) and not until
     for session in [session for session in state["typed"] if session not in live]:
         del state["typed"][session]
         changed = True

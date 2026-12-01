@@ -64,7 +64,9 @@ const STRINGS = {
     autoOver: (n, p) => `当前有 ${n} 个会话已超过 ${p}%，生效后它们会在下一次请求时被压缩，压缩后无法撤销。`,
     pendingTitle: n => `${n} 个运行中的会话待生效（橙色刻度）`,
     pendingHow: "在其终端输入一次，或重开会话",
+    pendingHowType: "在其终端输入一次",
     pendingTip: command => `待生效：在其终端输入 ${command}，或重开会话`,
+    pendingTipType: command => `待生效：在其终端输入 ${command}（设置里的数值被手动改过，重开不会生效）`,
     copy: "复制",
     autoCopied: command => `已复制 ${command}，粘贴到会话终端并回车`,
     autoLowerTitle: p => `把压缩时机改为 ${p}%？`,
@@ -108,7 +110,9 @@ const STRINGS = {
     autoOver: (n, p) => `目前有 ${n} 個工作階段已超過 ${p}%，生效後它們會在下一次請求時被壓縮，壓縮後無法復原。`,
     pendingTitle: n => `${n} 個執行中的工作階段待生效（橘色刻度）`,
     pendingHow: "在其終端機輸入一次，或重開工作階段",
+    pendingHowType: "在其終端機輸入一次",
     pendingTip: command => `待生效：在其終端機輸入 ${command}，或重開工作階段`,
+    pendingTipType: command => `待生效：在其終端機輸入 ${command}（設定裡的數值被手動改過，重開不會生效）`,
     copy: "複製",
     autoCopied: command => `已複製 ${command}，貼到工作階段的終端機並按 Enter`,
     autoLowerTitle: p => `把壓縮時機改為 ${p}%？`,
@@ -152,7 +156,9 @@ const STRINGS = {
     autoOver: (n, p) => `${n} session${n === 1 ? " is" : "s are"} already above ${p}% and will be compacted on the next request once this is in effect. Compaction cannot be undone.`,
     pendingTitle: n => `${n} running session${n === 1 ? "" : "s"} not in effect yet (orange mark)`,
     pendingHow: "Type once in its terminal, or reopen it",
+    pendingHowType: "Type once in its terminal",
     pendingTip: command => `Not in effect yet: type ${command} in its terminal, or reopen the session`,
+    pendingTipType: command => `Not in effect yet: type ${command} in its terminal (the setting was changed by hand, so reopening will not do it)`,
     copy: "Copy",
     autoCopied: command => `Copied ${command}. Paste it into the session's terminal and press Enter`,
     autoLowerTitle: p => `Change the compaction point to ${p}%?`,
@@ -170,6 +176,7 @@ let visible = true;
 let isFloating = true;
 let text = STRINGS.en;
 let inFlight = false;
+let refreshQueued = false;  // a refresh was asked for while another was in flight
 let lastHeight = 0;
 let lastSignature = "";
 let lineState = "";
@@ -294,7 +301,10 @@ function sessionNode(session) {
       ? (context.compact_at_tokens / context.window_tokens) * 100
       : (context.compact_state && auto ? auto.percent : null);
     row.appendChild(bar(known ? context.used_percent : null, mark, waiting));
-    if (waiting && context.compact_command) row.title = text.pendingTip(context.compact_command);
+    if (waiting && context.compact_command) {
+      // Reopening only helps while the settings still hold the chosen share.
+      row.title = (context.compact_on_restart === false ? text.pendingTipType : text.pendingTip)(context.compact_command);
+    }
     const amount = formatTokens(context.used_tokens) + (context.window_tokens ? ` / ${formatTokens(context.window_tokens)}` : "");
     row.appendChild(make("span", "ctx-amount", amount));
     const shown = make("span", "pct", known ? `${Math.round(context.used_percent)}%` : "—");
@@ -377,17 +387,19 @@ function renderAutoText() {
 // brings it into effect. Models with different windows need different commands.
 function renderPending() {
   const commands = new Map();
+  let reopenWorks = true;
   for (const session of liveSessions) {
     const context = session.context || {};
     if (context.compact_state === "pending" && context.compact_command) {
       commands.set(context.compact_command, (commands.get(context.compact_command) || 0) + 1);
+      if (context.compact_on_restart === false) reopenWorks = false;
     }
   }
   const total = [...commands.values()].reduce((sum, count) => sum + count, 0);
   el("auto-pending").hidden = !auto || !auto.enabled || total === 0;
   if (!total) return;
   el("pending-title").textContent = text.pendingTitle(total);
-  el("pending-how").textContent = text.pendingHow;
+  el("pending-how").textContent = reopenWorks ? text.pendingHow : text.pendingHowType;
   const chips = el("pending-chips");
   chips.replaceChildren();
   for (const [command, count] of commands) {
@@ -522,7 +534,12 @@ function readResult(result) {
 }
 
 async function refresh(manual) {
-  if ((!visible && !manual) || inFlight) return;
+  if (!visible && !manual) return;
+  if (inFlight) {
+    // The reply on its way may be older than what prompted this call, so ask once more when it lands.
+    if (manual) refreshQueued = true;
+    return;
+  }
   inFlight = true;
   const button = el("refresh");
   if (manual) button.classList.add("spinning");
@@ -542,6 +559,10 @@ async function refresh(manual) {
   } finally {
     inFlight = false;
     if (manual) setTimeout(() => button.classList.remove("spinning"), 500);
+    if (refreshQueued) {
+      refreshQueued = false;
+      refresh(true);
+    }
   }
 }
 
