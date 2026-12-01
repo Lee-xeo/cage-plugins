@@ -6,13 +6,11 @@ Checks how risky a public IP address looks, using the
 | Tool | What it checks |
 | --- | --- |
 | `ip_check_exit` | The public address this tool's own traffic leaves from (the current exit). |
-| `ip_check_ip` | A given public IPv4 or IPv6 address. Private, loopback and reserved addresses are rejected before any request is made. |
+| `ip_check_ip` | A given public IPv4 or IPv6 address. Only public unicast addresses without a local interface identifier are accepted. |
 
 Each result has a 0-100 risk score (higher is riskier), the network type
 (residential, hosting, VPN, residential proxy, Tor, mobile, China cloud), the
-reasons, country and ASN, a verdict on whether the network looks suitable for
-signing in to Claude (including Anthropic's supported-region list), and a link to
-the HTML report.
+reasons, country and ASN, and a link to the HTML report.
 
 The score is built from public network signals: ASN and hosting lists, known VPN
 and proxy operators, Tor exits, anycast ranges and region. It cannot prove that
@@ -26,7 +24,7 @@ same network gives the same result as `ip_check_exit`.
 
 ## Data flow
 
-- The only network destination is `https://ip-check.leeguoo.com/`.
+- leeguooooo operates the lookup service at `https://ip-check.leeguoo.com/`. Requests stop on redirects.
 - `ip_check_exit` sends a plain request with no parameters; the service sees the
   address the request comes from.
 - `ip_check_ip` sends the address being looked up as `?ip=`.
