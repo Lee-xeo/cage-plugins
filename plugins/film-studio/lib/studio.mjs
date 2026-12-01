@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path, { basename, join } from 'node:path';
-import { CACHE, DATA, OPENFILM_HOME, PLUGIN, Refused } from './paths.mjs';
+import { CACHE, DATA, HOME, OPENFILM_HOME, PLUGIN, Refused } from './paths.mjs';
 import { outputsOf } from './jobs.mjs';
 import { openfilm, parseOpen } from './openfilm.mjs';
 import { ffmpeg } from './runtime.mjs';
@@ -26,9 +26,14 @@ export function studio() {
   try { process.kill(run.pid, 0); return { running: true }; } catch { return { running: false }; }
 }
 
-/** Show an address of the editor in the person's browser. Only the editor's: it is told by what it must look like. */
-export function openBrowser(url, { platform = process.platform, start = spawn } = {}) {
+/** Only an address of the editor is ever opened: it is told by what it must look like. */
+function editorAddress(url) {
   if (!/^http:\/\/127\.0\.0\.1:\d{2,5}\/[\w\-.~%/?=&+]*$/.test(url)) throw new Refused('that is not an address of the editor');
+}
+
+/** Show an address of the editor in the person's own browser. */
+export function openBrowser(url, { platform = process.platform, start = spawn } = {}) {
+  editorAddress(url);
   const [program, args] = platform === 'win32' ? ['rundll32.exe', ['url.dll,FileProtocolHandler', url]]
     : platform === 'darwin' ? ['/usr/bin/open', [url]] : ['xdg-open', [url]];
   return new Promise((done) => {
@@ -36,6 +41,71 @@ export function openBrowser(url, { platform = process.platform, start = spawn } 
     child.on('error', () => done(false));
     child.on('spawn', () => { child.unref(); done(true); });
   });
+}
+
+/**
+ * The browser the editor is shown in by default: one of the computer's
+ * Chromium browsers (Edge, Chrome, Chromium), started on a profile of the
+ * plugin's own, so none of the person's sign-ins, cookies or extensions are
+ * there, and with the network closed but for this computer's own addresses,
+ * as the drawing browser has it. The film's pages run in it.
+ */
+export const PREVIEW_FLAGS = [
+  '--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 , EXCLUDE localhost',
+  '--proxy-server=http://127.0.0.1:9', // what is not this computer goes to a port that answers nothing (an address by number too)
+  '--dns-prefetch-disable',
+  '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-sync', '--disable-default-apps',
+  '--disable-background-networking', '--disable-component-update',
+];
+
+/**
+ * WebRTC, which no page policy covers, is closed by the profile's own
+ * preferences: no UDP but through a proxy, and the proxy answers nothing. (The
+ * command-line switch for it is not heeded by the browsers of today.)
+ */
+export const PREVIEW_PREFERENCES = { webrtc: { ip_handling_policy: 'disable_non_proxied_udp', multiple_routes_enabled: false, nonproxied_udp_enabled: false } };
+
+/** Make the plugin's profile, or bring its preferences back to what they must be. */
+export function seedProfile(profile) {
+  const file = join(profile, 'Default', 'Preferences');
+  mkdirSync(join(profile, 'Default'), { recursive: true });
+  const kept = json(file) ?? {};
+  writeFileSync(file, JSON.stringify({ ...kept, webrtc: { ...(kept.webrtc ?? {}), ...PREVIEW_PREFERENCES.webrtc } }));
+}
+
+/** A Chromium browser of this computer's, by what it is called, or null. */
+export function findChromium({ platform = process.platform, env = process.env, exists = existsSync, home = HOME } = {}) {
+  const places = platform === 'win32'
+    ? [['Microsoft Edge', 'Microsoft\\Edge\\Application\\msedge.exe'], ['Google Chrome', 'Google\\Chrome\\Application\\chrome.exe'], ['Chromium', 'Chromium\\Application\\chrome.exe']]
+      .flatMap(([name, rest]) => [env.ProgramFiles, env['ProgramFiles(x86)'], env.LOCALAPPDATA].filter(Boolean).map((root) => [name, path.win32.join(root, rest)]))
+    : platform === 'darwin'
+      ? [['Microsoft Edge', 'Microsoft Edge.app/Contents/MacOS/Microsoft Edge'], ['Google Chrome', 'Google Chrome.app/Contents/MacOS/Google Chrome'], ['Chromium', 'Chromium.app/Contents/MacOS/Chromium']]
+        .flatMap(([name, rest]) => ['/Applications', path.posix.join(home, 'Applications')].map((root) => [name, path.posix.join(root, rest)]))
+      : [['Microsoft Edge', 'microsoft-edge'], ['Microsoft Edge', 'microsoft-edge-stable'], ['Google Chrome', 'google-chrome'], ['Google Chrome', 'google-chrome-stable'], ['Chromium', 'chromium'], ['Chromium', 'chromium-browser']]
+        .flatMap(([name, program]) => (env.PATH ?? '').split(':').filter(Boolean).map((dir) => [name, path.posix.join(dir, program)]));
+  const found = places.find(([, file]) => exists(file));
+  return found ? { name: found[0], program: found[1] } : null;
+}
+
+/** Show an address of the editor in a window of its own, on the plugin's profile; false when it cannot start. */
+export function openIsolated(url, browser, { profile = join(DATA, 'preview-profile'), start = spawn } = {}) {
+  editorAddress(url);
+  seedProfile(profile);
+  return new Promise((done) => {
+    const child = start(browser.program, [`--user-data-dir=${profile}`, ...PREVIEW_FLAGS, `--app=${url}`], { detached: true, stdio: 'ignore', windowsHide: false });
+    child.on('error', () => done(false));
+    child.on('spawn', () => { child.unref(); done(true); });
+  });
+}
+
+/** Where the person would rather the editor were shown: 'own' (a window of its own, the default) or 'system'. */
+export function previewIn() {
+  return json(join(DATA, 'preferences.json'))?.preview === 'system' ? 'system' : 'own';
+}
+export function setPreviewIn(where) {
+  if (!['own', 'system'].includes(where)) throw new Refused('preview is own or system');
+  mkdirSync(DATA, { recursive: true });
+  writeFileSync(join(DATA, 'preferences.json'), `${JSON.stringify({ ...(json(join(DATA, 'preferences.json')) ?? {}), preview: where })}\n`);
 }
 
 /**
@@ -50,8 +120,12 @@ export async function openEditor(folder, project) {
   const opened = parseOpen(`${answer.stdout}\n${answer.stderr}`);
   if (answer.code !== 0 || !opened.url) throw new Refused(withoutAddress((answer.stderr || answer.stdout).trim()) || 'the editor did not start');
   giveLocalize(folder, project);
-  const shown = opened.alreadyOpen || await openBrowser(opened.url);
-  return { folder, alreadyOpen: opened.alreadyOpen, shown };
+  if (opened.alreadyOpen) return { folder, alreadyOpen: true, shown: true, where: null };
+  const browser = previewIn() === 'own' ? findChromium() : null;
+  if (browser && await openIsolated(opened.url, browser)) return { folder, alreadyOpen: false, shown: true, where: 'own', browser: browser.name };
+  // asked for the person's own browser, or no Chromium browser here to start on a profile of the plugin's
+  const shown = await openBrowser(opened.url);
+  return { folder, alreadyOpen: false, shown, where: 'system', fellBack: previewIn() === 'own' };
 }
 
 /** Where a film's copy of lib/localize.mjs is. */

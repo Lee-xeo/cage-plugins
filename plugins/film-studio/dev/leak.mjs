@@ -93,17 +93,25 @@ for (const [n, a] of to) {
 // The preview: the same folder server, in a browser that is not OpenFilm's.
 const { chromium } = createRequire(join(pkg, 'src', 'host.mjs'))('playwright-core');
 const site = await serve(folder);
-const browser = await chromium.launch({ headless: true, ...(browserPath ? { executablePath: browserPath } : {}) });
-for (const path of ['page.html', 'page.html?film-host=0']) {
-  await tried('preview', async () => {
-    const tab = await browser.newPage();
-    await tab.goto(`${site.url}/${path}`, { waitUntil: 'domcontentloaded' });
-    await settle(3500);
-    console.log(`  preview drew: ${await tab.evaluate(() => { window.film.frame(1); return document.getElementById('d').textContent; }).catch((e) => e.message.split('\n')[0])}`);
-    await tab.close();
-  });
+// in the person's own browser, and in the window of its own the plugin opens by default (lib/studio.mjs PREVIEW_FLAGS)
+const { PREVIEW_FLAGS, seedProfile } = await import('../lib/studio.mjs');
+const profile = join(folder, '.profile');
+seedProfile(profile);
+for (const [name, args] of [['preview', []], ['preview in a window of its own', PREVIEW_FLAGS]]) {
+  const browser = args.length
+    ? await chromium.launchPersistentContext(profile, { headless: true, args, ...(browserPath ? { executablePath: browserPath } : {}) })
+    : await chromium.launch({ headless: true, ...(browserPath ? { executablePath: browserPath } : {}) });
+  for (const path of ['page.html', 'page.html?film-host=0']) {
+    await tried(name, async () => {
+      const tab = await browser.newPage();
+      await tab.goto(`${site.url}/${path}`, { waitUntil: 'domcontentloaded' });
+      await settle(3500);
+      console.log(`  ${name} drew: ${await tab.evaluate(() => { window.film.frame(1); return document.getElementById('d').textContent; }).catch((e) => e.message.split('\n')[0])}`);
+      await tab.close();
+    });
+  }
+  await browser.close();
 }
-await browser.close();
 await site.close();
 mode = 'drawing browser alone';
 const bareBrowser = await launch();

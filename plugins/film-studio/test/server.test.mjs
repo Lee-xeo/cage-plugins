@@ -73,7 +73,7 @@ test('tools/list is tools.json, and every tool has a handler or is refused clean
   const { result } = await rpc('tools/list', {});
   assert.deepEqual(result.tools, toolsJson);
   assert.deepEqual(result.tools.map((entry) => entry.name).sort(), ['film_cancel', 'film_dashboard', 'film_guide', 'film_job', 'film_localize', 'film_look', 'film_open',
-    'film_render', 'film_run', 'film_setup', 'film_studio', 'film_thumbnail']);
+    'film_preferences', 'film_render', 'film_run', 'film_setup', 'film_studio', 'film_thumbnail']);
   for (const entry of result.tools) assert.equal(entry.inputSchema.type, 'object', entry.name);
   for (const gone of ['film_terminal', 'film_url']) assert.ok(!result.tools.some((entry) => entry.name === gone));
 });
@@ -169,7 +169,9 @@ test('film_dashboard has the contract\'s shape and no address or key of the edit
   const message = await tool('film_dashboard');
   assert.ok(!message.result.isError, textOf(message));
   const d = message.result.structuredContent;
-  assert.deepEqual(Object.keys(d).sort(), ['browser', 'ffmpeg', 'films', 'jobs', 'lastOpened', 'memory', 'node', 'openfilm', 'plugin', 'project', 'setup', 'studio'].sort());
+  assert.deepEqual(Object.keys(d).sort(), ['browser', 'ffmpeg', 'films', 'jobs', 'lastOpened', 'memory', 'node', 'openfilm', 'plugin', 'preview', 'project', 'setup', 'studio'].sort());
+  assert.equal(d.preview.in, 'own');
+  assert.ok(d.preview.browser === null || typeof d.preview.browser === 'string');
   assert.equal(d.plugin, manifest.version);
   assert.equal(d.project, project);
   assert.deepEqual(Object.keys(d.node).sort(), ['problem', 'version']);
@@ -192,6 +194,14 @@ test('film_dashboard has the contract\'s shape and no address or key of the edit
   // nothing in what is answered holds the editor's address or key
   const everything = JSON.stringify(message);
   for (const secret of ['SECRETKEY-7f3a9', '45678', 'origin', '"key"', '127.0.0.1', 'http://']) assert.ok(!everything.includes(secret), secret);
+});
+
+test('film_preferences says where the editor is shown, and is kept', async () => {
+  await refused('film_preferences', { preview: 'elsewhere' }, /own or system/);
+  await refused('film_preferences', {}, /own or system/);
+  assert.equal((await tool('film_preferences', { preview: 'system' })).result.structuredContent.preview.in, 'system');
+  assert.equal((await tool('film_dashboard')).result.structuredContent.preview.in, 'system');
+  assert.equal((await tool('film_preferences', { preview: 'own' })).result.structuredContent.preview.in, 'own');
 });
 
 test('a job of another project is not visible, a job of this one and an install are', async () => {

@@ -21,7 +21,7 @@ import { Jobs } from './lib/jobs.mjs';
 import { commandArgs, lookArgs, openfilm, renderArgs } from './lib/openfilm.mjs';
 import { images } from './lib/images.mjs';
 import { addressesIn } from './lib/localize.mjs';
-import { films, giveLocalize, lastOpened, localizeIn, markShown, withoutAddress, noteOpened, openEditor, studio, thumbnail } from './lib/studio.mjs';
+import { findChromium, films, giveLocalize, previewIn, setPreviewIn, lastOpened, localizeIn, markShown, withoutAddress, noteOpened, openEditor, studio, thumbnail } from './lib/studio.mjs';
 
 /** The plugin's version, as plugin.json says (test/server.test.mjs checks they agree). */
 export const VERSION = '0.1.0';
@@ -178,9 +178,10 @@ const handlers = {
     await ready();
     const opened = await openEditor(path, project);
     noteOpened(path);
-    return text(`film  ${project.shown(path)}\n${opened.alreadyOpen ? 'The editor was already open in the person\'s browser and now shows this film.'
-      : opened.shown ? 'The editor is open in the person\'s browser, showing this film.'
-        : 'The editor runs, but no browser could be opened; the person can open it from the Film Studio page.'}`);
+    return text(`film  ${project.shown(path)}\n${opened.alreadyOpen ? 'The editor was already open and now shows this film.'
+      : !opened.shown ? 'The editor runs, but no browser could be opened; the person can open it from the Film Studio page.'
+        : opened.where === 'own' ? `The editor is open in a window of its own (${opened.browser}, on a profile of the plugin's with the network closed), showing this film.`
+          : 'The editor is open in the person\'s browser, showing this film.'}`);
   },
 
   async film_look(options) {
@@ -231,6 +232,7 @@ const handlers = {
       memory: memory(),
       setup: { downloadMB: DOWNLOAD_MB, ffmpegCommand: FFMPEG_COMMAND },
       studio: { running: studio().running },
+      preview: { in: previewIn(), browser: findChromium()?.name ?? null },
       lastOpened: lastOpened(project),
       films: films(project),
       jobs: jobs.list(12, mine).map((job) => ({ ...job, title: withoutAddress(job.title), tail: job.tail.map(withoutAddress) })),
@@ -249,6 +251,11 @@ const handlers = {
     const opened = await openEditor(path, project);
     if (!opened.shown) throw new Refused('no browser could be opened on this computer');
     return text('opened', opened);
+  },
+
+  async film_preferences({ preview }) {
+    setPreviewIn(preview);
+    return text('saved', { preview: { in: previewIn(), browser: findChromium()?.name ?? null } });
   },
 
   async film_localize({ folder }) {

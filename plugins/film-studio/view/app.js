@@ -41,9 +41,13 @@ const TEXT = {
     filmsEmpty: "还没有影片。在上面新建一个，或者让 Claude 帮你做。",
     newName: "影片名称（建在项目文件夹里）", newCreate: "新建影片",
     newNameBad: "请填写影片名称，不要包含 / 或 \\，也不要以点开头。",
-    previewNote: "检查画面和渲染在断网的浏览器里进行；「在 Studio 中打开」用你的系统浏览器预览，影片页面的代码会在那里运行，预览里仍有一个联网缺口（WebRTC）。",
-    previewConfirmTitle: "在系统浏览器中打开 Studio？",
-    previewConfirm: "Studio 会在你的默认浏览器里打开，用于预览和手动剪辑。影片的页面是程序，会在这个浏览器里运行：检查画面和渲染时它们是断网的，但浏览器预览里还有一个联网缺口（WebRTC，见 README）。只打开你信任的影片。之后不再提示。",
+    previewNoteOwn: browser => `「在 Studio 中打开」用一个独立窗口预览：用这台电脑的 ${browser}，但不带你的账号、Cookie 和扩展，并且断网。影片页面的代码在那里运行。可在「设置」里改用你的浏览器。`,
+    previewNoteSystem: "检查画面和渲染在断网的浏览器里进行；「在 Studio 中打开」用你的浏览器预览，影片页面的代码会在那里运行，预览里仍有一个联网缺口（WebRTC）。",
+    previewNoteNone: "这台电脑没有 Edge、Chrome 或 Chromium，「在 Studio 中打开」会用你的浏览器预览：影片页面的代码会在那里运行，预览里仍有一个联网缺口（WebRTC）。",
+    previewConfirmTitle: "在你的浏览器中打开 Studio？",
+    previewConfirm: "Studio 会在你的默认浏览器里打开，用于预览和手动剪辑。影片的页面是程序，会在这个浏览器里运行：检查画面和渲染时它们是断网的，但这里的预览还有一个联网缺口（WebRTC，见 README）。只打开你信任的影片。之后不再提示。",
+    previewOwnSetting: "在独立窗口中打开 Studio（推荐：不带你的账号和扩展，并且断网）",
+    studioOpenedOwn: browser => `已在独立窗口中打开（${browser}）`,
     previewConfirmLabel: "打开",
     openInStudio: "在 Studio 中打开",
     studioOpened: "已在浏览器中打开",
@@ -117,9 +121,13 @@ const TEXT = {
     filmsEmpty: "No films yet. Create one above, or ask Claude to make one.",
     newName: "Film name (made in the project folder)", newCreate: "New film",
     newNameBad: "Enter a film name without / or \\, not starting with a dot.",
-    previewNote: "Looks and renders are drawn in a browser with the network closed; Open in Studio previews in your own browser, where the film's pages run, with one gap left in the preview (WebRTC).",
+    previewNoteOwn: browser => `Open in Studio previews in a window of its own: this computer's ${browser}, without your sign-ins, cookies or extensions, and with the network closed. The film's pages run there. Settings can use your own browser instead.`,
+    previewNoteSystem: "Looks and renders are drawn in a browser with the network closed; Open in Studio previews in your own browser, where the film's pages run, with one gap left in the preview (WebRTC).",
+    previewNoteNone: "This computer has no Edge, Chrome or Chromium, so Open in Studio previews in your own browser: the film's pages run there, with one gap left in the preview (WebRTC).",
     previewConfirmTitle: "Open Studio in your browser?",
-    previewConfirm: "Studio opens in your default browser, to preview and cut by hand. A film's pages are programs, and they run in that browser: looks and renders draw them with the network closed, but the browser preview has one gap left (WebRTC, see the README). Open only films you trust. This is not asked again.",
+    previewConfirm: "Studio opens in your default browser, to preview and cut by hand. A film's pages are programs, and they run in that browser: looks and renders draw them with the network closed, but this preview has one gap left (WebRTC, see the README). Open only films you trust. This is not asked again.",
+    previewOwnSetting: "Open Studio in a window of its own (recommended: without your sign-ins and extensions, and with the network closed)",
+    studioOpenedOwn: browser => `Opened in a window of its own (${browser})`,
     previewConfirmLabel: "Open",
     openInStudio: "Open in Studio",
     studioOpened: "Opened in the browser",
@@ -414,6 +422,7 @@ function renderAll() {
   renderFilms();
   renderJobs();
   renderSettings();
+  renderPreviewNote();
 }
 
 function chip(kind, text) { return h("span", { class: "chip " + kind, text }); }
@@ -589,15 +598,20 @@ function filmItem(film, m) {
 }
 function menuItem(text, handler) { return h("button", { type: "button", role: "menuitem", text, onclick: handler }); }
 
-/** The first time the editor is opened from here, say where it runs and what that means. */
+/** Where the editor will be shown: a window of its own, or the person's browser. */
+const previewOwn = () => Boolean(dash && dash.preview && dash.preview.in === "own" && dash.preview.browser);
+
+/** The first time the editor is opened from here in the person's own browser, say what that means. */
 async function previewNoted() {
-  if (ui.previewNoted) return true;
+  if (ui.previewNoted || previewOwn()) return true;
   const { confirmed } = await request("ui/confirm", { title: T.previewConfirmTitle, message: T.previewConfirm, confirmLabel: T.previewConfirmLabel });
   if (!confirmed) return false;
   ui.previewNoted = true;
   saveUi();
   return true;
 }
+
+const openedText = data => data.alreadyOpen ? T.studioAlready : data.where === "own" ? T.studioOpenedOwn(data.browser) : T.studioOpened;
 
 async function openFilmInStudio(folder, name, button) {
   if (button) button.disabled = true;
@@ -606,7 +620,7 @@ async function openFilmInStudio(folder, name, button) {
     const result = await callTool("film_studio", { folder });
     if (toolFailed(result)) return;
     const data = result.structuredContent || {};
-    notify(data.alreadyOpen ? T.studioAlready : T.studioOpened);
+    notify(openedText(data));
     refresh();
   } catch (error) { reportFailure(error); } finally { if (button) button.disabled = false; }
 }
@@ -680,7 +694,7 @@ async function createFilm(event) {
     if (toolFailed(result)) return;
     $("new-name").value = "";
     updateTarget();
-    notify((result.structuredContent || {}).alreadyOpen ? T.studioAlready : T.studioOpened);
+    notify(openedText(result.structuredContent || {}));
     refresh();
   } catch (error) { reportFailure(error); } finally { button.disabled = false; }
 }
@@ -758,11 +772,30 @@ async function cancelJob(job, button) {
 }
 
 /* 5. Settings */
+function renderPreviewNote() {
+  const preview = dash.preview || {};
+  $("preview-note").textContent = preview.in === "own" ? (preview.browser ? T.previewNoteOwn(preview.browser) : T.previewNoteNone) : T.previewNoteSystem;
+}
+
+async function setPreview(own, box) {
+  box.disabled = true;
+  try {
+    const result = await callTool("film_preferences", { preview: own ? "own" : "system" });
+    if (toolFailed(result)) { box.checked = !own; return; }
+    dash.preview = (result.structuredContent || {}).preview || dash.preview;
+    renderPreviewNote();
+  } catch (error) { box.checked = !own; reportFailure(error); } finally { box.disabled = false; }
+}
+
 function renderSettings() {
   const details = $("settings");
   $("settings-section").hidden = false;
-  renderIfChanged("settings", [ui.defaults.loudness], () => {
+  const preview = dash.preview || {};
+  renderIfChanged("settings", [ui.defaults.loudness, preview.in, preview.browser], () => {
     fill($("settings-body"),
+      preview.browser ? h("label", { class: "toggle" },
+        h("input", { type: "checkbox", checked: preview.in === "own" ? true : null, onchange: ev => setPreview(ev.target.checked, ev.target) }),
+        h("span", { text: T.previewOwnSetting })) : null,
       h("label", { class: "toggle" },
         h("input", { type: "checkbox", checked: ui.defaults.loudness ? true : null, onchange: ev => { ui.defaults.loudness = ev.target.checked; saveUi(); } }),
         h("span", { text: T.defaultLoudness })),
@@ -785,7 +818,6 @@ function applyStaticText() {
   $("loading").textContent = T.loading;
   $("films-title").textContent = T.filmsTitle;
   $("films-empty").textContent = T.filmsEmpty;
-  $("preview-note").textContent = T.previewNote;
   $("new-name-label").textContent = T.newName;
   $("new-submit").textContent = T.newCreate;
   $("jobs-title").textContent = T.jobsTitle;

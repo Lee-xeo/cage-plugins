@@ -21,7 +21,7 @@
  {
   "name": "film_open",
   "title": "Create or open a film",
-  "description": "Create a film (a folder with film.html, inside the open project) or open an existing one, and show it in the editor in the person's browser, where they watch and edit it while you work.",
+  "description": "Create a film (a folder with film.html, inside the open project) or open an existing one, and show it in the editor, where the person watches and edits it while you work: by default in a browser window of its own, with the network closed.",
   "inputSchema": {
    "type": "object",
    "properties": {
@@ -324,6 +324,33 @@
    },
    "required": [
     "folder"
+   ],
+   "additionalProperties": false
+  },
+  "_meta": {
+   "ui": {
+    "visibility": [
+     "app"
+    ]
+   }
+  }
+ },
+ {
+  "name": "film_preferences",
+  "description": "Where the editor is shown: in a window of its own (own) or in the person's own browser (system).",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "preview": {
+     "type": "string",
+     "enum": [
+      "own",
+      "system"
+     ]
+    }
+   },
+   "required": [
+    "preview"
    ],
    "additionalProperties": false
   },

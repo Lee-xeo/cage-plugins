@@ -5,7 +5,7 @@ import { mkdirSync, readFileSync, statSync, symlinkSync, utimesSync, writeFileSy
 import { basename, join } from 'node:path';
 import { folderIn } from './helpers.mjs';
 
-const { changed, withoutAddress, openBrowser, giveLocalize, localizeIn, films, studio, noteOpened, lastOpened } = await import('../lib/studio.mjs');
+const { changed, withoutAddress, openBrowser, openIsolated, findChromium, previewIn, setPreviewIn, PREVIEW_FLAGS, seedProfile, giveLocalize, localizeIn, films, studio, noteOpened, lastOpened } = await import('../lib/studio.mjs');
 const { Project, Refused, OPENFILM_HOME, PLUGIN } = await import('../lib/paths.mjs');
 
 /** A stand-in for spawn that writes down what it was asked and answers as told. */
@@ -53,6 +53,63 @@ test('openBrowser picks the program of each system', async () => {
 test('openBrowser says false when the program cannot start', async () => {
   const { start } = starter('error');
   assert.equal(await openBrowser('http://127.0.0.1:4173/', { platform: 'linux', start }), false);
+});
+
+test('findChromium finds Edge, Chrome or Chromium where each system keeps them', () => {
+  const only = (file) => (candidate) => candidate === file;
+  const win = { ProgramFiles: 'C:\\Program Files', 'ProgramFiles(x86)': 'C:\\Program Files (x86)', LOCALAPPDATA: 'C:\\Users\\a\\AppData\\Local' };
+  const edge = 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe';
+  assert.deepEqual(findChromium({ platform: 'win32', env: win, exists: only(edge) }), { name: 'Microsoft Edge', program: edge });
+  const chrome = 'C:\\Users\\a\\AppData\\Local\\Google\\Chrome\\Application\\chrome.exe';
+  assert.deepEqual(findChromium({ platform: 'win32', env: win, exists: only(chrome) }), { name: 'Google Chrome', program: chrome });
+  const mac = '/Users/a/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+  assert.deepEqual(findChromium({ platform: 'darwin', env: {}, home: '/Users/a', exists: only(mac) }), { name: 'Google Chrome', program: mac });
+  assert.deepEqual(findChromium({ platform: 'linux', env: { PATH: '/bin:/usr/bin' }, exists: only('/usr/bin/chromium') }), { name: 'Chromium', program: '/usr/bin/chromium' });
+  assert.equal(findChromium({ platform: 'linux', env: { PATH: '/usr/bin' }, exists: () => false }), null);
+  assert.equal(findChromium({ platform: 'win32', env: {}, exists: () => true }), null, 'no folders to look in');
+});
+
+test('openIsolated starts the browser on the plugin\'s profile, with the network closed, and only for the editor', async () => {
+  const profile = join(folderIn('profile'), 'p');
+  const { start, seen } = starter();
+  const browser = { name: 'Chromium', program: '/usr/bin/chromium' };
+  assert.throws(() => openIsolated('http://example.com/', browser, { profile, start }), Refused);
+  assert.equal(seen.length, 0);
+  const url = 'http://127.0.0.1:4747/projects/x?key=abc';
+  assert.equal(await openIsolated(url, browser, { profile, start }), true);
+  assert.equal(seen[0].program, '/usr/bin/chromium');
+  assert.equal(seen[0].args[0], `--user-data-dir=${profile}`);
+  assert.equal(seen[0].args.at(-1), `--app=${url}`);
+  for (const flag of PREVIEW_FLAGS) assert.ok(seen[0].args.includes(flag), flag);
+  assert.ok(PREVIEW_FLAGS.some((flag) => flag.startsWith('--host-resolver-rules=MAP * ~NOTFOUND')));
+  assert.ok(PREVIEW_FLAGS.includes('--disable-extensions') && PREVIEW_FLAGS.includes('--proxy-server=http://127.0.0.1:9'));
+  assert.equal(JSON.parse(readFileSync(join(profile, 'Default', 'Preferences'), 'utf8')).webrtc.ip_handling_policy, 'disable_non_proxied_udp');
+  assert.equal(seen[0].options.detached, true);
+  assert.ok(statSync(profile).isDirectory());
+  assert.equal(await openIsolated(url, browser, { profile, start: starter('error').start }), false);
+});
+
+test('seedProfile keeps what the browser wrote and puts WebRTC back to closed', () => {
+  const profile = folderIn('seed');
+  seedProfile(profile);
+  const file = join(profile, 'Default', 'Preferences');
+  writeFileSync(file, JSON.stringify({ browser: { window: 1 }, webrtc: { ip_handling_policy: 'default', other: true } }));
+  seedProfile(profile);
+  const prefs = JSON.parse(readFileSync(file, 'utf8'));
+  assert.deepEqual(prefs.browser, { window: 1 });
+  assert.deepEqual(prefs.webrtc, { ip_handling_policy: 'disable_non_proxied_udp', other: true, multiple_routes_enabled: false, nonproxied_udp_enabled: false });
+  writeFileSync(file, 'not json');
+  seedProfile(profile);
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).webrtc.ip_handling_policy, 'disable_non_proxied_udp');
+});
+
+test('previewIn is own until the person chooses their own browser', () => {
+  assert.equal(previewIn(), 'own');
+  setPreviewIn('system');
+  assert.equal(previewIn(), 'system');
+  assert.throws(() => setPreviewIn('other'), Refused);
+  setPreviewIn('own');
+  assert.equal(previewIn(), 'own');
 });
 
 test('giveLocalize copies lib/localize.mjs into a film, and only when it is a film', () => {

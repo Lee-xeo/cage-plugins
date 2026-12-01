@@ -37,12 +37,16 @@ const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { retu
 const project = realpathSync(mkdtempSync(join(tmpdir(), 'film-smoke-')));
 const bin = join(project, '.bin');
 const recorded = join(project, '.bin', 'opened.txt');
+const recordedOwn = join(project, '.bin', 'own-window.txt');
 const standIn = process.platform === 'linux' && !openForReal;
 let path = process.env.PATH;
 if (standIn) {
   mkdirSync(bin);
   writeFileSync(join(bin, 'xdg-open'), `#!/bin/sh\nprintf '%s\\n' "$1" >> '${recorded}'\n`);
   chmodSync(join(bin, 'xdg-open'), 0o755);
+  // a stand-in for the browser the editor's window of its own is started with (found first on PATH)
+  writeFileSync(join(bin, 'microsoft-edge'), `#!/bin/sh\nfor a in "$@"; do printf '%s\\n' "$a"; done >> '${recordedOwn}'\n`);
+  chmodSync(join(bin, 'microsoft-edge'), 0o755);
   path = `${bin}${delimiter}${process.env.PATH}`;
 }
 const editorBefore = (() => { const run = json(join(OPENFILM_HOME, 'run.json')); return Boolean(run?.pid && alive(run.pid)); })();
@@ -218,12 +222,28 @@ try {
     let address = null;
     const alreadyOpen = /already open/.test(textOf(opened));
     if (standIn && !alreadyOpen) {
-      for (let i = 0; i < 50 && !existsSync(recorded); i += 1) await sleep(100);
-      assert.ok(existsSync(recorded), 'the editor was not opened in a browser');
-      address = readFileSync(recorded, 'utf8').trim().split('\n').at(-1);
-      say('   the browser was asked to open the editor (address not shown)');
-      assert.match(address, /^http:\/\/127\.0\.0\.1:\d+\//);
-      assert.match(textOf(opened), /The editor is open in the person's browser/);
+      // by default: a window of its own, on the plugin's profile, with the network closed
+      for (let i = 0; i < 50 && !existsSync(recordedOwn); i += 1) await sleep(100);
+      assert.ok(existsSync(recordedOwn), 'the editor was not opened in a window of its own');
+      const args = readFileSync(recordedOwn, 'utf8').trim().split('\n');
+      address = args.find((arg) => arg.startsWith('--app='))?.slice(6);
+      assert.match(address ?? '', /^http:\/\/127\.0\.0\.1:\d+\//);
+      assert.ok(args.some((arg) => /^--user-data-dir=.*preview-profile$/.test(arg)), 'not on the plugin\'s profile');
+      assert.ok(args.includes('--proxy-server=http://127.0.0.1:9') && args.some((arg) => arg.startsWith('--host-resolver-rules=MAP * ~NOTFOUND')), 'the network is not closed');
+      assert.match(textOf(opened), /window of its own \(Microsoft Edge/);
+      say('   a window of its own was asked to open the editor, on the plugin\'s profile with the network closed (address not shown)');
+      // and in the person's own browser when they choose it
+      const before = (await tool('film_dashboard')).structuredContent.preview.in;
+      assert.ok(!(await tool('film_preferences', { preview: 'system' })).isError);
+      const shown = await tool('film_studio', { folder: 'smoke film' });
+      await tool('film_preferences', { preview: before });
+      assert.ok(!shown.isError, textOf(shown));
+      if (shown.structuredContent.alreadyOpen !== true) {
+        for (let i = 0; i < 50 && !existsSync(recorded); i += 1) await sleep(100);
+        assert.ok(existsSync(recorded), 'the editor was not opened in the person\'s browser');
+        assert.equal(shown.structuredContent.where, 'system');
+        say('   and the person\'s own browser when they choose it');
+      }
     } else {
       say('   (the editor was already open, or the real browser is used: no address recorded)');
     }
