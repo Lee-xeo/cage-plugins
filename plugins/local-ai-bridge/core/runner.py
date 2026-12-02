@@ -28,7 +28,7 @@ from .security import (
     validate_identifier,
     validate_model_id,
 )
-from .store import StateStore, utc_now
+from .store import StateStore, is_pid_alive, utc_now
 
 MODEL_CACHE_TTL_SEC = 60.0
 PROBE_CACHE_TTL_SEC = 15.0
@@ -51,6 +51,7 @@ class TaskRecord:
     request_id: str | None
     fingerprint: str | None
     service_destination: str = ""
+    provider_session_id: str | None = None
     status: str = "queued"  # queued | running | completed | failed | cancelling | cancelled
     phase: str = "queued"
     last_activity: str = "queued"
@@ -101,6 +102,7 @@ class TaskRunner:
 
     def _hydrate_saved_tasks(self) -> None:
         """Load historical completed tasks strictly belonging to this project."""
+        self.store.cleanup_stale_session_locks()
         for snap in self.store.load_saved_tasks():
             tid = snap.get("id")
             if not isinstance(tid, str) or not tid:
@@ -338,41 +340,60 @@ class TaskRunner:
                     "Wait for an active task to finish or cancel one."
                 )
 
+            cli_env = build_cli_env(policy)
+            effective_destination = provider.describe_destination(effective_mode, env=cli_env)
+            task_id = str(uuid.uuid4())
+            turn_meta = {
+                "mode": effective_mode,
+                "model": clean_model,
+                "effort": clean_effort,
+                "service_destination": effective_destination,
+            }
+
             provider_session_id: str | None = None
             if session_id:
                 clean_sid = validate_identifier(session_id, "session_id")
-                sess = self.store.get_session(clean_sid)
-                if not sess or sess.get("project_dir") != self.project_dir:
-                    raise ValueError(f"Unknown session_id '{clean_sid}' in the active project.")
-                if sess.get("provider") != pid:
-                    raise ValueError(
-                        f"Session '{clean_sid}' belongs to provider '{sess.get('provider')}', not '{pid}'."
+                active_in_sess = next(
+                    (
+                        t
+                        for t in self._tasks.values()
+                        if t.session_id == clean_sid
+                        and t.ended_at is None
+                        and (not self.project_dir or t.project_dir == self.project_dir)
+                    ),
+                    None,
+                )
+                if active_in_sess is not None:
+                    raise RuntimeError(
+                        f"Session '{clean_sid}' already has a turn in progress "
+                        f"(task_id '{active_in_sess.id}', phase '{active_in_sess.phase}'). "
+                        f"Wait for task '{active_in_sess.id}' to finish via ai_task_status "
+                        "or cancel it before retrying your follow-up."
                     )
-                provider_session_id = sess.get("provider_session_id") or None
+                provider_session_id = self.store.begin_followup_turn(
+                    session_id=clean_sid,
+                    provider_id=pid,
+                    task_id=task_id,
+                    user_prompt=resolved_prompt,
+                    meta=turn_meta,
+                )
                 final_session_id = clean_sid
             else:
                 final_session_id = str(uuid.uuid4())
                 short_title = (title or "").strip()[:80] or resolved_prompt.splitlines()[0][:64]
-                self.store.upsert_session(
-                    {
-                        "id": final_session_id,
-                        "provider": pid,
-                        "provider_session_id": None,
-                        "project_dir": self.project_dir,
-                        "project_name": self.project_name,
-                        "title": short_title,
-                        "model": clean_model,
-                        "effort": clean_effort,
-                        "mode": effective_mode,
-                        "created_at": utc_now(),
-                        "updated_at": utc_now(),
-                        "turns": [],
-                    }
+                self.store.create_session_turn(
+                    session_id=final_session_id,
+                    provider_id=pid,
+                    project_name=self.project_name,
+                    title=short_title,
+                    model=clean_model,
+                    effort=clean_effort,
+                    mode=effective_mode,
+                    task_id=task_id,
+                    user_prompt=resolved_prompt,
+                    meta=turn_meta,
                 )
 
-            cli_env = build_cli_env(policy)
-            effective_destination = provider.describe_destination(effective_mode, env=cli_env)
-            task_id = str(uuid.uuid4())
             rec = TaskRecord(
                 id=task_id,
                 session_id=final_session_id,
@@ -386,6 +407,7 @@ class TaskRunner:
                 request_id=clean_req_id,
                 fingerprint=fingerprint,
                 service_destination=effective_destination,
+                provider_session_id=provider_session_id,
                 status="running",
                 phase="launching",
                 last_activity="launching",
@@ -395,19 +417,6 @@ class TaskRunner:
             self._tasks[task_id] = rec
             if clean_req_id:
                 self._request_index[clean_req_id] = task_id
-
-            self.store.append_session_turn(
-                final_session_id,
-                role="user",
-                content=resolved_prompt,
-                task_id=task_id,
-                meta={
-                    "mode": effective_mode,
-                    "model": clean_model,
-                    "effort": clean_effort,
-                    "service_destination": effective_destination,
-                },
-            )
 
             req = TurnRequest(
                 prompt=resolved_prompt,
@@ -453,8 +462,11 @@ class TaskRunner:
                 self._cond.notify_all()
 
         def on_provider_session_id(psid: str) -> None:
-            if psid:
-                self.store.update_session_provider_id(rec.session_id, psid)
+            cleaned = str(psid or "").strip()
+            if cleaned:
+                with self._cond:
+                    rec.provider_session_id = cleaned
+                self.store.update_session_provider_id(rec.session_id, cleaned)
 
         return TaskHandle(
             on_activity=on_activity,
@@ -471,77 +483,137 @@ class TaskRunner:
     ) -> None:
         try:
             result = provider.run_turn(req, handle)
-            if result.provider_session_id:
-                self.store.update_session_provider_id(rec.session_id, result.provider_session_id)
             with self._cond:
-                if handle.cancel_event.is_set() or rec.status == "cancelling":
-                    rec.status = "cancelled"
-                    rec.phase = "cancelled"
-                    rec.last_activity = "cancelled"
-                    rec.error = "Task cancelled by user."
-                elif result.ok:
-                    rec.status = "completed"
-                    rec.phase = "completed"
-                    rec.last_activity = "completed"
-                    rec.answer = result.answer
-                    rec.usage = result.usage
-                else:
-                    rec.status = "failed"
-                    rec.phase = "failed"
-                    rec.last_activity = "failed"
-                    rec.error = sanitize_diagnostic(result.error or "Provider returned an error.", self.project_dir)
-                    if result.answer:
-                        rec.answer = result.answer
-                rec.finished_at = utc_now()
-                rec.handle = None
-                snapshot = self._persistable_snapshot(rec)
-                final_status = rec.status
-                final_answer = rec.answer
-                final_error = rec.error
-                final_usage = rec.usage
-                final_elapsed = rec.elapsed_ms()
+                was_cancelled = handle.cancel_event.is_set() or rec.status == "cancelling"
+                captured_psid = (
+                    str(result.provider_session_id or rec.provider_session_id or req.provider_session_id or "").strip()
+                    or None
+                )
+            finished_ts = utc_now()
+            final_elapsed = rec.elapsed_ms()
+            if was_cancelled:
+                final_status = "cancelled"
+                final_answer: str | None = None
+                final_error: str | None = "Task cancelled by user."
+                final_usage = None
+            elif result.ok:
+                final_status = "completed"
+                final_answer = result.answer
+                final_error = None
+                final_usage = result.usage
+            else:
+                final_status = "failed"
+                final_answer = result.answer or None
+                final_error = sanitize_diagnostic(result.error or "Provider returned an error.", self.project_dir)
+                final_usage = result.usage
 
+            # Persist provider_session_id, turn transcript, and cleared active_task_id BEFORE
+            # marking the in-memory TaskRecord completed/ended so any immediate follow-up turn
+            # sees the finalized native session ID and ordered transcript with zero race window.
             if final_status == "completed" and final_answer is not None:
-                self.store.append_session_turn(
+                self.store.finish_session_turn(
                     rec.session_id,
+                    task_id=rec.id,
                     role="assistant",
                     content=final_answer,
-                    task_id=rec.id,
+                    provider_session_id=captured_psid,
                     meta={"usage": final_usage, "elapsed_ms": final_elapsed},
                 )
-            elif final_status in ("failed", "cancelled"):
-                self.store.append_session_turn(
+            else:
+                self.store.finish_session_turn(
                     rec.session_id,
+                    task_id=rec.id,
                     role="system",
                     content=f"[{final_status}] {final_error or ''}".strip(),
-                    task_id=rec.id,
+                    provider_session_id=captured_psid,
                 )
+
+            snapshot = {
+                "id": rec.id,
+                "session_id": rec.session_id,
+                "provider": rec.provider,
+                "project_dir": rec.project_dir,
+                "project_name": rec.project_name,
+                "prompt_preview": rec.prompt_preview,
+                "mode": rec.mode,
+                "model": rec.model,
+                "effort": rec.effort,
+                "service_destination": rec.service_destination,
+                "status": final_status,
+                "phase": final_status,
+                "last_activity": final_status,
+                "created_at": rec.created_at,
+                "finished_at": finished_ts,
+                "elapsed_ms": final_elapsed,
+                "events_count": rec.events_count,
+                "answer": final_answer,
+                "error": final_error,
+                "usage": final_usage,
+                "activities": rec.activities[-15:],
+            }
             self.store.save_task_snapshot(snapshot)
 
             with self._cond:
+                rec.provider_session_id = captured_psid
+                rec.status = final_status
+                rec.phase = final_status
+                rec.last_activity = final_status
+                rec.answer = final_answer
+                rec.error = final_error
+                rec.usage = final_usage
+                rec.finished_at = finished_ts
+                rec.handle = None
                 rec.ended_at = time.monotonic()
                 rec.changed_at = rec.ended_at
                 self._cond.notify_all()
         except Exception as exc:
             err = sanitize_diagnostic(str(exc), self.project_dir)
             with self._cond:
-                rec.status = "cancelled" if handle.cancel_event.is_set() else "failed"
-                rec.phase = rec.status
-                rec.last_activity = rec.status
-                rec.error = "Task cancelled by user." if rec.status == "cancelled" else err
-                rec.finished_at = utc_now()
-                rec.handle = None
-                snapshot = self._persistable_snapshot(rec)
-                final_status = rec.status
-                final_error = rec.error
-            self.store.append_session_turn(
+                was_cancelled = handle.cancel_event.is_set() or rec.status == "cancelling"
+                captured_psid = str(rec.provider_session_id or req.provider_session_id or "").strip() or None
+            final_status = "cancelled" if was_cancelled else "failed"
+            final_error = "Task cancelled by user." if final_status == "cancelled" else err
+            finished_ts = utc_now()
+            final_elapsed = rec.elapsed_ms()
+            self.store.finish_session_turn(
                 rec.session_id,
+                task_id=rec.id,
                 role="system",
                 content=f"[{final_status}] {final_error}",
-                task_id=rec.id,
+                provider_session_id=captured_psid,
             )
+            snapshot = {
+                "id": rec.id,
+                "session_id": rec.session_id,
+                "provider": rec.provider,
+                "project_dir": rec.project_dir,
+                "project_name": rec.project_name,
+                "prompt_preview": rec.prompt_preview,
+                "mode": rec.mode,
+                "model": rec.model,
+                "effort": rec.effort,
+                "service_destination": rec.service_destination,
+                "status": final_status,
+                "phase": final_status,
+                "last_activity": final_status,
+                "created_at": rec.created_at,
+                "finished_at": finished_ts,
+                "elapsed_ms": final_elapsed,
+                "events_count": rec.events_count,
+                "answer": None,
+                "error": final_error,
+                "usage": None,
+                "activities": rec.activities[-15:],
+            }
             self.store.save_task_snapshot(snapshot)
             with self._cond:
+                rec.provider_session_id = captured_psid
+                rec.status = final_status
+                rec.phase = final_status
+                rec.last_activity = final_status
+                rec.error = final_error
+                rec.finished_at = finished_ts
+                rec.handle = None
                 rec.ended_at = time.monotonic()
                 rec.changed_at = rec.ended_at
                 self._cond.notify_all()
@@ -691,6 +763,27 @@ class TaskRunner:
         with self._cond:
             return self._format_task_for_caller(rec, include_next_check=False)
 
+    def _session_state_fields(
+        self,
+        sess: dict[str, Any],
+        active_by_session: dict[str, str],
+    ) -> dict[str, Any]:
+        sid = str(sess.get("id") or "")
+        active_tid = active_by_session.get(sid)
+        if not active_tid:
+            stored_tid = sess.get("active_task_id")
+            stored_pid = sess.get("active_pid")
+            if isinstance(stored_tid, str) and stored_tid and stored_pid != os.getpid() and is_pid_alive(stored_pid):
+                active_tid = stored_tid
+        has_active = bool(active_tid)
+        has_psid = bool(str(sess.get("provider_session_id") or "").strip())
+        return {
+            "active_task_id": active_tid,
+            "has_active_turn": has_active,
+            "has_provider_session": has_psid,
+            "resumable": has_psid and not has_active,
+        }
+
     # ---- History & Dashboard ----
     def get_session_history(
         self,
@@ -698,6 +791,12 @@ class TaskRunner:
         provider: str | None = None,
         limit: int = 20,
     ) -> dict[str, Any]:
+        with self._lock:
+            active_by_session = {
+                t.session_id: t.id
+                for t in self._tasks.values()
+                if t.ended_at is None and t.session_id and (not self.project_dir or t.project_dir == self.project_dir)
+            }
         if session_id:
             sid = validate_identifier(session_id, "session_id")
             sess = self.store.get_session(sid)
@@ -717,6 +816,7 @@ class TaskRunner:
                     "created_at": sess.get("created_at"),
                     "updated_at": sess.get("updated_at"),
                     "turn_count": len(turns),
+                    **self._session_state_fields(sess, active_by_session),
                 },
                 "turns": turns[-safe_limit:],
             }
@@ -735,6 +835,7 @@ class TaskRunner:
                 "mode": s.get("mode"),
                 "turn_count": len(s.get("turns") or []),
                 "updated_at": s.get("updated_at"),
+                **self._session_state_fields(s, active_by_session),
             }
             for s in sessions
         ]
@@ -747,6 +848,11 @@ class TaskRunner:
         safe_policy["proxy"] = mask_proxy_config(policy.get("proxy"))
 
         with self._lock:
+            active_by_session = {
+                t.session_id: t.id
+                for t in self._tasks.values()
+                if t.ended_at is None and t.session_id and (not self.project_dir or t.project_dir == self.project_dir)
+            }
             tasks_list = sorted(
                 (t for t in self._tasks.values() if not self.project_dir or t.project_dir == self.project_dir),
                 key=lambda t: (t.ended_at is not None, -t.started_at),
@@ -796,6 +902,7 @@ class TaskRunner:
                     "mode": s.get("mode"),
                     "updated_at": s.get("updated_at"),
                     "turn_count": len(s.get("turns") or []),
+                    **self._session_state_fields(s, active_by_session),
                 }
                 for s in sessions
             ],
@@ -813,6 +920,15 @@ class TaskRunner:
             return {"ok": True, "policy": safe_policy}
         if action == "delete_session":
             sid = validate_identifier(str(payload.get("session_id") or ""), "session_id")
+            with self._lock:
+                has_running = any(
+                    t.session_id == sid
+                    and t.ended_at is None
+                    and (not self.project_dir or t.project_dir == self.project_dir)
+                    for t in self._tasks.values()
+                )
+            if has_running:
+                raise RuntimeError("Cancel the running turn in this session before deleting it.")
             sess = self.store.get_session(sid)
             if not sess or (self.project_dir and sess.get("project_dir") != self.project_dir):
                 return {"ok": False, "session_id": sid}

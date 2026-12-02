@@ -52,6 +52,42 @@ def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
 
 
+def is_pid_alive(pid: Any) -> bool:
+    """Safely check whether a local OS process ID is still running without signaling it."""
+    if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
+        return False
+    if pid == os.getpid():
+        return True
+    if os.name == "nt":
+        try:
+            import ctypes
+
+            kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+            PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+            STILL_ACTIVE = 259
+            handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+            if not handle:
+                return False
+            try:
+                exit_code = ctypes.c_ulong(0)
+                if not kernel32.GetExitCodeProcess(ctypes.c_void_p(handle), ctypes.byref(exit_code)):
+                    return False
+                return int(exit_code.value) == STILL_ACTIVE
+            finally:
+                kernel32.CloseHandle(ctypes.c_void_p(handle))
+        except Exception:
+            return False
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+
+
 def default_state_dir() -> Path:
     override = os.environ.get("AI_BRIDGE_STATE_DIR", "").strip()
     if override:
@@ -470,6 +506,164 @@ class StateStore:
                 sess["provider_session_id"] = provider_session_id
                 sess["updated_at"] = utc_now()
                 data[session_id] = sess
+                self._save_sessions_map(data)
+
+    def create_session_turn(
+        self,
+        session_id: str,
+        provider_id: str,
+        project_name: str,
+        title: str,
+        model: str | None,
+        effort: str | None,
+        mode: str,
+        task_id: str,
+        user_prompt: str,
+        meta: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Atomically create a new session marked with an active turn and its initial user message."""
+        now = utc_now()
+        with self._project_lock():
+            data = self._load_sessions_map()
+            session: dict[str, Any] = {
+                "id": session_id,
+                "provider": provider_id,
+                "provider_session_id": None,
+                "active_task_id": task_id,
+                "active_pid": os.getpid(),
+                "project_dir": self.project_dir,
+                "project_name": project_name,
+                "title": title,
+                "model": model,
+                "effort": effort,
+                "mode": mode,
+                "created_at": now,
+                "updated_at": now,
+                "turns": [
+                    {
+                        "role": "user",
+                        "content": user_prompt,
+                        "task_id": task_id,
+                        "at": now,
+                        **({"meta": meta} if meta else {}),
+                    }
+                ],
+            }
+            data[session_id] = session
+            self._save_sessions_map(data)
+            return session
+
+    def begin_followup_turn(
+        self,
+        session_id: str,
+        provider_id: str,
+        task_id: str,
+        user_prompt: str,
+        meta: dict[str, Any] | None = None,
+    ) -> str:
+        """
+        Atomically validate and claim a follow-up turn on an existing session:
+        - Rejects if another turn in the same session is still running.
+        - Rejects if the session has not established a resumable native `provider_session_id`.
+        Returns the verified native `provider_session_id`.
+        """
+        with self._project_lock():
+            data = self._load_sessions_map()
+            sess = data.get(session_id)
+            if not sess or (self.project_dir and sess.get("project_dir") != self.project_dir):
+                raise ValueError(f"Unknown session_id '{session_id}' in the active project.")
+            if sess.get("provider") != provider_id:
+                raise ValueError(
+                    f"Session '{session_id}' belongs to provider '{sess.get('provider')}', not '{provider_id}'."
+                )
+
+            active_tid = sess.get("active_task_id")
+            active_pid = sess.get("active_pid")
+            if isinstance(active_tid, str) and active_tid and is_pid_alive(active_pid):
+                raise RuntimeError(
+                    f"Session '{session_id}' already has a turn in progress (task_id '{active_tid}'). "
+                    f"Wait for task '{active_tid}' to finish via ai_task_status or cancel it before retrying."
+                )
+
+            provider_session_id = str(sess.get("provider_session_id") or "").strip()
+            if not provider_session_id:
+                raise RuntimeError(
+                    f"Session '{session_id}' cannot be resumed because its previous turn did not establish "
+                    "a native CLI conversation ID (it may have failed or been cancelled early). "
+                    "Start a new task without session_id instead."
+                )
+
+            now = utc_now()
+            turns = list(sess.get("turns") or [])
+            turns.append(
+                {
+                    "role": "user",
+                    "content": user_prompt,
+                    "task_id": task_id,
+                    "at": now,
+                    **({"meta": meta} if meta else {}),
+                }
+            )
+            sess["turns"] = turns[-MAX_TURNS_PER_SESSION:]
+            sess["active_task_id"] = task_id
+            sess["active_pid"] = os.getpid()
+            sess["mode"] = (meta or {}).get("mode") or sess.get("mode")
+            sess["updated_at"] = now
+            data[session_id] = sess
+            self._save_sessions_map(data)
+            return provider_session_id
+
+    def finish_session_turn(
+        self,
+        session_id: str,
+        task_id: str,
+        role: str,
+        content: str,
+        provider_session_id: str | None = None,
+        meta: dict[str, Any] | None = None,
+    ) -> dict[str, Any] | None:
+        """Atomically persist native `provider_session_id`, append final turn output, and release active turn lock."""
+        with self._project_lock():
+            data = self._load_sessions_map()
+            sess = data.get(session_id)
+            if not sess:
+                return None
+            clean_psid = str(provider_session_id or "").strip()
+            if clean_psid:
+                sess["provider_session_id"] = clean_psid
+            if sess.get("active_task_id") in (None, task_id):
+                sess["active_task_id"] = None
+                sess.pop("active_pid", None)
+            now = utc_now()
+            turns = list(sess.get("turns") or [])
+            turns.append(
+                {
+                    "role": role,
+                    "content": content,
+                    "task_id": task_id,
+                    "at": now,
+                    **({"meta": meta} if meta else {}),
+                }
+            )
+            sess["turns"] = turns[-MAX_TURNS_PER_SESSION:]
+            sess["updated_at"] = now
+            data[session_id] = sess
+            self._save_sessions_map(data)
+            return sess
+
+    def cleanup_stale_session_locks(self) -> None:
+        """Clear leftover `active_task_id` entries written by processes that are no longer alive."""
+        with self._project_lock():
+            data = self._load_sessions_map()
+            dirty = False
+            for sess in data.values():
+                active_tid = sess.get("active_task_id")
+                active_pid = sess.get("active_pid")
+                if active_tid and not is_pid_alive(active_pid):
+                    sess["active_task_id"] = None
+                    sess.pop("active_pid", None)
+                    dirty = True
+            if dirty:
                 self._save_sessions_map(data)
 
     def list_sessions(

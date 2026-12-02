@@ -308,7 +308,8 @@ class GrokProvider(AIProvider):
 
         session_uuid = req.provider_session_id or str(uuid.uuid4())
         is_resume = bool(req.provider_session_id)
-        handle.set_provider_session_id(session_uuid)
+        if is_resume:
+            handle.set_provider_session_id(session_uuid)
 
         temp_prompt_file: Path | None = None
         try:
@@ -324,7 +325,7 @@ class GrokProvider(AIProvider):
                 )
 
             state: dict[str, Any] = {
-                "session_id": session_uuid,
+                "session_id": req.provider_session_id,
                 "delta_chunks": [],
                 "final_answer": "",
                 "plain_lines": [],
@@ -431,9 +432,11 @@ class GrokProvider(AIProvider):
                 usage=state["usage"],
             )
 
+        final_psid = state["session_id"] or session_uuid
+        handle.set_provider_session_id(final_psid)
         return TurnResult(
             ok=True,
             answer=answer or "(No text reply produced.)",
-            provider_session_id=state["session_id"],
+            provider_session_id=final_psid,
             usage=state["usage"],
         )

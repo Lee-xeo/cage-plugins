@@ -995,6 +995,172 @@ class RunnerIsolationAndProtocolTests(unittest.TestCase):
             finally:
                 runner2.shutdown(wait_workers=True)
 
+    def test_multiturn_delayed_native_session_id_blocks_early_followup_and_resumes_same_conversation(self) -> None:
+        """
+        Regression test: with a real subprocess mock Codex CLI that delays emitting its native
+        `thread_id`, verify that:
+        1) An immediate follow-up while Turn 1 is still running (before native `thread_id` exists)
+           is explicitly rejected across MCP/runner, and sidebar dashboard/session state reflects
+           `has_active_turn=True, resumable=False` without spawning a second CLI conversation.
+        2) Once Turn 1 finishes, `resumable=True` and the follow-up turn passes `exec resume <native_id>`
+           to resume the exact same conversation with full prior context.
+        3) A session whose first turn failed before emitting any native `thread_id` stays
+           `resumable=False` and refuses `session_id` continuation instead of silently splitting.
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            proj = root / "repo"
+            proj.mkdir()
+            threads_db = root / "mock_threads.json"
+            invocations_log = root / "invocations.jsonl"
+            mock_codex_py = root / "mock_codex.py"
+            mock_codex_py.write_text(
+                "import json, pathlib, sys, time\n"
+                f"db_path = pathlib.Path({str(threads_db)!r})\n"
+                f"log_path = pathlib.Path({str(invocations_log)!r})\n"
+                "args = sys.argv[1:]\n"
+                "if '--version' in args:\n"
+                "    print('codex-cli 0.171.0')\n"
+                "    raise SystemExit(0)\n"
+                "if args[:2] == ['login', 'status']:\n"
+                "    print('Logged in using ChatGPT')\n"
+                "    raise SystemExit(0)\n"
+                "prompt = sys.stdin.read().strip()\n"
+                "is_resume = len(args) >= 2 and args[0] == 'exec' and args[1] == 'resume'\n"
+                "with log_path.open('a', encoding='utf-8') as lf:\n"
+                "    lf.write(json.dumps({'args': args, 'prompt': prompt, 'is_resume': is_resume}) + '\\n')\n"
+                "if prompt == 'FAIL_BEFORE_THREAD_ID':\n"
+                "    sys.stderr.write('simulated early failure\\n')\n"
+                "    raise SystemExit(2)\n"
+                "db = json.loads(db_path.read_text(encoding='utf-8')) if db_path.exists() else {}\n"
+                "if not is_resume:\n"
+                "    print(json.dumps({'type': 'turn.started'}), flush=True)\n"
+                "    time.sleep(0.35)\n"
+                "    native_id = f'native-thread-{len(db) + 1}'\n"
+                "    db[native_id] = [prompt]\n"
+                "    db_path.write_text(json.dumps(db), encoding='utf-8')\n"
+                "    print(json.dumps({'type': 'thread.started', 'thread_id': native_id}), flush=True)\n"
+                "    print(json.dumps({'type': 'item.completed', 'item': {'type': 'agent_message', 'text': f'turn1:{native_id}:{prompt}'}}), flush=True)\n"
+                "    print(json.dumps({'type': 'turn.completed', 'usage': {'total_tokens': 11}}), flush=True)\n"
+                "else:\n"
+                "    native_id = args[-2]\n"
+                "    if native_id not in db:\n"
+                "        sys.stderr.write(f'unknown thread {native_id}\\n')\n"
+                "        raise SystemExit(3)\n"
+                "    db[native_id].append(prompt)\n"
+                "    db_path.write_text(json.dumps(db), encoding='utf-8')\n"
+                "    joined = '|'.join(db[native_id])\n"
+                "    print(json.dumps({'type': 'thread.started', 'thread_id': native_id}), flush=True)\n"
+                "    print(json.dumps({'type': 'item.completed', 'item': {'type': 'agent_message', 'text': f'resumed:{native_id}:{joined}'}}), flush=True)\n"
+                "    print(json.dumps({'type': 'turn.completed', 'usage': {'total_tokens': 22}}), flush=True)\n",
+                encoding="utf-8",
+            )
+
+            class DelayedMockCodexProvider(CodexProvider):
+                def _resolve_cmd(self, bin_override=None, project_dir=""):
+                    return [sys.executable, str(mock_codex_py)]
+
+            store = StateStore(root / "state", str(proj))
+            runner = TaskRunner(str(proj), store, {"codex": DelayedMockCodexProvider()})
+            try:
+                # 1) Start Turn 1 via MCP dispatch_tool; plugin session_id returns immediately
+                # while mock CLI is still sleeping BEFORE emitting its native thread_id.
+                t1 = server.dispatch_tool(
+                    runner,
+                    "ai_run_task",
+                    {"provider": "codex", "prompt": "First question"},
+                )
+                sid = t1["session_id"]
+
+                # Sidebar state while Turn 1 is still running: busy & not yet resumable
+                dash_running = server.dispatch_tool(runner, "ai_dashboard_state", {})
+                sess_running = next(s for s in dash_running["sessions"] if s["id"] == sid)
+                self.assertTrue(sess_running["has_active_turn"])
+                self.assertEqual(sess_running["active_task_id"], t1["task_id"])
+                self.assertFalse(sess_running["has_provider_session"])
+                self.assertFalse(sess_running["resumable"])
+
+                # Immediate follow-up while Turn 1 is still running must be rejected clearly
+                with self.assertRaisesRegex(RuntimeError, "already has a turn in progress"):
+                    server.dispatch_tool(
+                        runner,
+                        "ai_run_task",
+                        {"provider": "codex", "session_id": sid, "prompt": "Too early follow-up"},
+                    )
+
+                # 2) Wait for Turn 1 completion, then confirm sidebar state flips to resumable
+                done1 = server.dispatch_tool(
+                    runner,
+                    "ai_task_status",
+                    {"task_id": t1["task_id"], "wait_seconds": 10},
+                )
+                self.assertEqual(done1["status"], "completed")
+                self.assertEqual(done1["answer"], "turn1:native-thread-1:First question")
+
+                dash_ready = server.dispatch_tool(runner, "ai_dashboard_state", {})
+                sess_ready = next(s for s in dash_ready["sessions"] if s["id"] == sid)
+                self.assertFalse(sess_ready["has_active_turn"])
+                self.assertIsNone(sess_ready["active_task_id"])
+                self.assertTrue(sess_ready["has_provider_session"])
+                self.assertTrue(sess_ready["resumable"])
+
+                # 3) Follow-up after Turn 1 finishes resumes the exact same native conversation
+                t2 = server.dispatch_tool(
+                    runner,
+                    "ai_run_task",
+                    {"provider": "codex", "session_id": sid, "prompt": "Second question"},
+                )
+                done2 = server.dispatch_tool(
+                    runner,
+                    "ai_task_status",
+                    {"task_id": t2["task_id"], "wait_seconds": 10},
+                )
+                self.assertEqual(done2["status"], "completed")
+                self.assertEqual(done2["answer"], "resumed:native-thread-1:First question|Second question")
+
+                # Confirm CLI was invoked exactly twice: initial exec + exec resume native-thread-1
+                calls = [
+                    json.loads(line)
+                    for line in invocations_log.read_text(encoding="utf-8").splitlines()
+                    if line.strip()
+                ]
+                self.assertEqual(len(calls), 2)
+                self.assertFalse(calls[0]["is_resume"])
+                self.assertTrue(calls[1]["is_resume"])
+                self.assertEqual(calls[1]["args"][-2], "native-thread-1")
+
+                hist = server.dispatch_tool(runner, "ai_session_history", {"session_id": sid})
+                self.assertEqual([x["role"] for x in hist["turns"]], ["user", "assistant", "user", "assistant"])
+                self.assertTrue(hist["session"]["resumable"])
+
+                # 4) Early failure before native thread_id is emitted marks session non-resumable
+                t_fail = server.dispatch_tool(
+                    runner,
+                    "ai_run_task",
+                    {"provider": "codex", "prompt": "FAIL_BEFORE_THREAD_ID"},
+                )
+                done_fail = server.dispatch_tool(
+                    runner,
+                    "ai_task_status",
+                    {"task_id": t_fail["task_id"], "wait_seconds": 10},
+                )
+                self.assertEqual(done_fail["status"], "failed")
+                hist_fail = server.dispatch_tool(
+                    runner,
+                    "ai_session_history",
+                    {"session_id": t_fail["session_id"]},
+                )
+                self.assertFalse(hist_fail["session"]["has_provider_session"])
+                self.assertFalse(hist_fail["session"]["resumable"])
+                with self.assertRaisesRegex(RuntimeError, "did not establish a native CLI conversation ID"):
+                    server.dispatch_tool(
+                        runner,
+                        "ai_run_task",
+                        {"provider": "codex", "session_id": t_fail["session_id"], "prompt": "Follow up on failed"},
+                    )
+            finally:
+                runner.shutdown(wait_workers=True)
+
     def test_multiprocess_concurrent_store_stress(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             state_dir = Path(tmp) / "shared-state"

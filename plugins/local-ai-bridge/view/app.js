@@ -99,6 +99,12 @@ const I18N = {
     discBoundaryRw: "Workspace-write: allows editing files in the active project (shell/MCP restricted where supported).",
     discBoundaryFull: "HIGH RISK Full Access: auto-approves arbitrary host shell commands, file writes, network, and plugins/browser control.",
     fullLockedHint: "Full-access is kept separate from read-only review; unlock it under High-Risk Override in Policy & Paths if needed.",
+    sessionRunningBadge: "Running",
+    viewRunningTurn: "View Running Turn",
+    followupBusyPlaceholder: "Current turn is still running — wait for it to finish before sending a follow-up...",
+    followupBusyHint: "A turn is still running in this session; wait for completion or cancel it before retrying.",
+    followupUnresumablePlaceholder: "Previous turn ended before a resumable CLI session ID was created — start a new task instead.",
+    followupUnresumableHint: "No native CLI conversation ID is available to resume this session.",
   },
   zh: {
     title: "本地 AI 协作桥",
@@ -173,6 +179,12 @@ const I18N = {
     discBoundaryRw: "允许改写模式：可修改当前共享项目目录中的文件（仍尽量禁用终端执行与 MCP）。",
     discBoundaryFull: "高风险完全权限：将自动批准本机任意命令、文件写入、网络与浏览器/MCP 插件调用。",
     fullLockedHint: "完全权限与普通只读审查分离；如确需开启，请在「策略与路径」底部的高风险覆盖区独立解锁。",
+    sessionRunningBadge: "运行中",
+    viewRunningTurn: "查看运行中轮次",
+    followupBusyPlaceholder: "当前会话上一轮仍在运行，请等待本轮完成后再继续追问...",
+    followupBusyHint: "同一会话上一轮仍在运行中，请等待完成或取消后再重试追问。",
+    followupUnresumablePlaceholder: "上一轮结束前未生成可恢复的原生 CLI 会话 ID，请点击右上角新建任务。",
+    followupUnresumableHint: "当前会话缺少原生 CLI 会话 ID，无法继续恢复对话。",
   },
 };
 
@@ -428,7 +440,13 @@ function renderList() {
       const btn = el("button", `list-item${state.selectedKind === "session" && state.selectedId === s.id ? " selected" : ""}`);
       btn.type = "button";
       const top = el("div", "item-top");
-      top.appendChild(el("span", `tag ${s.provider}`, providerLabel(s.provider)));
+      const leftGrp = el("span", "");
+      leftGrp.appendChild(el("span", `tag ${s.provider}`, providerLabel(s.provider)));
+      if (s.has_active_turn) {
+        leftGrp.appendChild(document.createTextNode(" "));
+        leftGrp.appendChild(el("span", "tag running", t("sessionRunningBadge")));
+      }
+      top.appendChild(leftGrp);
       top.appendChild(el("span", "tag ro", `${s.turn_count || 0} turns`));
       btn.appendChild(top);
       btn.appendChild(el("div", "item-title", s.title || s.id));
@@ -581,6 +599,9 @@ function renderDetail() {
   const badges = $("detail-badges");
   badges.textContent = "";
   badges.appendChild(el("span", `tag ${sess.provider}`, providerLabel(sess.provider)));
+  if (sess.has_active_turn) {
+    badges.appendChild(el("span", "tag running", t("sessionRunningBadge")));
+  }
   badges.appendChild(el("span", "tag ro", `${sess.turn_count || 0} turns`));
   if (sess.model) badges.appendChild(el("span", "tag ro", sess.model));
 
@@ -590,8 +611,15 @@ function renderDetail() {
 
   const actions = $("detail-actions");
   actions.textContent = "";
+  if (sess.active_task_id) {
+    const viewRunBtn = el("button", "btn sm", t("viewRunningTurn"));
+    viewRunBtn.type = "button";
+    viewRunBtn.addEventListener("click", () => selectTask(sess.active_task_id));
+    actions.appendChild(viewRunBtn);
+  }
   const delBtn = el("button", "btn sm danger", t("deleteSession"));
   delBtn.type = "button";
+  delBtn.disabled = Boolean(sess.has_active_turn);
   delBtn.addEventListener("click", () => deleteSession(sess.id));
   actions.appendChild(delBtn);
 
@@ -609,9 +637,39 @@ function renderDetail() {
   updateFollowupBox(sess.provider, sess.id);
 }
 
+function getSessionFollowupGuard(sessionId) {
+  const tasks = state.dashboard?.tasks || [];
+  const activeTask = tasks.find(
+    (x) => x.session_id === sessionId && (x.status === "running" || x.status === "queued" || x.status === "cancelling")
+  );
+  const sessSummary = (state.dashboard?.sessions || []).find((s) => s.id === sessionId);
+  const sessDetail = state.sessionDetail?.session?.id === sessionId ? state.sessionDetail.session : null;
+  const activeTaskId = activeTask?.id || sessSummary?.active_task_id || sessDetail?.active_task_id || null;
+  const hasActiveTurn = Boolean(activeTask || sessSummary?.has_active_turn || sessDetail?.has_active_turn);
+  const knownHasNative = sessSummary !== undefined
+    ? Boolean(sessSummary.has_provider_session)
+    : (sessDetail !== undefined && sessDetail !== null ? Boolean(sessDetail.has_provider_session) : false);
+  return {
+    hasActiveTurn,
+    activeTaskId,
+    canResume: !hasActiveTurn && knownHasNative,
+  };
+}
+
 function updateFollowupHint() {
   const form = $("followup-form");
   if (!form || form.classList.contains("hidden")) return;
+  const sessionId = form.dataset.sessionId || "";
+  const guard = getSessionFollowupGuard(sessionId);
+  if (guard.hasActiveTurn) {
+    const suffix = guard.activeTaskId ? ` (Task ${guard.activeTaskId.slice(0, 8)})` : "";
+    $("followup-hint").textContent = `${t("followupBusyHint")}${suffix}`;
+    return;
+  }
+  if (!guard.canResume) {
+    $("followup-hint").textContent = t("followupUnresumableHint");
+    return;
+  }
   const pid = form.dataset.provider || "";
   const prov = (state.dashboard?.providers || []).find((p) => p.id === pid);
   const canFull = Boolean(prov?.allow_full_access);
@@ -633,7 +691,22 @@ function updateFollowupBox(providerId, sessionId) {
   const prov = (state.dashboard?.providers || []).find((p) => p.id === providerId);
   const canWrite = Boolean(prov?.allow_write);
   const canFull = Boolean(prov?.allow_full_access);
+  const guard = getSessionFollowupGuard(sessionId);
+  const inputEl = $("followup-input");
+  const sendBtn = $("btn-send-followup");
   const modeSel = $("followup-mode");
+
+  inputEl.disabled = !guard.canResume;
+  sendBtn.disabled = !guard.canResume;
+  modeSel.disabled = !guard.canResume;
+  if (guard.hasActiveTurn) {
+    inputEl.placeholder = t("followupBusyPlaceholder");
+  } else if (!guard.canResume) {
+    inputEl.placeholder = t("followupUnresumablePlaceholder");
+  } else {
+    inputEl.placeholder = t("followupPlaceholder");
+  }
+
   modeSel.options[1].disabled = !canWrite;
   modeSel.options[2].disabled = !canFull;
   if (!canFull && modeSel.value === "full-access") {
@@ -648,6 +721,13 @@ function updateFollowupBox(providerId, sessionId) {
 async function refreshDashboard(forceRefresh = false) {
   try {
     state.dashboard = await callTool("ai_dashboard_state", forceRefresh ? { refresh: true } : {});
+    if (state.selectedKind === "session" && state.selectedId) {
+      try {
+        state.sessionDetail = await callTool("ai_session_history", { session_id: state.selectedId, limit: 40 });
+      } catch {
+        /* session may have been deleted */
+      }
+    }
     if (!state.selectedId && state.dashboard.tasks?.length) {
       state.selectedKind = "task";
       state.selectedId = state.dashboard.tasks[0].id;
@@ -1155,6 +1235,15 @@ $("new-prompt").addEventListener("keydown", (e) => {
 
 async function handleSendFollowup() {
   const form = $("followup-form");
+  const guard = getSessionFollowupGuard(form.dataset.sessionId || "");
+  if (guard.hasActiveTurn) {
+    await notify(t("followupBusyHint"), "error");
+    return;
+  }
+  if (!guard.canResume) {
+    await notify(t("followupUnresumableHint"), "error");
+    return;
+  }
   const prompt = $("followup-input").value.trim();
   if (!prompt) return;
   if (form.dataset.provider === "antigravity") {

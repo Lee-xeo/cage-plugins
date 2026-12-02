@@ -58,7 +58,7 @@
           },
           "session_id": {
             "type": "string",
-            "description": "Optional existing session_id to continue a multi-turn conversation with the same provider."
+            "description": "Optional existing session_id to continue a multi-turn conversation with the same provider. Only one turn may run at a time per session_id: wait for the previous turn to finish via ai_task_status (so its native CLI conversation ID is recorded) before sending a follow-up."
           },
           "model": {
             "type": "string",

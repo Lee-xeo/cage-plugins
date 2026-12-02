@@ -409,11 +409,15 @@ class CodexProvider(AIProvider):
             except json.JSONDecodeError:
                 return
             ev_type = ev.get("type")
+            tid = (
+                ev.get("thread_id")
+                or ev.get("session_id")
+                or (ev.get("thread", {}).get("id") if isinstance(ev.get("thread"), dict) else None)
+            )
+            if isinstance(tid, str) and tid:
+                state["thread_id"] = tid
+                handle.set_provider_session_id(tid)
             if ev_type == "thread.started":
-                tid = ev.get("thread_id")
-                if isinstance(tid, str) and tid:
-                    state["thread_id"] = tid
-                    handle.set_provider_session_id(tid)
                 handle.emit_activity("thread_started", "session_ready")
             elif ev_type == "turn.started":
                 handle.emit_activity("turn_started", "thinking")

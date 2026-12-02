@@ -255,6 +255,15 @@ def terminate_process_tree(proc: subprocess.Popen[Any]) -> None:
         pass
 
 
+def _close_proc_pipes(proc: subprocess.Popen[Any]) -> None:
+    for stream in (proc.stdin, proc.stdout, proc.stderr):
+        if stream is not None:
+            try:
+                stream.close()
+            except Exception:
+                pass
+
+
 def run_quick_command(
     argv: list[str],
     timeout: float = 8.0,
@@ -271,6 +280,8 @@ def run_quick_command(
     except Exception as exc:
         terminate_process_tree(proc)
         return -1, "", str(exc)
+    finally:
+        _close_proc_pipes(proc)
 
 
 def stream_process_lines(
@@ -357,5 +368,7 @@ def stream_process_lines(
     except subprocess.TimeoutExpired:
         terminate_process_tree(proc)
         code = -1
+    t_out.join(timeout=1.0)
     t_err.join(timeout=1.0)
+    _close_proc_pipes(proc)
     return code, stderr_tail, timed_out

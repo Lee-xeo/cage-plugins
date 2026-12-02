@@ -55,7 +55,7 @@ Antigravity 后端**默认关闭**（`enabled: false`, `risk_acknowledged: false
 | --- | --- | --- |
 | `ai_list_providers` | 模型 + 看板 | 返回各 CLI 可用性、版本、登录账号摘要、目标服务、实际只读边界与权限档位（不暴露宿主机绝对路径） |
 | `ai_list_models` | 模型 + 看板 | 查询指定 AI 的可选模型与推理强度（缓存 60 秒） |
-| `ai_run_task` | 模型 + 看板 | 发起新任务或基于 `session_id` 续聊，立即返回 `task_id` 与 `session_id` |
+| `ai_run_task` | 模型 + 看板 | 发起新任务或基于已完成上一轮的 `session_id` 续聊（同一会话严格单轮互斥，上一轮运行中时会提示等待完成后重试，确保原生 CLI 会话上下文不断裂），立即返回 `task_id` 与 `session_id` |
 | `ai_task_status` | 模型 + 看板 | 查询进度或等待变化（最长 25 秒），返回流式预览、`nextCheck` 或分页后的最终回复 |
 | `ai_task_cancel` | 模型 + 看板 | 取消当前项目的运行中任务并终止完整进程树 |
 | `ai_session_history` | 模型 + 看板 | 列出当前项目会话或查看指定会话的多轮记录 |
