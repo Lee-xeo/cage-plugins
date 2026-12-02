@@ -520,6 +520,7 @@ class StateStore:
         task_id: str,
         user_prompt: str,
         meta: dict[str, Any] | None = None,
+        runner_id: str = "",
     ) -> dict[str, Any]:
         """Atomically create a new session marked with an active turn and its initial user message."""
         now = utc_now()
@@ -531,6 +532,7 @@ class StateStore:
                 "provider_session_id": None,
                 "active_task_id": task_id,
                 "active_pid": os.getpid(),
+                "active_runner_id": runner_id,
                 "project_dir": self.project_dir,
                 "project_name": project_name,
                 "title": title,
@@ -560,6 +562,7 @@ class StateStore:
         task_id: str,
         user_prompt: str,
         meta: dict[str, Any] | None = None,
+        runner_id: str = "",
     ) -> str:
         """
         Atomically validate and claim a follow-up turn on an existing session:
@@ -607,6 +610,7 @@ class StateStore:
             sess["turns"] = turns[-MAX_TURNS_PER_SESSION:]
             sess["active_task_id"] = task_id
             sess["active_pid"] = os.getpid()
+            sess["active_runner_id"] = runner_id
             sess["mode"] = (meta or {}).get("mode") or sess.get("mode")
             sess["updated_at"] = now
             data[session_id] = sess
@@ -634,6 +638,7 @@ class StateStore:
             if sess.get("active_task_id") in (None, task_id):
                 sess["active_task_id"] = None
                 sess.pop("active_pid", None)
+                sess.pop("active_runner_id", None)
             now = utc_now()
             turns = list(sess.get("turns") or [])
             turns.append(
@@ -662,6 +667,7 @@ class StateStore:
                 if active_tid and not is_pid_alive(active_pid):
                     sess["active_task_id"] = None
                     sess.pop("active_pid", None)
+                    sess.pop("active_runner_id", None)
                     dirty = True
             if dirty:
                 self._save_sessions_map(data)
@@ -681,8 +687,13 @@ class StateStore:
     def delete_session(self, session_id: str) -> bool:
         with self._project_lock():
             data = self._load_sessions_map()
-            if session_id not in data:
+            sess = data.get(session_id)
+            if not sess:
                 return False
+            active_tid = sess.get("active_task_id")
+            active_pid = sess.get("active_pid")
+            if isinstance(active_tid, str) and active_tid and is_pid_alive(active_pid):
+                raise RuntimeError("Cancel the running turn in this session before deleting it.")
             del data[session_id]
             self._save_sessions_map(data)
             return True

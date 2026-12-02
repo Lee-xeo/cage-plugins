@@ -2023,8 +2023,8 @@
       "runtime": "python3",
       "icon": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/plugins/local-ai-bridge/icon.svg",
       "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/local-ai-bridge-0.1.0.tar.gz",
-      "sha256": "3661453c1bf688451b72f97e196a2d6ec77302b9bd61283765b7c4b97de2d076",
-      "bytes": 86541
+      "sha256": "678d8c7492837da8f3429470463b45315ea9200db41d06fa418a6eb12bb63caf",
+      "bytes": 87885
     },
     {
       "name": "local-preview",

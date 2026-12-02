@@ -1267,7 +1267,8 @@ async function handleSendFollowup() {
   } catch (err) {
     await notify(err.message, "error");
   } finally {
-    btn.disabled = false;
+    const latestGuard = getSessionFollowupGuard(form.dataset.sessionId || "");
+    btn.disabled = !latestGuard.canResume;
   }
 }
 

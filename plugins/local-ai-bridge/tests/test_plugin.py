@@ -1161,6 +1161,114 @@ class RunnerIsolationAndProtocolTests(unittest.TestCase):
             finally:
                 runner.shutdown(wait_workers=True)
 
+    def test_cross_process_session_lock_stale_recovery_same_pid_runners_and_snapshot_fault(self) -> None:
+        """
+        Regression test covering:
+        1) Cross-process active session lock visibility in `dashboard_state`, `get_session_history`,
+           `start_task`, and `delete_session` (verifying `os.getpid()` works without NameError).
+        2) Stale `active_task_id` recovery after the sibling process exits/crashes.
+        3) Multiple `TaskRunner` instances sharing the same PID (`active_runner_id`).
+        4) Isolated `save_task_snapshot` failure in `_execute_task` neither hanging the task
+           nor appending duplicate `[failed]` turns.
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            proj = root / "repo"
+            proj.mkdir()
+            state_dir = root / "state"
+
+            # Spawn a live sibling process whose PID holds an active session turn on disk
+            holder = subprocess.Popen(
+                [sys.executable, "-c", "import sys; sys.stdin.read()"],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            store = StateStore(state_dir, str(proj))
+            runner_a = TaskRunner(str(proj), store, {"codex": FakeProvider(delay=0.25)})
+            runner_b = TaskRunner(str(proj), store, {"codex": FakeProvider(delay=0.02)})
+            try:
+                live_sid = "11111111-2222-3333-4444-555555555555"
+                store.upsert_session(
+                    {
+                        "id": live_sid,
+                        "provider": "codex",
+                        "provider_session_id": "prov-sess-live",
+                        "active_task_id": "99999999-0000-0000-0000-000000000001",
+                        "active_pid": holder.pid,
+                        "active_runner_id": "other-proc-runner",
+                        "project_dir": str(proj),
+                        "project_name": proj.name,
+                        "title": "Cross-process session",
+                        "turns": [{"role": "user", "content": "hi", "task_id": "t0", "at": "2026-01-01T00:00:00Z"}],
+                    }
+                )
+
+                # 1) While sibling process is alive: dashboard_state & get_session_history succeed
+                # and report active turn; follow-up and delete_session are both blocked.
+                dash = runner_a.dashboard_state()
+                s_dash = next(s for s in dash["sessions"] if s["id"] == live_sid)
+                self.assertTrue(s_dash["has_active_turn"])
+                self.assertEqual(s_dash["active_task_id"], "99999999-0000-0000-0000-000000000001")
+                self.assertFalse(s_dash["resumable"])
+
+                hist = runner_a.get_session_history(session_id=live_sid)
+                self.assertTrue(hist["session"]["has_active_turn"])
+                self.assertFalse(hist["session"]["resumable"])
+
+                with self.assertRaisesRegex(RuntimeError, "already has a turn in progress"):
+                    runner_a.start_task("codex", session_id=live_sid, prompt="concurrent follow-up")
+                with self.assertRaisesRegex(RuntimeError, "Cancel the running turn"):
+                    runner_a.manage_policy("delete_session", {"session_id": live_sid})
+                with self.assertRaisesRegex(RuntimeError, "Cancel the running turn"):
+                    store.delete_session(live_sid)
+
+                # 2) Terminate sibling process leaving stale active_task_id on disk -> auto-recovers
+                assert holder.stdin is not None
+                holder.stdin.close()
+                holder.wait(timeout=5)
+
+                dash_after = runner_a.dashboard_state()
+                s_after = next(s for s in dash_after["sessions"] if s["id"] == live_sid)
+                self.assertFalse(s_after["has_active_turn"])
+                self.assertIsNone(s_after["active_task_id"])
+                self.assertTrue(s_after["resumable"])
+
+                resumed = runner_b.start_task("codex", session_id=live_sid, prompt="recovered follow-up")
+                done_resumed = runner_b.get_task_status(resumed["task_id"], wait_seconds=5)
+                self.assertEqual(done_resumed["status"], "completed")
+
+                # 3) Same-PID distinct TaskRunner instances respect each other's active_runner_id
+                same_pid_task = runner_a.start_task("codex", prompt="slow same-pid turn")
+                same_sid = same_pid_task["session_id"]
+                peer_hist = runner_b.get_session_history(session_id=same_sid)
+                self.assertTrue(peer_hist["session"]["has_active_turn"])
+                self.assertEqual(peer_hist["session"]["active_task_id"], same_pid_task["task_id"])
+                with self.assertRaisesRegex(RuntimeError, "Cancel the running turn"):
+                    runner_b.manage_policy("delete_session", {"session_id": same_sid})
+                runner_a.get_task_status(same_pid_task["task_id"], wait_seconds=5)
+
+                # 4) Snapshot write failure does not duplicate session turns or leave task stuck running
+                with mock.patch.object(store, "save_task_snapshot", side_effect=OSError("simulated snapshot error")):
+                    fault_task = runner_b.start_task("codex", prompt="snapshot fault test")
+                    fault_done = runner_b.get_task_status(fault_task["task_id"], wait_seconds=5)
+                self.assertEqual(fault_done["status"], "completed")
+                fault_hist = runner_b.get_session_history(session_id=fault_task["session_id"])
+                self.assertEqual([t["role"] for t in fault_hist["turns"]], ["user", "assistant"])
+            finally:
+                if holder.poll() is None:
+                    holder.kill()
+                    holder.wait(timeout=5)
+                for stream in (holder.stdin, holder.stdout, holder.stderr):
+                    if stream:
+                        try:
+                            stream.close()
+                        except Exception:
+                            pass
+                runner_a.shutdown(wait_workers=True)
+                runner_b.shutdown(wait_workers=True)
+
     def test_multiprocess_concurrent_store_stress(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             state_dir = Path(tmp) / "shared-state"

@@ -5,6 +5,7 @@ from __future__ import annotations
 import concurrent.futures
 import hashlib
 import json
+import os
 import threading
 import time
 import uuid
@@ -86,6 +87,7 @@ class TaskRunner:
         self.project_name = Path(self.project_dir).name if self.project_dir else ""
         self.store = store
         self.providers = providers
+        self.runner_id = uuid.uuid4().hex
 
         self._lock = threading.RLock()
         self._cond = threading.Condition(self._lock)
@@ -376,6 +378,7 @@ class TaskRunner:
                     task_id=task_id,
                     user_prompt=resolved_prompt,
                     meta=turn_meta,
+                    runner_id=self.runner_id,
                 )
                 final_session_id = clean_sid
             else:
@@ -392,6 +395,7 @@ class TaskRunner:
                     task_id=task_id,
                     user_prompt=resolved_prompt,
                     meta=turn_meta,
+                    runner_id=self.runner_id,
                 )
 
             rec = TaskRecord(
@@ -481,6 +485,13 @@ class TaskRunner:
         req: TurnRequest,
         handle: TaskHandle,
     ) -> None:
+        final_status = "failed"
+        final_answer: str | None = None
+        final_error: str | None = "Task ended unexpectedly."
+        final_usage: dict[str, Any] | None = None
+        captured_psid: str | None = req.provider_session_id
+        finished_ts = utc_now()
+        final_elapsed = 0
         try:
             result = provider.run_turn(req, handle)
             with self._cond:
@@ -493,8 +504,8 @@ class TaskRunner:
             final_elapsed = rec.elapsed_ms()
             if was_cancelled:
                 final_status = "cancelled"
-                final_answer: str | None = None
-                final_error: str | None = "Task cancelled by user."
+                final_answer = None
+                final_error = "Task cancelled by user."
                 final_usage = None
             elif result.ok:
                 final_status = "completed"
@@ -506,28 +517,42 @@ class TaskRunner:
                 final_answer = result.answer or None
                 final_error = sanitize_diagnostic(result.error or "Provider returned an error.", self.project_dir)
                 final_usage = result.usage
+        except Exception as exc:
+            err = sanitize_diagnostic(str(exc), self.project_dir)
+            with self._cond:
+                was_cancelled = handle.cancel_event.is_set() or rec.status == "cancelling"
+                captured_psid = str(rec.provider_session_id or req.provider_session_id or "").strip() or None
+            final_status = "cancelled" if was_cancelled else "failed"
+            final_answer = None
+            final_error = "Task cancelled by user." if final_status == "cancelled" else err
+            final_usage = None
+            finished_ts = utc_now()
+            final_elapsed = rec.elapsed_ms()
+        finally:
+            # 1) Persist provider_session_id, turn transcript, and cleared active_task_id at most once
+            # BEFORE marking in-memory TaskRecord ended, without letting store errors hang the task.
+            try:
+                if final_status == "completed" and final_answer is not None:
+                    self.store.finish_session_turn(
+                        rec.session_id,
+                        task_id=rec.id,
+                        role="assistant",
+                        content=final_answer,
+                        provider_session_id=captured_psid,
+                        meta={"usage": final_usage, "elapsed_ms": final_elapsed},
+                    )
+                else:
+                    self.store.finish_session_turn(
+                        rec.session_id,
+                        task_id=rec.id,
+                        role="system",
+                        content=f"[{final_status}] {final_error or ''}".strip(),
+                        provider_session_id=captured_psid,
+                    )
+            except Exception:
+                pass
 
-            # Persist provider_session_id, turn transcript, and cleared active_task_id BEFORE
-            # marking the in-memory TaskRecord completed/ended so any immediate follow-up turn
-            # sees the finalized native session ID and ordered transcript with zero race window.
-            if final_status == "completed" and final_answer is not None:
-                self.store.finish_session_turn(
-                    rec.session_id,
-                    task_id=rec.id,
-                    role="assistant",
-                    content=final_answer,
-                    provider_session_id=captured_psid,
-                    meta={"usage": final_usage, "elapsed_ms": final_elapsed},
-                )
-            else:
-                self.store.finish_session_turn(
-                    rec.session_id,
-                    task_id=rec.id,
-                    role="system",
-                    content=f"[{final_status}] {final_error or ''}".strip(),
-                    provider_session_id=captured_psid,
-                )
-
+            # 2) Persist task snapshot independently so a snapshot failure never re-appends a turn.
             snapshot = {
                 "id": rec.id,
                 "session_id": rec.session_id,
@@ -551,8 +576,12 @@ class TaskRunner:
                 "usage": final_usage,
                 "activities": rec.activities[-15:],
             }
-            self.store.save_task_snapshot(snapshot)
+            try:
+                self.store.save_task_snapshot(snapshot)
+            except Exception:
+                pass
 
+            # 3) Always mark TaskRecord finished and wake all waiting status/shutdown callers.
             with self._cond:
                 rec.provider_session_id = captured_psid
                 rec.status = final_status
@@ -561,57 +590,6 @@ class TaskRunner:
                 rec.answer = final_answer
                 rec.error = final_error
                 rec.usage = final_usage
-                rec.finished_at = finished_ts
-                rec.handle = None
-                rec.ended_at = time.monotonic()
-                rec.changed_at = rec.ended_at
-                self._cond.notify_all()
-        except Exception as exc:
-            err = sanitize_diagnostic(str(exc), self.project_dir)
-            with self._cond:
-                was_cancelled = handle.cancel_event.is_set() or rec.status == "cancelling"
-                captured_psid = str(rec.provider_session_id or req.provider_session_id or "").strip() or None
-            final_status = "cancelled" if was_cancelled else "failed"
-            final_error = "Task cancelled by user." if final_status == "cancelled" else err
-            finished_ts = utc_now()
-            final_elapsed = rec.elapsed_ms()
-            self.store.finish_session_turn(
-                rec.session_id,
-                task_id=rec.id,
-                role="system",
-                content=f"[{final_status}] {final_error}",
-                provider_session_id=captured_psid,
-            )
-            snapshot = {
-                "id": rec.id,
-                "session_id": rec.session_id,
-                "provider": rec.provider,
-                "project_dir": rec.project_dir,
-                "project_name": rec.project_name,
-                "prompt_preview": rec.prompt_preview,
-                "mode": rec.mode,
-                "model": rec.model,
-                "effort": rec.effort,
-                "service_destination": rec.service_destination,
-                "status": final_status,
-                "phase": final_status,
-                "last_activity": final_status,
-                "created_at": rec.created_at,
-                "finished_at": finished_ts,
-                "elapsed_ms": final_elapsed,
-                "events_count": rec.events_count,
-                "answer": None,
-                "error": final_error,
-                "usage": None,
-                "activities": rec.activities[-15:],
-            }
-            self.store.save_task_snapshot(snapshot)
-            with self._cond:
-                rec.provider_session_id = captured_psid
-                rec.status = final_status
-                rec.phase = final_status
-                rec.last_activity = final_status
-                rec.error = final_error
                 rec.finished_at = finished_ts
                 rec.handle = None
                 rec.ended_at = time.monotonic()
@@ -773,8 +751,14 @@ class TaskRunner:
         if not active_tid:
             stored_tid = sess.get("active_task_id")
             stored_pid = sess.get("active_pid")
-            if isinstance(stored_tid, str) and stored_tid and stored_pid != os.getpid() and is_pid_alive(stored_pid):
-                active_tid = stored_tid
+            stored_rid = sess.get("active_runner_id")
+            if isinstance(stored_tid, str) and stored_tid:
+                if stored_pid == os.getpid():
+                    # Another TaskRunner instance in the same process still holds this session turn
+                    if isinstance(stored_rid, str) and stored_rid and stored_rid != self.runner_id:
+                        active_tid = stored_tid
+                elif is_pid_alive(stored_pid):
+                    active_tid = stored_tid
         has_active = bool(active_tid)
         has_psid = bool(str(sess.get("provider_session_id") or "").strip())
         return {
