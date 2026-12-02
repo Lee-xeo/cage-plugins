@@ -1,4 +1,5 @@
 import { copyText, initializeHost, isVisible, onVisibilityChanged, request, setThemeMode } from "./bridge.mjs";
+import { buildExclusiveCreateArgs, executeExclusiveCreate, parseCreateResult } from "./create-doc.mjs";
 import { attachEditorAssist, extractHeadingsFromMarkdown } from "./editor-assist.mjs";
 import { buildStandaloneHtml } from "./export-html.mjs";
 import { createFindBar, locateSourceLine } from "./findbar.mjs";
@@ -2616,20 +2617,33 @@ async function convertOfficeToMarkdown(officeData) {
     return;
   }
   const baseStem = srcPath.replace(/\.[^/.]+$/, "");
-  let targetMdPath = `${baseStem}.md`;
-  if (allFiles.some((f) => f.path === targetMdPath)) {
-    targetMdPath = `${baseStem}-提取.md`;
+  const candidates = [`${baseStem}.md`, `${baseStem}-提取.md`];
+  for (let idx = 2; idx <= 20; idx += 1) {
+    candidates.push(`${baseStem}-提取-${idx}.md`);
   }
-  const { workspace, innerPath } = splitWorkspaceRelPath(targetMdPath);
+  const preferredStart = allFiles.some((f) => f.path === candidates[0]) ? 1 : 0;
   try {
-    const res = await callScopedTool("save_markdown_file", {
-      path: targetMdPath,
-      content: mdText + "\n",
-      createDirs: true,
-    });
-    if (res.isError) throw new Error(res.content?.[0]?.text || "转换保存失败");
+    let createdPath = "";
+    for (let i = preferredStart; i < candidates.length; i += 1) {
+      const candPath = candidates[i];
+      const outcome = await executeExclusiveCreate(
+        (args) => callScopedTool("save_markdown_file", args),
+        { path: candPath, content: mdText + "\n", parseJson: parseToolJson },
+      );
+      if (outcome.status === "created") {
+        createdPath = candPath;
+        break;
+      }
+      if (outcome.status === "error") {
+        throw new Error(outcome.message || "转换保存失败");
+      }
+    }
+    if (!createdPath) {
+      throw new Error("目标文件名均已存在，请手动清理后重试");
+    }
+    const { workspace, innerPath } = splitWorkspaceRelPath(createdPath);
     await loadFiles();
-    await openProjectFile(targetMdPath);
+    await openProjectFile(createdPath);
     showToast(`已生成至工作区「${workspace}」：${innerPath}`);
   } catch (err) {
     showBanner(`转换 Markdown 失败: ${err.message}`, true);
@@ -5216,24 +5230,23 @@ if (ndCreateBtn) {
     const content = buildDocTemplate(ndTemplateSel.value, innerPath);
     ndCreateBtn.disabled = true;
     try {
-      // Check existence before creating so existing files are never silently overwritten
-      const probe = await request("tools/call", {
-        name: "read_markdown_file",
-        arguments: { path: apiPath, ...(crossWs ? { scope: "all" } : {}) },
-      });
-      if (probe && !probe.isError) {
+      // Rely on server-side atomic createOnly so existing files (including non-UTF-8 and races) are never overwritten
+      const outcome = await executeExclusiveCreate(
+        (args) => request("tools/call", { name: "save_markdown_file", arguments: args }),
+        {
+          path: apiPath,
+          content,
+          scope: crossWs ? "all" : "project",
+          parseJson: parseToolJson,
+        },
+      );
+      if (outcome.status === "exists") {
         showBanner(`创建文档失败: 目标文件「${apiPath}」已存在，请更换路径以避免覆盖。`, true);
         return;
       }
-
-      const args = {
-        path: apiPath,
-        content,
-        createDirs: true,
-        ...(crossWs ? { scope: "all" } : {}),
-      };
-      const res = await request("tools/call", { name: "save_markdown_file", arguments: args });
-      if (res.isError) throw new Error(res.content?.[0]?.text || "创建失败");
+      if (outcome.status !== "created") {
+        throw new Error(outcome.message || "创建失败");
+      }
       newDocModal.hidden = true;
       guardUnsavedAction(async () => {
         if (crossWs && getActiveScope() !== "all") {
@@ -5624,19 +5637,19 @@ async function openDailyNote() {
     return;
   }
   try {
-    // Always probe disk so repositories with >500 files never overwrite an existing daily note
-    const probe = await callScopedTool("read_markdown_file", { path: targetPath });
-    if (probe && !probe.isError) {
+    // Use server-side atomic createOnly so existing daily notes (including non-UTF-8 and races) are never overwritten
+    const tpl = `---\ntitle: ${today} 工作日志\ndate: ${today}\ntags: [daily, journal]\n---\n\n# 📅 ${today} 工作日志\n\n## 今日聚焦\n\n- [ ] 梳理今日核心推进事项 P1 📅 ${today} status:doing\n\n## 进展与记录\n\n- \n\n## 明日计划\n\n- \n`;
+    const outcome = await executeExclusiveCreate(
+      (args) => callScopedTool("save_markdown_file", args),
+      { path: targetPath, content: tpl, parseJson: parseToolJson },
+    );
+    if (outcome.status === "exists") {
       guardUnsavedAction(() => openProjectFile(targetPath));
       return;
     }
-    const tpl = `---\ntitle: ${today} 工作日志\ndate: ${today}\ntags: [daily, journal]\n---\n\n# 📅 ${today} 工作日志\n\n## 今日聚焦\n\n- [ ] 梳理今日核心推进事项 P1 📅 ${today} status:doing\n\n## 进展与记录\n\n- \n\n## 明日计划\n\n- \n`;
-    const res = await callScopedTool("save_markdown_file", {
-      path: targetPath,
-      content: tpl,
-      createDirs: true,
-    });
-    if (res.isError) throw new Error(res.content?.[0]?.text || "创建日记失败");
+    if (outcome.status !== "created") {
+      throw new Error(outcome.message || "创建日记失败");
+    }
     guardUnsavedAction(async () => {
       await loadFiles();
       await openProjectFile(targetPath);

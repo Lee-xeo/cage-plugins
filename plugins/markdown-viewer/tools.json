@@ -168,6 +168,10 @@
           "type": "boolean",
           "description": "Whether to create missing parent directories inside the project root."
         },
+        "createOnly": {
+          "type": "boolean",
+          "description": "When true, atomically create the file only if it does not already exist; never overwrite an existing file."
+        },
         "scope": {
           "type": "string",
           "enum": [

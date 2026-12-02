@@ -127,6 +127,7 @@ def _resolve_markdown_path(
     must_exist: bool = True,
     allowed_exts: set[str] | None = None,
     reject_symlink: bool = False,
+    follow_leaf_symlink: bool = True,
 ) -> tuple[str, str, str]:
     exts = allowed_exts if allowed_exts is not None else MARKDOWN_EXTENSIONS
     root_real = os.path.realpath(root_dir)
@@ -159,9 +160,20 @@ def _resolve_markdown_path(
             if os.path.islink(probe):
                 raise ValueError("Target path cannot be a symbolic link.")
     if os.path.islink(joined):
-        target_real = os.path.realpath(joined)
-        if not _is_within_root(root_real, target_real):
+        resolved_link = os.path.realpath(joined)
+        if not _is_within_root(root_real, resolved_link):
             raise ValueError("Requested path resolves outside the project root.")
+        if os.path.splitext(resolved_link)[1].lower() not in exts:
+            if exts is MARKDOWN_EXTENSIONS:
+                raise ValueError("Only Markdown files (.md, .markdown, .mdx) are supported.")
+            raise ValueError("Unsupported document file extension.")
+        if follow_leaf_symlink:
+            target_real = resolved_link
+        else:
+            parent_real = os.path.realpath(os.path.dirname(joined))
+            if not _is_within_root(root_real, parent_real):
+                raise ValueError("Requested path resolves outside the project root.")
+            target_real = os.path.join(parent_real, posix_path.name)
     else:
         target_real = os.path.realpath(joined)
 
@@ -235,6 +247,7 @@ def _resolve_scoped_markdown_path(
     must_exist: bool = True,
     allowed_exts: set[str] | None = None,
     reject_symlink: bool = False,
+    follow_leaf_symlink: bool = True,
 ) -> tuple[str, str, str]:
     if scope != "all":
         return _resolve_markdown_path(
@@ -243,6 +256,7 @@ def _resolve_scoped_markdown_path(
             must_exist=must_exist,
             allowed_exts=allowed_exts,
             reject_symlink=reject_symlink,
+            follow_leaf_symlink=follow_leaf_symlink,
         )
 
     if not isinstance(rel_path, str) or "/" not in rel_path:
@@ -257,6 +271,7 @@ def _resolve_scoped_markdown_path(
         must_exist=must_exist,
         allowed_exts=allowed_exts,
         reject_symlink=reject_symlink,
+        follow_leaf_symlink=follow_leaf_symlink,
     )
     return ws_real, target_real, f"{ws_name}/{inner_norm}"
 
@@ -525,6 +540,108 @@ def get_backlinks(root_dir: str, rel_path: str, scope: str = "project") -> dict:
     return {"target": target_norm, "backlinks": backlinks}
 
 
+def _atomic_create_bytes(target_real: str, data: bytes, prefix: str = ".mdsave-") -> bool:
+    """Atomically create a new file only if the target path does not already exist."""
+    if os.path.lexists(target_real):
+        return False
+
+    parent_dir = os.path.dirname(target_real)
+    fd, tmp_path = tempfile.mkstemp(prefix=prefix, dir=parent_dir)
+    fallback_excl = False
+    try:
+        try:
+            handle = os.fdopen(fd, "wb")
+        except Exception:
+            os.close(fd)
+            raise
+        with handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+
+        try:
+            os.link(tmp_path, target_real)
+            return True
+        except FileExistsError:
+            return False
+        except OSError as exc:
+            if exc.errno == errno.EEXIST:
+                return False
+            if exc.errno in (
+                errno.EPERM,
+                errno.EOPNOTSUPP,
+                getattr(errno, "ENOTSUP", errno.EOPNOTSUPP),
+                errno.ENOSYS,
+                errno.EXDEV,
+            ):
+                fallback_excl = True
+            else:
+                raise
+    finally:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+
+    if not fallback_excl:
+        return False
+
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        excl_fd = os.open(target_real, flags, 0o644)
+    except FileExistsError:
+        return False
+    except OSError as exc:
+        if exc.errno == errno.EEXIST:
+            return False
+        raise
+
+    try:
+        handle = os.fdopen(excl_fd, "wb")
+    except Exception:
+        os.close(excl_fd)
+        try:
+            os.unlink(target_real)
+        except OSError:
+            pass
+        raise
+
+    try:
+        with handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+    except Exception:
+        try:
+            os.unlink(target_real)
+        except OSError:
+            pass
+        raise
+    return True
+
+
+def _build_exists_conflict(normalized: str, target_real: str) -> dict:
+    """Build a structured conflict payload for an existing target without decoding file contents."""
+    result: dict = {
+        "path": normalized,
+        "saved": False,
+        "conflict": True,
+        "exists": True,
+    }
+    try:
+        st = os.lstat(target_real)
+        result["diskMtimeNs"] = st.st_mtime_ns
+        result["diskBytes"] = st.st_size
+        if not os.path.islink(target_real) and os.path.isfile(target_real) and st.st_size <= MAX_READ_BYTES:
+            with open(target_real, "rb") as handle:
+                disk_raw = handle.read(MAX_READ_BYTES + 1)
+            if len(disk_raw) <= MAX_READ_BYTES:
+                result["diskEtag"] = _compute_etag(disk_raw)
+    except OSError:
+        pass
+    return result
+
+
 def save_markdown_file(
     root_dir: str,
     rel_path: str,
@@ -533,9 +650,19 @@ def save_markdown_file(
     force: bool = False,
     create_dirs: bool = False,
     scope: str = "project",
+    create_only: bool = False,
 ) -> dict:
+    if not isinstance(create_only, bool):
+        raise ValueError("Parameter 'createOnly' must be a boolean.")
+    if create_only and force:
+        raise ValueError("Cannot combine 'createOnly' and 'force'.")
+
     root_real, target_real, normalized = _resolve_scoped_markdown_path(
-        root_dir, rel_path, scope=scope, must_exist=False
+        root_dir,
+        rel_path,
+        scope=scope,
+        must_exist=False,
+        follow_leaf_symlink=not create_only,
     )
     if not isinstance(content, str):
         raise ValueError("Parameter 'content' must be a string.")
@@ -556,6 +683,22 @@ def save_markdown_file(
 
     if not os.path.isdir(parent_dir) or not _is_within_root(root_real, os.path.realpath(parent_dir)):
         raise ValueError("Target parent directory does not exist inside the project root.")
+
+    if create_only:
+        created = _atomic_create_bytes(target_real, encoded, prefix=".mdsave-")
+        if not created:
+            return _build_exists_conflict(normalized, target_real)
+        _INDEX.invalidate()
+        st = os.stat(target_real)
+        return {
+            "path": normalized,
+            "bytes": len(encoded),
+            "saved": True,
+            "conflict": False,
+            "exists": False,
+            "etag": _compute_etag(encoded),
+            "mtimeNs": st.st_mtime_ns,
+        }
 
     if not force and os.path.isfile(target_real):
         st = os.stat(target_real)
@@ -978,6 +1121,52 @@ def _rewrite_links_outside_code(text: str, wiki_replacer, md_replacer) -> str:
     return "".join(out)
 
 
+def _is_entry_case_sensitive(parent_dir: str, entry_name: str) -> bool:
+    """Return True if entry_name inside parent_dir is resolved with case-sensitive semantics."""
+    alt_name = entry_name.swapcase()
+    if alt_name == entry_name:
+        return True
+    orig_path = os.path.join(parent_dir, entry_name)
+    alt_path = os.path.join(parent_dir, alt_name)
+    try:
+        orig_st = os.lstat(orig_path)
+        alt_st = os.lstat(alt_path)
+    except OSError:
+        return True
+    if (orig_st.st_dev, orig_st.st_ino) != (alt_st.st_dev, alt_st.st_ino):
+        return True
+    try:
+        entries = os.listdir(parent_dir)
+    except OSError:
+        return False
+    return entry_name in entries and alt_name in entries
+
+
+def _build_path_case_profile(root_real: str, rel_posix: str) -> tuple[tuple[str, bool], ...]:
+    """Capture per-segment case sensitivity along rel_posix while the original path exists."""
+    parts = pathlib.PurePosixPath(rel_posix).parts
+    profile: list[tuple[str, bool]] = []
+    cur_dir = root_real
+    for part in parts:
+        profile.append((part, _is_entry_case_sensitive(cur_dir, part)))
+        cur_dir = os.path.join(cur_dir, part)
+    return tuple(profile)
+
+
+def _segment_matches(candidate: str, target: str, case_sensitive: bool) -> bool:
+    return candidate == target if case_sensitive else candidate.lower() == target.lower()
+
+
+def _rel_path_matches(candidate_rel: str, target_profile: tuple[tuple[str, bool], ...]) -> bool:
+    cand_parts = pathlib.PurePosixPath(candidate_rel).parts
+    if len(cand_parts) != len(target_profile):
+        return False
+    return all(
+        _segment_matches(cand_part, target_part, is_cs)
+        for cand_part, (target_part, is_cs) in zip(cand_parts, target_profile)
+    )
+
+
 def rename_markdown_file(
     root_dir: str,
     old_path: str,
@@ -996,6 +1185,15 @@ def rename_markdown_file(
         return {"oldPath": old_norm, "newPath": new_norm, "updatedFiles": [], "updatedCount": 0}
     if os.path.lexists(new_real):
         raise ValueError(f"Destination already exists: {new_norm}")
+
+    old_ws, old_rel = _split_scoped_norm(old_norm, scope)
+    old_rel_case_profile: tuple[tuple[str, bool], ...] = ()
+    old_rel_no_ext_profile: tuple[tuple[str, bool], ...] = ()
+    if update_links:
+        old_rel_case_profile = _build_path_case_profile(old_root_real, old_rel)
+        if old_rel_case_profile:
+            leaf_name, leaf_cs = old_rel_case_profile[-1]
+            old_rel_no_ext_profile = old_rel_case_profile[:-1] + ((_strip_ext(leaf_name), leaf_cs),)
 
     new_parent = os.path.dirname(new_real)
     _ensure_safe_parent_dir(new_root_real, new_parent, label="Destination parent directory")
@@ -1022,14 +1220,48 @@ def rename_markdown_file(
 
     updated_files = []
     if update_links:
-        old_ws, old_rel = _split_scoped_norm(old_norm, scope)
         new_ws, new_rel = _split_scoped_norm(new_norm, scope)
         old_rel_no_ext = _strip_ext(old_rel)
         new_rel_no_ext = _strip_ext(new_rel)
-        old_stem = pathlib.PurePosixPath(old_rel_no_ext).name
         new_stem = pathlib.PurePosixPath(new_rel_no_ext).name
-        old_norm_no_ext = _strip_ext(old_norm)
         new_norm_no_ext = _strip_ext(new_norm)
+
+        def _wiki_matches_norm(clean_target: str, clean_no_ext: str) -> bool:
+            if scope != "all" or "/" not in clean_no_ext:
+                return False
+            cand_ws, cand_inner_no_ext = clean_no_ext.split("/", 1)
+            if cand_ws != old_ws:
+                return False
+            if clean_target != clean_no_ext:
+                _, cand_inner = clean_target.split("/", 1)
+                return _rel_path_matches(cand_inner, old_rel_case_profile)
+            return _rel_path_matches(cand_inner_no_ext, old_rel_no_ext_profile)
+
+        def _wiki_matches_local(
+            clean_target: str,
+            clean_no_ext: str,
+            rel_resolved: str,
+            rel_resolved_no_ext: str,
+        ) -> bool:
+            if not old_rel_case_profile or not old_rel_no_ext_profile:
+                return False
+            if clean_target != clean_no_ext:
+                if _rel_path_matches(clean_target, old_rel_case_profile) or _rel_path_matches(
+                    rel_resolved, old_rel_case_profile
+                ):
+                    return True
+                if "/" not in clean_target:
+                    leaf_name, leaf_cs = old_rel_case_profile[-1]
+                    return _segment_matches(clean_target, leaf_name, leaf_cs)
+                return False
+            if _rel_path_matches(clean_no_ext, old_rel_no_ext_profile) or _rel_path_matches(
+                rel_resolved_no_ext, old_rel_no_ext_profile
+            ):
+                return True
+            if "/" not in clean_target:
+                leaf_stem, leaf_cs = old_rel_no_ext_profile[-1]
+                return _segment_matches(clean_no_ext, leaf_stem, leaf_cs)
+            return False
 
         same_workspace = scope != "all" or old_ws == new_ws
         if scope == "all":
@@ -1075,25 +1307,25 @@ def rename_markdown_file(
 
                     replacement_target = None
                     if same_workspace:
-                        if scope == "all" and clean_no_ext.lower() == old_norm_no_ext.lower():
+                        if _wiki_matches_norm(clean_target, clean_no_ext):
                             replacement_target = new_norm_no_ext
-                        elif (scope != "all" or ws_name == old_ws) and (
-                            clean_no_ext.lower() == old_rel_no_ext.lower()
-                            or rel_resolved_no_ext.lower() == old_rel_no_ext.lower()
-                            or ("/" not in clean_target and clean_no_ext.lower() == old_stem.lower())
+                        elif (scope != "all" or ws_name == old_ws) and _wiki_matches_local(
+                            clean_target, clean_no_ext, rel_resolved, rel_resolved_no_ext
                         ):
-                            replacement_target = new_rel_no_ext if ("/" in clean_target or raw_target.startswith("./") or raw_target.startswith("../")) else new_stem
+                            replacement_target = (
+                                new_rel_no_ext
+                                if ("/" in clean_target or raw_target.startswith("./") or raw_target.startswith("../"))
+                                else new_stem
+                            )
                     else:
                         if ws_name == old_ws and (
-                            clean_no_ext.lower() == old_norm_no_ext.lower()
-                            or clean_no_ext.lower() == old_rel_no_ext.lower()
-                            or rel_resolved_no_ext.lower() == old_rel_no_ext.lower()
-                            or ("/" not in clean_target and clean_no_ext.lower() == old_stem.lower())
+                            _wiki_matches_norm(clean_target, clean_no_ext)
+                            or _wiki_matches_local(clean_target, clean_no_ext, rel_resolved, rel_resolved_no_ext)
                         ):
                             replacement_target = new_norm_no_ext
-                        elif ws_name == new_ws and clean_no_ext.lower() == old_norm_no_ext.lower():
+                        elif ws_name == new_ws and _wiki_matches_norm(clean_target, clean_no_ext):
                             replacement_target = new_rel_no_ext
-                        elif clean_no_ext.lower() == old_norm_no_ext.lower():
+                        elif _wiki_matches_norm(clean_target, clean_no_ext):
                             replacement_target = new_norm_no_ext
 
                     if replacement_target is None:
@@ -1123,7 +1355,7 @@ def rename_markdown_file(
                         if src_dir not in ("", ".")
                         else posixpath.normpath(href_posix)
                     )
-                    if resolved.lower() != old_rel.lower():
+                    if not _rel_path_matches(resolved, old_rel_case_profile):
                         return match.group(0)
                     new_href = posixpath.relpath(new_rel, src_dir if src_dir not in ("", ".") else ".")
                     if href_posix.startswith("./") and not new_href.startswith((".", "/")):
@@ -1484,6 +1716,9 @@ def handle_request(message: dict, root_dir: str | None) -> dict | None:
             if name == "save_markdown_file":
                 if "content" not in args:
                     raise ValueError("Parameter 'content' is required.")
+                create_only_arg = args.get("createOnly", False)
+                if not isinstance(create_only_arg, bool):
+                    raise ValueError("Parameter 'createOnly' must be a boolean.")
                 result = save_markdown_file(
                     root_dir,
                     args.get("path", ""),
@@ -1492,6 +1727,7 @@ def handle_request(message: dict, root_dir: str | None) -> dict | None:
                     force=bool(args.get("force", False)),
                     create_dirs=bool(args.get("createDirs", False)),
                     scope=scope,
+                    create_only=create_only_arg,
                 )
                 return {
                     "content": [{"type": "text", "text": json.dumps(result, ensure_ascii=False)}],

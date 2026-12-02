@@ -1612,6 +1612,314 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(reply["id"], "\ud800")
         self.assertEqual(reply["result"], {})
 
+    def test_exclusive_create_preserves_existing_gbk_binary_large_symlink_and_concurrency(self):
+        """PR #10 regression: createOnly never overwrites GBK/binary/large/symlink targets or races."""
+        import errno
+        import hashlib
+        import threading
+        from unittest import mock
+
+        sys.path.insert(0, str(PLUGIN_DIR))
+        try:
+            import server as md_server
+        finally:
+            sys.path.pop(0)
+
+        # 1. Schema advertises createOnly and server validates boolean/force combination
+        tools_reply = self.run_rpc([
+            json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}),
+        ])[0]["result"]["tools"]
+        save_schema = next(t for t in tools_reply if t["name"] == "save_markdown_file")["inputSchema"]
+        self.assertIn("createOnly", save_schema["properties"])
+        self.assertEqual(save_schema["properties"]["createOnly"]["type"], "boolean")
+
+        bad_type = md_server.handle_request(
+            {
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "tools/call",
+                "params": {
+                    "name": "save_markdown_file",
+                    "arguments": {"path": "docs/x.md", "content": "# x", "createOnly": "true"},
+                },
+            },
+            str(self.root),
+        )
+        self.assertTrue(bad_type.get("isError"))
+
+        bad_combo = md_server.handle_request(
+            {
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "tools/call",
+                "params": {
+                    "name": "save_markdown_file",
+                    "arguments": {"path": "docs/x.md", "content": "# x", "createOnly": True, "force": True},
+                },
+            },
+            str(self.root),
+        )
+        self.assertTrue(bad_combo.get("isError"))
+
+        # 2. Existing GBK-encoded note (read_markdown_file fails UTF-8 decoding) is never overwritten
+        gbk_bytes = "# 原有GBK笔记\n重要中文内容不可覆盖\n".encode("gbk")
+        gbk_note = self.root / "docs" / "gbk-note.md"
+        gbk_note.write_bytes(gbk_bytes)
+        read_gbk = md_server.handle_request(
+            {
+                "jsonrpc": "2.0",
+                "id": 4,
+                "method": "tools/call",
+                "params": {"name": "read_markdown_file", "arguments": {"path": "docs/gbk-note.md"}},
+            },
+            str(self.root),
+        )
+        self.assertTrue(read_gbk.get("isError"))
+
+        create_gbk = md_server.handle_request(
+            {
+                "jsonrpc": "2.0",
+                "id": 5,
+                "method": "tools/call",
+                "params": {
+                    "name": "save_markdown_file",
+                    "arguments": {
+                        "path": "docs/gbk-note.md",
+                        "content": "# 新模板会毁掉原文\n",
+                        "createDirs": True,
+                        "createOnly": True,
+                    },
+                },
+            },
+            str(self.root),
+        )
+        self.assertFalse(create_gbk.get("isError", False))
+        gbk_sc = create_gbk["structuredContent"]
+        self.assertFalse(gbk_sc["saved"])
+        self.assertTrue(gbk_sc["conflict"])
+        self.assertTrue(gbk_sc["exists"])
+        self.assertEqual(gbk_sc["diskBytes"], len(gbk_bytes))
+        self.assertEqual(gbk_sc["diskEtag"], hashlib.sha256(gbk_bytes).hexdigest()[:16])
+        self.assertEqual(gbk_note.read_bytes(), gbk_bytes)
+
+        # 3. Existing GBK daily note under journal/ is preserved byte-for-byte
+        (self.root / "journal").mkdir()
+        daily_gbk_bytes = "2026-12-01 旧日记内容（GBK）\n".encode("gbk")
+        daily_path = self.root / "journal" / "2026-12-01.md"
+        daily_path.write_bytes(daily_gbk_bytes)
+        create_daily = md_server.handle_request(
+            {
+                "jsonrpc": "2.0",
+                "id": 6,
+                "method": "tools/call",
+                "params": {
+                    "name": "save_markdown_file",
+                    "arguments": {
+                        "path": "journal/2026-12-01.md",
+                        "content": "# 今日日记模板\n",
+                        "createDirs": True,
+                        "createOnly": True,
+                    },
+                },
+            },
+            str(self.root),
+        )
+        self.assertFalse(create_daily.get("isError", False))
+        self.assertTrue(create_daily["structuredContent"]["exists"])
+        self.assertFalse(create_daily["structuredContent"]["saved"])
+        self.assertEqual(daily_path.read_bytes(), daily_gbk_bytes)
+
+        # 4. Binary file, >512 KiB file, and symlinks are never overwritten
+        bin_bytes = b"\x89PNG\r\n\x1a\n\x00\x00\xff\xfe"
+        bin_file = self.root / "docs" / "bin.md"
+        bin_file.write_bytes(bin_bytes)
+        res_bin = md_server.save_markdown_file(str(self.root), "docs/bin.md", "# overwrite", create_only=True)
+        self.assertFalse(res_bin["saved"])
+        self.assertTrue(res_bin["exists"])
+        self.assertEqual(bin_file.read_bytes(), bin_bytes)
+
+        big_bytes = b"B" * (520 * 1024)
+        big_file = self.root / "docs" / "big.md"
+        big_file.write_bytes(big_bytes)
+        res_big = md_server.save_markdown_file(str(self.root), "docs/big.md", "# overwrite", create_only=True)
+        self.assertFalse(res_big["saved"])
+        self.assertTrue(res_big["exists"])
+        self.assertEqual(res_big["diskBytes"], len(big_bytes))
+        self.assertNotIn("diskEtag", res_big)
+        self.assertEqual(big_file.read_bytes(), big_bytes)
+
+        target_md = self.root / "docs" / "target.md"
+        target_md.write_text("# Target\n", encoding="utf-8")
+        sym_md = self.root / "docs" / "sym.md"
+        os.symlink("target.md", sym_md)
+        res_sym = md_server.save_markdown_file(str(self.root), "docs/sym.md", "# overwrite", create_only=True)
+        self.assertFalse(res_sym["saved"])
+        self.assertTrue(res_sym["exists"])
+        self.assertTrue(sym_md.is_symlink())
+        self.assertEqual(target_md.read_text(encoding="utf-8"), "# Target\n")
+
+        dangling_md = self.root / "docs" / "dangling.md"
+        os.symlink("ghost.md", dangling_md)
+        res_dangling = md_server.save_markdown_file(str(self.root), "docs/dangling.md", "# overwrite", create_only=True)
+        self.assertFalse(res_dangling["saved"])
+        self.assertTrue(res_dangling["exists"])
+        self.assertTrue(dangling_md.is_symlink())
+        self.assertFalse((self.root / "docs" / "ghost.md").exists())
+
+        cfg_json = self.root / "config.json"
+        cfg_json.write_text('{"keep":true}\n', encoding="utf-8")
+        bad_sym = self.root / "docs" / "bad.md"
+        os.symlink("../config.json", bad_sym)
+        with self.assertRaises(ValueError):
+            md_server.save_markdown_file(str(self.root), "docs/bad.md", "# nope", create_only=True)
+        self.assertEqual(cfg_json.read_text(encoding="utf-8"), '{"keep":true}\n')
+
+        # 5. Concurrent exclusive creation (os.link primary path)
+        def _run_concurrent_create(rel_target: str):
+            workers = 6
+            barrier = threading.Barrier(workers)
+            outcomes = []
+            lock = threading.Lock()
+
+            def _worker(idx: int):
+                content = f"# Winner {idx}\n" + (f"payload-{idx}-" * 32)
+                barrier.wait(timeout=5)
+                res = md_server.save_markdown_file(
+                    str(self.root),
+                    rel_target,
+                    content,
+                    create_dirs=True,
+                    create_only=True,
+                )
+                with lock:
+                    outcomes.append((content.encode("utf-8"), res))
+
+            threads = [threading.Thread(target=_worker, args=(i,)) for i in range(workers)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join(timeout=10)
+            self.assertEqual(len(outcomes), workers)
+
+            winners = [(payload, res) for payload, res in outcomes if res.get("saved")]
+            losers = [(payload, res) for payload, res in outcomes if not res.get("saved")]
+            self.assertEqual(len(winners), 1)
+            self.assertEqual(len(losers), workers - 1)
+            winner_payload, winner_res = winners[0]
+            self.assertFalse(winner_res["conflict"])
+            self.assertFalse(winner_res["exists"])
+            for _, loser_res in losers:
+                self.assertTrue(loser_res["conflict"])
+                self.assertTrue(loser_res["exists"])
+            self.assertEqual((self.root / rel_target).read_bytes(), winner_payload)
+            leftovers = [p.name for p in (self.root / "journal").iterdir() if p.name.startswith(".mdsave-")]
+            self.assertEqual(leftovers, [])
+
+        _run_concurrent_create("journal/race-link.md")
+
+        # 6. Concurrent exclusive creation (O_EXCL fallback when os.link raises EOPNOTSUPP)
+        with mock.patch.object(
+            md_server.os,
+            "link",
+            side_effect=OSError(errno.EOPNOTSUPP, "Operation not supported"),
+        ):
+            _run_concurrent_create("journal/race-excl.md")
+
+    def test_rename_link_rewriting_respects_case_sensitivity(self):
+        """PR #10 regression: rename rewrites only links matching filesystem case semantics."""
+        from unittest import mock
+
+        sys.path.insert(0, str(PLUGIN_DIR))
+        try:
+            import server as md_server
+        finally:
+            sys.path.pop(0)
+
+        # 1. Unit tests for _is_entry_case_sensitive across FS behaviors
+        st_a = os.stat_result((0o100644, 101, 1, 1, 0, 0, 10, 0, 0, 0))
+        st_b = os.stat_result((0o100644, 202, 1, 1, 0, 0, 10, 0, 0, 0))
+
+        def _lstat_missing_alt(path):
+            if os.path.basename(path) == "a.MD":
+                raise FileNotFoundError(path)
+            return st_a
+
+        with mock.patch.object(md_server.os, "lstat", side_effect=_lstat_missing_alt):
+            self.assertTrue(md_server._is_entry_case_sensitive("/tmp", "A.md"))
+
+        with mock.patch.object(md_server.os, "lstat", side_effect=[st_a, st_b]):
+            self.assertTrue(md_server._is_entry_case_sensitive("/tmp", "A.md"))
+
+        with mock.patch.object(md_server.os, "lstat", side_effect=[st_a, st_a]), mock.patch.object(
+            md_server.os, "listdir", return_value=["A.md", "a.MD"]
+        ):
+            self.assertTrue(md_server._is_entry_case_sensitive("/tmp", "A.md"))
+
+        with mock.patch.object(md_server.os, "lstat", side_effect=[st_a, st_a]), mock.patch.object(
+            md_server.os, "listdir", return_value=["A.md"]
+        ):
+            self.assertFalse(md_server._is_entry_case_sensitive("/tmp", "A.md"))
+
+        # Detect whether the host temp filesystem is natively case-sensitive
+        probe_dir = self.root / "fs_probe"
+        probe_dir.mkdir()
+        (probe_dir / "Probe_A.md").write_text("probe", encoding="utf-8")
+        native_case_sensitive = md_server._is_entry_case_sensitive(str(probe_dir), "Probe_A.md")
+
+        # 2. Case-sensitive behavior: renaming A.md rewrites A.md/A links and leaves a.md/a untouched
+        with tempfile.TemporaryDirectory() as cs_tmp:
+            cs_root = pathlib.Path(cs_tmp)
+            (cs_root / "docs").mkdir()
+            (cs_root / "docs" / "A.md").write_text("# Upper A\n", encoding="utf-8")
+            if native_case_sensitive:
+                (cs_root / "docs" / "a.md").write_text("# Lower a\n", encoding="utf-8")
+            ref_before = (
+                "[Upper](A.md)\n"
+                "[Lower](a.md)\n"
+                "[UpperRel](./A.md#top)\n"
+                "[LowerRel](./a.md#top)\n"
+                "[[A]] [[a]] [[docs/A]] [[docs/a]] [[A.md]] [[a.md]]\n"
+            )
+            (cs_root / "docs" / "ref.md").write_text(ref_before, encoding="utf-8")
+
+            if native_case_sensitive:
+                res_cs = md_server.rename_markdown_file(str(cs_root), "docs/A.md", "docs/B.md", update_links=True)
+            else:
+                with mock.patch.object(md_server, "_is_entry_case_sensitive", return_value=True):
+                    res_cs = md_server.rename_markdown_file(str(cs_root), "docs/A.md", "docs/B.md", update_links=True)
+
+            self.assertEqual(res_cs["newPath"], "docs/B.md")
+            self.assertTrue((cs_root / "docs" / "B.md").is_file())
+            self.assertEqual((cs_root / "docs" / "B.md").read_text(encoding="utf-8"), "# Upper A\n")
+            if native_case_sensitive:
+                self.assertEqual((cs_root / "docs" / "a.md").read_text(encoding="utf-8"), "# Lower a\n")
+            ref_after = (cs_root / "docs" / "ref.md").read_text(encoding="utf-8")
+            self.assertIn("[Upper](B.md)", ref_after)
+            self.assertIn("[Lower](a.md)", ref_after)
+            self.assertIn("[UpperRel](./B.md#top)", ref_after)
+            self.assertIn("[LowerRel](./a.md#top)", ref_after)
+            self.assertIn("[[B]] [[a]] [[docs/B]] [[docs/a]] [[B]] [[a.md]]", ref_after)
+
+        # 3. Case-insensitive behavior: renaming A.md rewrites both A.md and a.md links
+        with tempfile.TemporaryDirectory() as ci_tmp:
+            ci_root = pathlib.Path(ci_tmp)
+            (ci_root / "docs").mkdir()
+            (ci_root / "docs" / "A.md").write_text("# Upper A\n", encoding="utf-8")
+            (ci_root / "docs" / "ref.md").write_text(
+                "[Upper](A.md)\n[Lower](a.md)\n[[A]] [[a]]\n",
+                encoding="utf-8",
+            )
+            if not native_case_sensitive:
+                md_server.rename_markdown_file(str(ci_root), "docs/A.md", "docs/B.md", update_links=True)
+            else:
+                with mock.patch.object(md_server, "_is_entry_case_sensitive", return_value=False):
+                    md_server.rename_markdown_file(str(ci_root), "docs/A.md", "docs/B.md", update_links=True)
+
+            ci_after = (ci_root / "docs" / "ref.md").read_text(encoding="utf-8")
+            self.assertIn("[Upper](B.md)", ci_after)
+            self.assertIn("[Lower](B.md)", ci_after)
+            self.assertIn("[[B]] [[B]]", ci_after)
+
 
 if __name__ == "__main__":
     unittest.main()

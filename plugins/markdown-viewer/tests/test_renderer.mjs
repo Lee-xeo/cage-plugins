@@ -15,6 +15,7 @@ import { evaluateDataviewQuery, renderDataviewBlock } from "../view/render/datav
 import { computeLineDiff, renderDiffView } from "../view/render/diff-view.mjs";
 import { computeAutocompleteCandidates, convertTsvToMarkdownTable, extractHeadingsFromMarkdown } from "../view/editor-assist.mjs";
 import { applyI18n, resolveEffectiveLocale, translate } from "../view/i18n.mjs";
+import { buildExclusiveCreateArgs, executeExclusiveCreate, parseCreateResult } from "../view/create-doc.mjs";
 import { buildBatchReplaceArgs, buildSearchScopeArgs } from "../view/search-scope.mjs";
 import {
   canPersistDraft,
@@ -1480,4 +1481,58 @@ test("sibling audit regressions: ReDoS, recursion caps, dataview, math, mermaid,
     timeout: 10000,
   });
   assert.equal(bootOut, "BOOT_OK");
+});
+
+test("PR #10 exclusive document creation helper avoids read probe and handles conflict/created/error", async () => {
+  const singleArgs = buildExclusiveCreateArgs({ path: "journal/2026-12-01.md", content: "# Daily\n" });
+  assert.deepEqual(singleArgs, {
+    path: "journal/2026-12-01.md",
+    content: "# Daily\n",
+    createDirs: true,
+    createOnly: true,
+  });
+  assert.equal("scope" in singleArgs, false);
+
+  const scopedArgs = buildExclusiveCreateArgs({ path: "ws/docs/note.md", content: "# Note\n", scope: "all" });
+  assert.equal(scopedArgs.scope, "all");
+  assert.equal(scopedArgs.createOnly, true);
+  assert.equal(scopedArgs.createDirs, true);
+
+  // Direct create call returns exists when server reports existing GBK/binary/race target
+  const calls = [];
+  const existsOutcome = await executeExclusiveCreate(
+    async (args) => {
+      calls.push(args);
+      return {
+        isError: false,
+        structuredContent: {
+          path: args.path,
+          saved: false,
+          conflict: true,
+          exists: true,
+          diskBytes: 42,
+        },
+      };
+    },
+    { path: "docs/gbk-note.md", content: "# Template\n" },
+  );
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].createOnly, true);
+  assert.equal(existsOutcome.status, "exists");
+  assert.equal(existsOutcome.data.diskBytes, 42);
+
+  // Returns created when server atomically created the file
+  const createdOutcome = await executeExclusiveCreate(
+    async (args) => ({
+      isError: false,
+      content: [{ type: "text", text: JSON.stringify({ path: args.path, saved: true, conflict: false, exists: false }) }],
+    }),
+    { path: "docs/new.md", content: "# New\n" },
+  );
+  assert.equal(createdOutcome.status, "created");
+
+  // Handles tool error and fallback structured parsing cleanly
+  const errOutcome = parseCreateResult({ isError: true, content: [{ type: "text", text: "invalid path" }] });
+  assert.equal(errOutcome.status, "error");
+  assert.equal(errOutcome.message, "invalid path");
 });
