@@ -440,9 +440,22 @@ function renderAuto(data) {
   renderPending();
 }
 
+// How full a session's context is, in percent, or null when that cannot be told. A report
+// that leaves the percentage out may still carry the token count and the size of the window.
+function contextShare(context) {
+  if (!context) return null;
+  if (typeof context.used_percent === "number") return context.used_percent;
+  if (typeof context.used_tokens === "number" && context.window_tokens) {
+    return (context.used_tokens / context.window_tokens) * 100;
+  }
+  return null;
+}
+
 function sessionsAbove(percent) {
-  return liveSessions.filter(session => session.context && typeof session.context.used_percent === "number"
-    && session.context.used_percent >= percent).length;
+  return liveSessions.filter(session => {
+    const share = contextShare(session.context);
+    return share !== null && share >= percent;
+  }).length;
 }
 
 // Turning the feature on always asks first; so does lowering the share below a

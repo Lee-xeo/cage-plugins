@@ -4,9 +4,10 @@
 # for each signed-in account the 5-hour and 7-day usage limits.
 #
 # The primary source is the snapshots written by collector.py, the status line
-# script. Until a session has refreshed its status line, the session registry
-# and the tail of its transcript fill in what they can. Python's standard
-# library only; nothing here uses the network.
+# script. Where a session has no snapshot, or has replied since its snapshot
+# was taken and no longer redraws its status line, the session registry and
+# the tail of its transcript fill in what they can. Python's standard library
+# only; nothing here uses the network.
 import glob
 import json
 import os
@@ -23,13 +24,14 @@ if HERE not in sys.path:
 
 import collector as meter  # noqa: E402  (shared formatting and snapshot location)
 
-VERSION = "0.2.3"
+VERSION = "0.2.4"
 HOME = os.path.expanduser("~")
 SETTINGS_PATH = os.path.join(HOME, ".claude", "settings.json")
 BACKUP_DIR = os.path.join(meter.STATE_DIR, "backups")
 COLLECTOR_PATH = os.path.join(HERE, "collector.py")
 COLLECTOR_MARK = "session-meter/collector.py"
 SNAPSHOT_MAX_AGE = 7 * 24 * 3600
+SNAPSHOT_LAG = 15  # seconds; a session redraws its status line well within this after a reply
 ORPHAN_MAX_AGE = 600
 MAX_JSON_BYTES = 4 << 20
 TAIL_BYTES = (512 << 10, 4 << 20)
@@ -204,7 +206,7 @@ def read_registry(config):
     return sessions
 
 
-# --- transcript tail, for sessions that have no snapshot yet ---------------
+# --- transcript tail, for what a snapshot does not tell ---------------------
 
 _tail_cache = {}
 
@@ -238,12 +240,12 @@ def scan_tail(path, size, span):
             continue
         tokens = sum(meter.number(usage.get(key)) or 0
                      for key in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
-        return {"model": model, "effort": meter.text(entry.get("effort"), 20), "tokens": int(tokens)}
+        return {"model": model, "effort": meter.text(entry.get("effort"), 20), "tokens": int(tokens), "at": row_time(entry)}
     return None
 
 
 def transcript_info(path):
-    """Model, effort and context tokens of the latest main-conversation reply."""
+    """Model, effort and context tokens of the latest main-conversation reply, and when it was written."""
     try:
         stat = os.stat(path)
     except OSError:
@@ -262,6 +264,8 @@ def transcript_info(path):
         info = None
     if info:
         info["updated_at"] = int(stat.st_mtime)
+        if info["at"] is None:
+            info["at"] = stat.st_mtime  # the row carries no time of its own
     if len(_tail_cache) > 200:
         _tail_cache.clear()
     _tail_cache[path] = (key, info)
@@ -449,7 +453,30 @@ def transcript_of(session, config, snap):
     return find_transcript(config, session)
 
 
-def describe_session(session, config, entry, snap):
+def outdated(snap, used, info, collecting, now):
+    """Whether a session has replied since its snapshot was taken, and the snapshot will not catch up.
+
+    A session redraws its status line after every reply, so the context use in
+    its snapshot (used) normally equals that of the latest reply in its
+    transcript (info). When the two differ:
+
+      - with the line turned off (collecting false) nothing redraws it any
+        more, so the transcript is the newer of the two;
+      - with the line on, the session is about to redraw it. Only a reply
+        written after the snapshot, which the snapshot has still not caught up
+        with SNAPSHOT_LAG seconds later, shows that this session is not
+        redrawing its line.
+    """
+    if not info or used is None or info["tokens"] == used:
+        return False
+    if not collecting:
+        return True
+    captured = meter.number(snap.get("captured_at")) or 0
+    # A snapshot keeps whole seconds, so it may have been taken up to a second later than it says.
+    return info["at"] > captured + 1 and now - info["at"] > SNAPSHOT_LAG
+
+
+def describe_session(session, config, entry, snap, collecting, now):
     cwd = (entry or {}).get("cwd") or (snap or {}).get("cwd")
     transcript = transcript_of(session, config, snap)
     # The sidebar's own wording comes first, so a row can be matched to its entry there.
@@ -468,6 +495,7 @@ def describe_session(session, config, entry, snap):
         "source": None,
         "updated_at": (entry or {}).get("updated_at"),
     }
+    info = transcript_info(transcript) if transcript else None
     if snap:
         model = snap.get("model") if isinstance(snap.get("model"), dict) else {}
         window = snap.get("context_window") if isinstance(snap.get("context_window"), dict) else {}
@@ -480,16 +508,27 @@ def describe_session(session, config, entry, snap):
             record["context"] = {"used_tokens": int(used), "window_tokens": int(size) if size else None, "used_percent": share}
         record["source"] = "status_line"
         record["updated_at"] = max(record["updated_at"] or 0, int(snap.get("captured_at") or 0)) or None
-    if record["model"] is None or record["context"]["used_tokens"] is None:
-        info = transcript_info(transcript) if transcript else None
-        if info:
-            if record["model"] is None:
+        if outdated(snap, record["context"]["used_tokens"], info, collecting, now):
+            # The snapshot is history. What every reply changes comes from the transcript, and the
+            # share of the window, which only the status line reports, is left out. The size of the
+            # window is still the model's, and is kept: the compaction point is placed by it.
+            same = canonical_model(info["model"]) == canonical_model(model.get("id"))
+            if not same:
                 record["model"] = {"id": info["model"], "name": meter.pretty_model(info["model"])}
-                record["effort"] = record["effort"] or info["effort"]
-            if record["context"]["used_tokens"] is None:
-                record["context"]["used_tokens"] = info["tokens"]
-            record["source"] = record["source"] or "transcript"
+            record["effort"] = info["effort"] or (record["effort"] if same else None)
+            record["fast"] = record["fast"] and same
+            record["context"] = {"used_tokens": info["tokens"], "window_tokens": int(size) if size and same else None,
+                                 "used_percent": None}
+            record["source"] = "transcript"
             record["updated_at"] = max(record["updated_at"] or 0, info["updated_at"]) or None
+    if info and (record["model"] is None or record["context"]["used_tokens"] is None):
+        if record["model"] is None:
+            record["model"] = {"id": info["model"], "name": meter.pretty_model(info["model"])}
+            record["effort"] = record["effort"] or info["effort"]
+        if record["context"]["used_tokens"] is None:
+            record["context"]["used_tokens"] = info["tokens"]
+        record["source"] = record["source"] or "transcript"
+        record["updated_at"] = max(record["updated_at"] or 0, info["updated_at"]) or None
     return record
 
 
@@ -507,6 +546,9 @@ def status_line_state():
 def report(directory=None):
     now = int(time.time())
     snapshots = read_snapshots(now)
+    line = status_line_state()
+    # A line that needs an update may still run the script from where the plugin was before.
+    collecting = line in ("enabled", "stale")
     by_config = {}
     for snap in snapshots.values():
         by_config.setdefault(config_of(snap.get("transcript_path")), []).append(snap)
@@ -519,13 +561,13 @@ def report(directory=None):
         own += [snapshots[session] for session in (registry or {}) if session in snapshots and snapshots[session] not in own]
         sessions = []
         for session, entry in (registry or {}).items():
-            sessions.append(describe_session(session, config, entry, snapshots.get(session)))
+            sessions.append(describe_session(session, config, entry, snapshots.get(session), collecting, now))
             placed.append((config, sessions[-1], entry.get("started_at"), transcript_of(session, config, snapshots.get(session))))
         if registry is None:
             # No registry to say which sessions still run: trust recent snapshots.
             for snap in own:
                 if now - snap["captured_at"] <= ORPHAN_MAX_AGE:
-                    sessions.append(describe_session(snap["session_id"], config, None, snap))
+                    sessions.append(describe_session(snap["session_id"], config, None, snap, collecting, now))
         limits = account_limits(config, own, now)
         if not sessions and not any(limits.values()):
             continue
@@ -539,7 +581,7 @@ def report(directory=None):
     except (ValueError, OSError) as failure:
         auto = {"enabled": False, "percent": PERCENT_DEFAULT, "available": False, "models": [],
                 "percent_range": [PERCENT_MIN, PERCENT_MAX], "error": str(failure)}
-    return {"generated_at": now, "accounts": accounts, "status_line": {"state": status_line_state()}, "auto_compact": auto}
+    return {"generated_at": now, "accounts": accounts, "status_line": {"state": line}, "auto_compact": auto}
 
 
 def summary(data):
