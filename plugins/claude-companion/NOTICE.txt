@@ -17,7 +17,7 @@ Required Notice: Copyright (c) 2026 liangcka (https://github.com/liangcka/xiaoke
 交互设计参考
 https://github.com/liangcka/xiaoke-quota/blob/f1a82ff5549eadfe7d97ac1d76492178ed70a63c/app/ClaudeNiang.ps1
 
-Token 的四项求和、今日和近七天窗口参考了原版小克的本地统计。Cage 版从 Claude Code 的回合结束事件采集，再从本地用量记录汇总。
+Token 的四项求和参考了原版小克的本地统计。Cage 版从 Claude Code 的回合结束事件采集，再从本地用量记录累计 Token 与 API 等价金额。
 https://github.com/liangcka/xiaoke-quota/blob/f1a82ff5549eadfe7d97ac1d76492178ed70a63c/app/Collector.ps1
 
 角色美术

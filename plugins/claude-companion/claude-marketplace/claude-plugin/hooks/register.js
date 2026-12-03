@@ -21,7 +21,8 @@ function quota(windows, kind) {
 }
 
 // Cage rewrites its filtered Desktop identity summary on a login change.
-// Stat the file only. Neither the account data nor this stamp is persisted.
+// Read only file metadata. A default Desktop notice carries the timestamp in
+// the private notification queue for login matching; public snapshots omit it.
 async function accountStamp($) {
   let runtime = await $.env.get('XDG_RUNTIME_DIR')
   if (!/^\/run\/(?:cage-desktop|desktop-[A-Za-z0-9_-]+)$/.test(runtime || '')) {
@@ -233,7 +234,8 @@ async function saveQuota($, sessions, windows) {
 
 export function register(on) {
   // Different running instances, including two accounts resuming the same
-  // transcript, get different names. Never persist the Claude session ID.
+  // transcript, get different public IDs. Only private default Desktop notices
+  // carry the native session IDs so the local consumer can resolve a title.
   const sessions = new Map()
   let tail = Promise.resolve()
 

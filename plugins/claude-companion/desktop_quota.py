@@ -11,7 +11,7 @@ import subprocess
 import tempfile
 import threading
 import time
-from turn_records import private_dir
+from turn_records import instant, private_dir
 
 
 SCOPE = "/run/cage-desktop/account-scope"
@@ -98,7 +98,8 @@ def _identity_mtime():
 def _publish_meter(scope, before, summary):
     if before is None or summary is None:
         return
-    snapshot = {"accountMtimeMs": before, "fiveHour": summary["fiveHour"], "sevenDay": summary["sevenDay"]}
+    snapshot = {"accountMtimeMs": before, "subject": scope[1],
+                "fiveHour": summary["fiveHour"], "sevenDay": summary["sevenDay"]}
     tmp = None
     try:
         private_dir(METER.parent)
@@ -115,6 +116,37 @@ def _publish_meter(scope, before, summary):
                 tmp.unlink(missing_ok=True)
             except OSError:
                 pass
+
+
+def read_cached_account_quota():
+    """Return display fields from the active account's meter without starting a refresh."""
+    scope, stamp = _scope(), _identity_mtime()
+    if scope is None or stamp is None:
+        return None
+    try:
+        snapshot = json.loads(_read_runtime(METER, 8192))
+    except (ValueError, RecursionError):
+        return None
+    if (not isinstance(snapshot, dict) or snapshot.get("subject") != scope[1]
+            or snapshot.get("accountMtimeMs") != stamp):
+        return None
+    # Reuse the native meter's percentage, timestamp and reset validation.
+    raw = {"identity": scope[1]}
+    for field, key in (("five_hour", "fiveHour"), ("seven_day", "sevenDay")):
+        meter = snapshot.get(key)
+        if not isinstance(meter, dict):
+            continue
+        remaining = meter.get("remainingPercent")
+        observed = instant(meter.get("observedAt"))
+        reset = instant(meter.get("resetsAt"))
+        if (type(remaining) not in (int, float) or not 0 <= remaining <= 100 or not observed
+                or (meter.get("resetsAt") is not None and not reset)):
+            continue
+        raw[field] = {"used_percentage": 100 - remaining, "observed_at": int(observed.timestamp()),
+                      "resets_at": int(reset.timestamp()) if reset else 0}
+    if _identity_mtime() != stamp or _scope() != scope:
+        return None
+    return _summary(raw, scope[1])
 
 
 def _summary(raw, subject, live_since=None):

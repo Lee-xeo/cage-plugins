@@ -21,11 +21,10 @@
 
   let hostReady = false;
   let hostVisible = true;
+  let wasVisible = !document.hidden;
   let status = null;
   let generation = 0;
-  let pollTimer;
-  let polling = false;
-  let again = false;
+  let readingQuota = false;
   let mode = "idle";
   let expression = "idle";
   let bubbleTimer;
@@ -135,6 +134,7 @@
 
   function openQuota() {
     mode = "quota";
+    if (hostReady && visible()) void readQuota();
     renderQuota(true);
     scheduleClose(8000);
   }
@@ -200,7 +200,7 @@
     quotas.replaceChildren();
     drawMeter(large, keys, false);
     setPageAction("听语录");
-    speech.textContent = keys.length ? "额度" :
+    speech.textContent = keys.length ? "额度" : readingQuota ? "正在读取桌面额度…" :
       window.parent === window ? "离线预览 · 没有桌面账号读数" : "桌面账号额度暂未返回";
     for (const key of keys) {
       const reading = status[key];
@@ -223,7 +223,7 @@
       quotas.append(row);
     }
     const stamp = timeText(status?.quotaAt);
-    quotaStamp.textContent = "桌面账号" + (stamp ? " · " + stamp : "");
+    quotaStamp.textContent = "账号额度更新于 " + stamp;
     if (announce) announcer.textContent = [speech.textContent, ...Array.from(quotas.children, row =>
       Array.from(row.children, cell => cell.textContent).join(" "))].join("，");
   }
@@ -318,7 +318,7 @@
   });
 
   async function callTool(name, args) {
-    const result = await rpc("tools/call", { name, arguments: args });
+    const result = await rpc("tools/call", { name, arguments: args }, 190000);
     if (result?.isError) throw new Error("Cage tool failed");
     if (result?.structuredContent) return result.structuredContent;
     const text = result?.content?.find(item => item.type === "text");
@@ -335,48 +335,38 @@
     connection.hidden = !show;
   }
 
-  function queuePoll(delay = 0) {
-    clearTimeout(pollTimer);
-    if (!hostReady || !visible()) return;
-    if (polling) { again = true; return; }
-    pollTimer = setTimeout(poll, delay);
-  }
-
-  async function poll() {
-    if (!visible() || !hostReady) return;
-    polling = true;
+  async function readQuota() {
+    if (readingQuota) return;
+    readingQuota = true;
     const revision = generation;
-    let delay = 4000;
+    status = null;
     try {
-      const response = await callTool("xiaoke_overlay_status", {});
+      const response = await callTool("xiaoke_overlay_status", { includeQuota: true });
       if (revision !== generation || !visible()) return;
       const reading = response?.quota;
-      status = ["desktop-account-live", "desktop-account-cache"].includes(reading?.source) ? reading : null;
-      setConnection("桌面账号", false);
-      renderQuota();
+      status = reading?.source === "desktop-account-cache" ? reading : null;
+      setConnection(status ? "桌面账号" : "暂无账号额度", !status);
     } catch {
       if (revision !== generation || !visible()) return;
-      status = null;
-      setConnection("等待重连");
-      renderQuota();
-      delay = 6000;
+      setConnection("点击小克可重试");
     } finally {
-      polling = false;
-      if (again) { delay = 0; again = false; }
-      queuePoll(delay);
+      readingQuota = false;
+      if (revision === generation && visible()) renderQuota(true);
     }
   }
 
   function changeVisibility() {
+    if (wasVisible === visible()) return;
+    wasVisible = visible();
     // Discard responses from before the last visibility change.
     generation++;
+    status = null;
     if (!visible()) {
       cancelTouchAudio();
       clearTimeout(tapTimer);
-      clearTimeout(pollTimer);
       clearBubble();
       setFace("idle");
-    } else queuePoll();
+    } else renderQuota();
     scheduleBlink();
   }
 
@@ -429,11 +419,9 @@
       hostReady = true;
       muted = init.state?.muted === true;
       updateSound();
-      setConnection("正在读取");
-      queuePoll();
+      setConnection("桌面账号", false);
     } catch {
       setConnection("未连接 Cage");
-      setTimeout(initialize, 4500);
     }
   }
 
