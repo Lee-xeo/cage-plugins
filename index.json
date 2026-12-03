@@ -2735,6 +2735,117 @@
       "bytes": 101136
     },
     {
+      "name": "xcode-tools",
+      "version": "0.1.3",
+      "description": "Build and test Xcode projects and work with simulators using MobileBuildMCP. Use Apple’s Xcode MCP for editor and IDE operations.",
+      "permissions": [
+        "files",
+        "commands",
+        "screen",
+        "input",
+        "network"
+      ],
+      "author": {
+        "name": "jiajun-dev"
+      },
+      "i18n": {
+        "zh-CN": {
+          "displayName": "宿主机 Xcode 接入",
+          "description": "用 Mac 上的 Xcode 构建项目、运行测试，查看项目信息和可用的模拟器。优先使用 MobileBuildMCP，也可通过 Apple 官方的 Xcode MCP 在 IDE 中执行操作。"
+        },
+        "zh-TW": {
+          "displayName": "連接宿主機上的 Xcode",
+          "description": "使用 Mac 上的 Xcode 建置專案、執行測試，查看專案資訊和可用的模擬器。優先使用 MobileBuildMCP，也可透過 Apple 官方的 Xcode MCP 在 IDE 中執行操作。"
+        },
+        "ru": {
+          "displayName": "Доступ к Xcode на хосте",
+          "description": "Собирает проекты и запускает тесты в Xcode на Mac, показывает сведения о проектах и список доступных симуляторов. В первую очередь использует MobileBuildMCP. Для работы в IDE также доступен официальный Xcode MCP от Apple."
+        },
+        "ar": {
+          "displayName": "الاتصال بـ Xcode على جهاز Mac المضيف",
+          "description": "يبني المشاريع ويشغّل الاختبارات باستخدام Xcode على جهاز Mac، ويعرض معلومات المشاريع وقائمة المحاكيات المتاحة. يستخدم MobileBuildMCP أولًا، ويتيح أيضًا تنفيذ إجراءات في بيئة التطوير عبر Xcode MCP الرسمي من Apple."
+        },
+        "fa": {
+          "displayName": "دسترسی به Xcode روی مک میزبان",
+          "description": "با Xcode روی مک، پروژه‌ها را می‌سازد، آزمون‌ها را اجرا می‌کند و اطلاعات پروژه‌ها و فهرست شبیه‌سازهای در دسترس را نشان می‌دهد. اولویت با MobileBuildMCP است. برای کار در محیط توسعه می‌توان از Xcode MCP رسمی اپل هم استفاده کرد."
+        },
+        "ko": {
+          "displayName": "호스트 Mac의 Xcode에 연결",
+          "description": "Mac의 Xcode로 프로젝트를 빌드하고 테스트를 실행하며, 프로젝트 정보와 사용 가능한 시뮬레이터를 확인합니다. MobileBuildMCP를 우선 사용하며, IDE 내 작업에는 Apple 공식 Xcode MCP도 사용할 수 있습니다."
+        },
+        "es": {
+          "displayName": "Acceso a Xcode en el Mac anfitrión",
+          "description": "Compila proyectos y ejecuta pruebas con Xcode en el Mac. Muestra información sobre los proyectos y la lista de simuladores disponibles. Da prioridad a MobileBuildMCP. Para trabajar en el IDE también admite Xcode MCP, la opción oficial de Apple."
+        },
+        "my": {
+          "displayName": "ဟို့စ် Mac ရှိ Xcode နှင့် ချိတ်ဆက်မှု",
+          "description": "Mac ပေါ်ရှိ Xcode ဖြင့် ပရောဂျက်များကို build လုပ်ပြီး စမ်းသပ်မှုများကို လုပ်ဆောင်သည်။ ပရောဂျက်အချက်အလက်နှင့် အသုံးပြုနိုင်သော simulator များကို ကြည့်နိုင်သည်။ MobileBuildMCP ကို ဦးစားပေးသုံးပြီး IDE အတွင်း အလုပ်လုပ်ရန် Apple ၏ တရားဝင် Xcode MCP ကိုလည်း အသုံးပြုနိုင်သည်။"
+        },
+        "be": {
+          "displayName": "Доступ да Xcode на хост-машыне",
+          "description": "Збірае праекты і запускае тэсты ў Xcode на Mac, паказвае звесткі пра праекты і спіс даступных сімулятараў. У першую чаргу выкарыстоўвае MobileBuildMCP. Для працы ў IDE таксама можна выкарыстоўваць афіцыйны Xcode MCP ад Apple."
+        },
+        "ps": {
+          "displayName": "په کوربه Mac کې Xcode ته لاسرسی",
+          "description": "په Mac کې د Xcode په مرسته پروژې جوړوي، ازموینې چلوي او د پروژو معلومات او د شته سیمولېټرونو لړلیک ښيي. لومړی MobileBuildMCP کاروي. په IDE کې د کار لپاره د Apple رسمي Xcode MCP هم کارولی شئ."
+        },
+        "prs": {
+          "displayName": "دسترسی به Xcode در مک میزبان",
+          "description": "پروژه‌ها را با Xcode در مک می‌سازد، آزمایش‌ها را اجرا می‌کند و معلومات پروژه‌ها و فهرست شبیه‌سازهای موجود را نشان می‌دهد. نخست از MobileBuildMCP استفاده می‌کند. برای کار در محیط انکشاف می‌توانید از Xcode MCP رسمی اپل نیز استفاده کنید."
+        },
+        "am": {
+          "displayName": "በአስተናጋጁ Mac ላይ ካለው Xcode ጋር መገናኘት",
+          "description": "በMac ላይ ባለው Xcode ፕሮጀክቶችን ይገነባል፣ ሙከራዎችንም ያካሂዳል። የፕሮጀክት መረጃና የሚገኙትን ሲሙሌተሮች ዝርዝር ያሳያል። ለMobileBuildMCP ቅድሚያ ይሰጣል። በIDE ውስጥ ለመሥራት የApple ይፋዊ Xcode MCPንም መጠቀም ይቻላል።"
+        },
+        "so": {
+          "displayName": "Ku xir Xcode ee Mac-ga martigeliyaha ah",
+          "description": "Waxay mashaariicda ku dhistaa Xcode ee Mac-ga, waxayna socodsiisaa tijaabooyinka. Waxay muujisaa xogta mashaariicda iyo liiska simulatorrada la heli karo. Waxay mudnaanta siisaa MobileBuildMCP. Hawlaha IDE-ga waxa kale oo lagu qaban karaa Xcode MCP ee rasmiga ah ee Apple."
+        },
+        "ti": {
+          "displayName": "ምስቲ ኣብዚ Mac ዘሎ Xcode ምትእስሳር",
+          "description": "ብXcode ኣብ Mac ፕሮጀክትታት ይሃንጽን ፈተናታት የካይድን። ሓበሬታ ፕሮጀክትታትን ዝርዝር ናይቶም ዝርከቡ ሲሙሌተራትን የርኢ። ንMobileBuildMCP ቀዳምነት ይህብ። ኣብ IDE ንምስራሕ ነቲ ወግዓዊ Xcode MCP ናይ Apple እውን ምጥቃም ይከኣል።"
+        },
+        "fr": {
+          "displayName": "Accès à Xcode sur le Mac hôte",
+          "description": "Compile les projets et exécute les tests avec Xcode sur le Mac. Affiche les informations sur les projets et la liste des simulateurs disponibles. Utilise MobileBuildMCP en priorité. Le serveur Xcode MCP officiel d’Apple permet aussi de travailler dans l’IDE."
+        }
+      },
+      "displayName": "Xcode for Mac",
+      "platforms": [
+        "darwin"
+      ],
+      "categories": [
+        "developer"
+      ],
+      "kind": "host",
+      "engines": {
+        "cage": ">=0.2.3"
+      },
+      "contributes": {
+        "mcpServers": [
+          {
+            "id": "xcode",
+            "command": [
+              "node",
+              "server.cjs",
+              "${PROJECT_DIR}"
+            ]
+          }
+        ]
+      },
+      "runtime": "node",
+      "source": {
+        "project": "getsentry/MobileBuildMCP",
+        "version": "2.7.1",
+        "license": "MIT",
+        "url": "https://github.com/getsentry/MobileBuildMCP"
+      },
+      "icon": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/plugins/xcode-tools/icon.png",
+      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/xcode-tools-0.1.3.tar.gz",
+      "sha256": "9383f413ea6c5c9fed0524164081f932e0948f5b7452e73f27b7884256105ee6",
+      "bytes": 178811
+    },
+    {
       "name": "desktop-control",
       "version": "0.3.2",
       "description": "Sees the screen and uses the mouse and keyboard of this computer.",
