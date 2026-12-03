@@ -13,6 +13,7 @@ import re
 import sys
 import tempfile
 import time
+import zlib
 
 # Only HOME decides the location: this script and the server that reads the
 # snapshots start with different environments, so XDG variables are ignored.
@@ -22,13 +23,16 @@ MAX_INPUT = 1 << 20
 SESSION_ID = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
 WINDOWS = ("five_hour", "seven_day")
 FALLBACK_LINE = "Claude"
+TAIL_MARK = 256  # how many of a transcript's last bytes a snapshot keeps a check value of
+# What reading JSON can raise. Input nested too deep raises RecursionError, which is not a ValueError.
+BAD_JSON = (ValueError, RecursionError)
 
 
 def number(value):
-    """value when it is a real number, otherwise None."""
+    """value when it is a number that a count, a share or a time could be, otherwise None."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    return value
+    return value if -1e15 < value < 1e15 else None  # which leaves out NaN and the infinities as well
 
 
 def text(value, limit=400):
@@ -89,6 +93,23 @@ def valid_window(data, now):
     return {"used_percentage": used, "resets_at": int(reset)}
 
 
+def transcript_mark(path):
+    """How many bytes the session's transcript holds right now, and a check value of the last of
+    them; (None, None) when that cannot be told."""
+    if not isinstance(path, str) or not path or "\0" in path:
+        return None, None
+    try:
+        if not os.path.isfile(path):
+            # Not written yet is a length of 0; anything else that is no file is not measured.
+            return (None, None) if os.path.lexists(path) else (0, zlib.crc32(b""))
+        with open(path, "rb") as file:
+            size = os.fstat(file.fileno()).st_size
+            file.seek(max(0, size - TAIL_MARK))
+            return size, zlib.crc32(file.read(min(size, TAIL_MARK)))
+    except (OSError, ValueError):
+        return None, None
+
+
 def snapshot(payload, now):
     """The part of the status line input worth keeping."""
     model = payload.get("model") if isinstance(payload.get("model"), dict) else {}
@@ -96,6 +117,7 @@ def snapshot(payload, now):
     workspace = payload.get("workspace") if isinstance(payload.get("workspace"), dict) else {}
     window = payload.get("context_window") if isinstance(payload.get("context_window"), dict) else {}
     rate = payload.get("rate_limits") if isinstance(payload.get("rate_limits"), dict) else {}
+    size, tail = transcript_mark(payload.get("transcript_path"))
     limits = {}
     for key in WINDOWS:
         reading = valid_window(rate.get(key), now)
@@ -117,6 +139,11 @@ def snapshot(payload, now):
         },
         "rate_limits": limits,
         "transcript_path": text(payload.get("transcript_path"), 2048),
+        # How long the transcript was at this moment tells which of its rows the session had
+        # written by then, which captured_at, a whole second, cannot. The check value of its
+        # last bytes tells whether a transcript is still the one that was measured.
+        "transcript_size": size,
+        "transcript_tail": tail,
         "version": text(payload.get("version"), 40),
     }
 
@@ -197,8 +224,9 @@ def render_line(snap, now, columns=None, color=True):
 
 
 def emit(line):
-    # Bytes, so the separators survive whatever locale the terminal runs under.
-    sys.stdout.buffer.write((line + "\n").encode("utf-8"))
+    # One line, whatever a name in the input held. Bytes, so the separators survive whatever
+    # locale the terminal runs under.
+    sys.stdout.buffer.write((" ".join(line.split()) + "\n").encode("utf-8"))
     sys.stdout.buffer.flush()
 
 
@@ -208,7 +236,7 @@ def main():
     if len(raw) <= MAX_INPUT:
         try:
             payload = json.loads(raw)
-        except (ValueError, TypeError):
+        except (*BAD_JSON, TypeError):
             payload = None
     if not isinstance(payload, dict):
         emit(FALLBACK_LINE)

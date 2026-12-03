@@ -40,6 +40,7 @@ const STRINGS = {
     busy: "忙碌",
     idle: "空闲",
     tokensOnly: "启用终端状态栏后，这里会显示窗口大小和占用百分比",
+    tokensOnlyOn: "这个会话暂时没有占用百分比的读数；它的终端状态栏下次更新后，这里会显示",
     lineOn: "终端状态栏已启用",
     lineOff: "终端状态栏未启用",
     lineStale: "终端状态栏需要更新",
@@ -86,6 +87,7 @@ const STRINGS = {
     busy: "忙碌",
     idle: "閒置",
     tokensOnly: "啟用終端機狀態列後，這裡會顯示視窗大小與使用百分比",
+    tokensOnlyOn: "這個工作階段暫時沒有使用百分比的讀數；它的終端機狀態列下次更新後，這裡會顯示",
     lineOn: "終端機狀態列已啟用",
     lineOff: "終端機狀態列未啟用",
     lineStale: "終端機狀態列需要更新",
@@ -132,6 +134,7 @@ const STRINGS = {
     busy: "Busy",
     idle: "Idle",
     tokensOnly: "Turn on the terminal status line to see the window size and percentage here",
+    tokensOnlyOn: "No percentage reading for this session at the moment; it appears here once the session's terminal status line next updates",
     lineOn: "Terminal status line is on",
     lineOff: "Terminal status line is off",
     lineStale: "Terminal status line needs an update",
@@ -309,7 +312,7 @@ function sessionNode(session) {
     row.appendChild(make("span", "ctx-amount", amount));
     const shown = make("span", "pct", known ? `${Math.round(context.used_percent)}%` : "—");
     if (known && toneFor(context.used_percent)) shown.classList.add(toneFor(context.used_percent));
-    if (!known && !waiting) row.title = text.tokensOnly;
+    if (!known && !waiting) row.title = lineState === "enabled" || lineState === "stale" ? text.tokensOnlyOn : text.tokensOnly;
     row.appendChild(shown);
     node.appendChild(row);
   }
@@ -562,9 +565,9 @@ async function refresh(manual) {
     if (signature !== lastSignature) {
       lastSignature = signature;
       auto = data.auto_compact || null;  // the session rows place their marks by it
+      renderFooter(data.status_line ? data.status_line.state : "");  // and word their hints by the line's state
       renderAccounts(data);
       renderAuto(data);
-      renderFooter(data.status_line ? data.status_line.state : "");
       syncHeight();
     }
   } catch (failure) {

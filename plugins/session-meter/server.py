@@ -4,9 +4,9 @@
 # for each signed-in account the 5-hour and 7-day usage limits.
 #
 # The primary source is the snapshots written by collector.py, the status line
-# script. Where a session has no snapshot, or has replied since its snapshot
-# was taken and no longer redraws its status line, the session registry and
-# the tail of its transcript fill in what they can. Python's standard library
+# script. Where a session has no snapshot, or its transcript holds a later
+# reading of its context than its snapshot does, the session registry and the
+# tail of the transcript fill in what they can. Python's standard library
 # only; nothing here uses the network.
 import glob
 import json
@@ -16,6 +16,7 @@ import shlex
 import sys
 import tempfile
 import time
+import zlib
 from datetime import datetime
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -24,14 +25,15 @@ if HERE not in sys.path:
 
 import collector as meter  # noqa: E402  (shared formatting and snapshot location)
 
-VERSION = "0.2.4"
+VERSION = "0.2.5"
 HOME = os.path.expanduser("~")
 SETTINGS_PATH = os.path.join(HOME, ".claude", "settings.json")
 BACKUP_DIR = os.path.join(meter.STATE_DIR, "backups")
 COLLECTOR_PATH = os.path.join(HERE, "collector.py")
 COLLECTOR_MARK = "session-meter/collector.py"
 SNAPSHOT_MAX_AGE = 7 * 24 * 3600
-SNAPSHOT_LAG = 15  # seconds; a session redraws its status line well within this after a reply
+SNAPSHOT_LAG = 15  # seconds; a session redraws its status line well within this of a change
+READINGS_KEPT = 200  # at most this many of a transcript's latest readings are looked at
 ORPHAN_MAX_AGE = 600
 MAX_JSON_BYTES = 4 << 20
 TAIL_BYTES = (512 << 10, 4 << 20)
@@ -89,11 +91,11 @@ TOOLS = [
 def load_json(path):
     """The JSON object stored at path, or None when it is missing or unusable."""
     try:
-        if os.path.getsize(path) > MAX_JSON_BYTES:
+        if not os.path.isfile(path) or os.path.getsize(path) > MAX_JSON_BYTES:  # opening a pipe would wait for ever
             return None
         with open(path, encoding="utf-8") as file:
             data = json.load(file)
-    except (OSError, ValueError):
+    except (OSError, *meter.BAD_JSON):
         return None
     return data if isinstance(data, dict) else None
 
@@ -111,19 +113,24 @@ def within(path, folder):
 
 def read_snapshots(now):
     snapshots = {}
-    for path in glob.glob(os.path.join(meter.SNAPSHOT_DIR, "*.json")):
+    for path in glob.glob(os.path.join(glob.escape(meter.SNAPSHOT_DIR), "*.json")):
         data = load_json(path)
         if not data or not isinstance(data.get("session_id"), str):
             continue
         captured = meter.number(data.get("captured_at"))
         if captured is None or captured > now + 300:
             continue
+        try:
+            # The file system's own time, to set against that of the settings file: see outdated.
+            data["file_time"] = os.stat(path).st_mtime
+        except OSError:
+            data["file_time"] = 0.0
         snapshots[data["session_id"]] = data
     return snapshots
 
 
 def prune_snapshots(now):
-    for path in glob.glob(os.path.join(meter.SNAPSHOT_DIR, "*.json")):
+    for path in glob.glob(os.path.join(glob.escape(meter.SNAPSHOT_DIR), "*.json")):
         try:
             if now - os.path.getmtime(path) > SNAPSHOT_MAX_AGE:
                 os.unlink(path)
@@ -145,7 +152,7 @@ def config_folders(snapshots):
     found = []
     candidates = [config_of(snap.get("transcript_path")) for snap in snapshots.values()]
     candidates.append(os.path.join(HOME, ".claude"))
-    candidates.extend(sorted(glob.glob(os.path.join(HOME, ".local", "share", "cage", "claude-accounts", "*", "config"))))
+    candidates.extend(sorted(glob.glob(os.path.join(glob.escape(HOME), ".local", "share", "cage", "claude-accounts", "*", "config"))))
     for candidate in candidates:
         if not candidate:
             continue
@@ -184,7 +191,7 @@ def read_registry(config):
     if not os.path.isdir(folder):
         return None
     sessions = {}
-    for path in glob.glob(os.path.join(folder, "*.json")):
+    for path in glob.glob(os.path.join(glob.escape(folder), "*.json")):
         entry = load_json(path)
         if not entry:
             continue
@@ -214,38 +221,103 @@ _tail_cache = {}
 def find_transcript(config, session):
     if not meter.SESSION_ID.match(session):
         return None
-    matches = glob.glob(os.path.join(glob.escape(config), "projects", "*", session + ".jsonl"))
+    matches = [path for path in glob.glob(os.path.join(glob.escape(config), "projects", "*", session + ".jsonl"))
+               if os.path.isfile(path)]
     return matches[0] if matches else None
 
 
+def context_tokens(usage):
+    """The context a reply was given, as Claude Code's status line counts it.
+
+    That is the input, the cache read and the cache written. Where a reply
+    took more than one request, usage lists each, and the figure is that of
+    the last one made for the reply itself, if it is a full set of counts.
+    """
+    keys = ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
+
+    def count(part):
+        return sum(meter.number(part.get(key)) or 0 for key in keys)
+
+    def counted(value):
+        return meter.number(value) is not None and value >= 0
+
+    total, requests = count(usage), usage.get("iterations")
+    if total and isinstance(requests, list):
+        own = [request for request in requests
+               if not (isinstance(request, dict) and request.get("type") in ("advisor_message", "compaction"))]
+        last = own[-1] if own else None
+        if (isinstance(last, dict) and last.get("type") in ("message", "fallback_message") and count(last) > 0
+                and all(counted(last.get(key)) for key in keys + ("output_tokens",))):
+            total = count(last)
+    return int(total)
+
+
 def scan_tail(path, size, span):
+    """The readings of the session's context in the last span bytes of a transcript, newest first.
+
+    Two kinds of row are a reading. A reply in the main conversation: its usage
+    is the context the reply was given. And the boundary a compaction leaves:
+    from there until the next reply Claude Code reports a context of 0, and so
+    does this. Each comes with its token count, the time its row carries (None
+    when it carries none) and where in the file the row ends; a reply also with
+    its model and effort.
+
+    The scan goes back until it has passed a reply, for the model, and two
+    different counts more than SNAPSHOT_LAG seconds older than the newest
+    reading. Whatever count a snapshot holds, that is far enough to tell for
+    how long the snapshot has been lacking a reading: see outdated. Returned
+    with the readings is whether the scan got that far, or to the start of
+    the transcript.
+    """
+    start = max(0, size - span)
     with open(path, "rb") as file:
-        file.seek(max(0, size - span))
-        lines = file.read(span).split(b"\n")
-    if size > span:
-        lines = lines[1:]  # the first piece starts mid-line
-    for line in reversed(lines):
-        if b'"assistant"' not in line or b'"usage"' not in line:
+        file.seek(start)
+        data = file.read(span)
+    lines = data.split(b"\n")
+    readings, named, beyond = [], False, set()
+    position = start + len(data)  # where the piece being looked at ends
+    for index in range(len(lines) - 1, 0 if start else -1, -1):  # past the start, the first piece begins mid-line
+        line = lines[index]
+        end, position = position, position - len(line) - 1
+        if b'"compact_boundary"' not in line and not (b'"assistant"' in line and b'"usage"' in line):
             continue
         try:
-            entry = json.loads(line)
-        except ValueError:
+            row = json.loads(line)
+        except meter.BAD_JSON:
             continue
-        if not isinstance(entry, dict) or entry.get("type") != "assistant" or entry.get("isSidechain"):
+        if not isinstance(row, dict) or row.get("isSidechain"):
             continue
-        message = entry.get("message")
-        usage = message.get("usage") if isinstance(message, dict) else None
-        model = message.get("model") if isinstance(message, dict) else None
-        if not isinstance(usage, dict) or not isinstance(model, str) or model.startswith("<"):
+        if row.get("type") == "system" and row.get("subtype") == "compact_boundary":
+            reading = {"tokens": 0, "model": None, "effort": None}
+        elif row.get("type") == "assistant":
+            message = row.get("message")
+            usage = message.get("usage") if isinstance(message, dict) else None
+            model = message.get("model") if isinstance(message, dict) else None
+            if not isinstance(usage, dict) or not isinstance(model, str) or model.startswith("<"):
+                continue
+            if row.get("isUnmetered") is True:  # a reply Claude Code keeps out of its own figure
+                continue
+            reading = {"tokens": context_tokens(usage), "model": model, "effort": meter.text(row.get("effort"), 20)}
+        else:
             continue
-        tokens = sum(meter.number(usage.get(key)) or 0
-                     for key in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
-        return {"model": model, "effort": meter.text(entry.get("effort"), 20), "tokens": int(tokens), "at": row_time(entry)}
-    return None
+        reading["at"], reading["end"] = row_time(row), end
+        readings.append(reading)
+        named = named or reading["model"] is not None
+        newest = readings[0]["at"]
+        if len(readings) > 1 and (newest is None or reading["at"] is None or reading["at"] < newest - SNAPSHOT_LAG):
+            beyond.add(reading["tokens"])
+        if len(readings) >= READINGS_KEPT or (named and len(beyond) > 1):
+            return readings, True
+    return readings, start == 0
 
 
 def transcript_info(path):
-    """Model, effort and context tokens of the latest main-conversation reply, and when it was written."""
+    """What the end of a transcript says about the session's context, or None when it says nothing.
+
+    tokens is the latest reading, readings the latest few, newest first (see
+    scan_tail), and whole whether those go as far back as scan_tail means
+    to; model and effort are those of the latest reply.
+    """
     try:
         stat = os.stat(path)
     except OSError:
@@ -254,18 +326,23 @@ def transcript_info(path):
     cached = _tail_cache.get(path)
     if cached and cached[0] == key:
         return cached[1]
-    info = None
+    readings, whole = [], False
     try:
         for span in TAIL_BYTES:
-            info = scan_tail(path, stat.st_size, span)
-            if info or stat.st_size <= span:
+            readings, whole = scan_tail(path, stat.st_size, span)
+            if whole or stat.st_size <= span:
                 break
     except OSError:
-        info = None
-    if info:
-        info["updated_at"] = int(stat.st_mtime)
-        if info["at"] is None:
-            info["at"] = stat.st_mtime  # the row carries no time of its own
+        readings = []
+    info = None
+    if readings:
+        for reading in readings:
+            if reading["at"] is not None:
+                reading["at"] = min(reading["at"], stat.st_mtime)  # no row is newer than the file that holds it
+        reply = next((reading for reading in readings if reading["model"]), {})
+        info = {"tokens": readings[0]["tokens"], "model": reply.get("model"), "effort": reply.get("effort"),
+                "readings": readings, "whole": whole, "path": path, "size": stat.st_size, "measured": {},
+                "written_at": stat.st_mtime, "updated_at": int(stat.st_mtime)}
     if len(_tail_cache) > 200:
         _tail_cache.clear()
     _tail_cache[path] = (key, info)
@@ -355,7 +432,7 @@ def first_prompt_title(path):
                 break
             try:
                 row = json.loads(line)
-            except ValueError:
+            except meter.BAD_JSON:
                 continue
             if isinstance(row, dict):
                 title = prompt_title(row)
@@ -375,7 +452,7 @@ def renamed_title(path, size):
             continue
         try:
             row = json.loads(line)
-        except ValueError:
+        except meter.BAD_JSON:
             continue
         if isinstance(row, dict) and not row.get("isSidechain") and row.get("type") == "custom-title":
             if isinstance(row.get("customTitle"), str) and row["customTitle"]:
@@ -453,35 +530,93 @@ def transcript_of(session, config, snap):
     return find_transcript(config, session)
 
 
-def outdated(snap, used, info, collecting, now):
-    """Whether a session has replied since its snapshot was taken, and the snapshot will not catch up.
+def measured(snap, info):
+    """How long the snapshot found this transcript to be, or None.
 
-    A session redraws its status line after every reply, so the context use in
-    its snapshot (used) normally equals that of the latest reply in its
-    transcript (info). When the two differ:
-
-      - with the line turned off (collecting false) nothing redraws it any
-        more, so the transcript is the newer of the two;
-      - with the line on, the session is about to redraw it. Only a reply
-        written after the snapshot, which the snapshot has still not caught up
-        with SNAPSHOT_LAG seconds later, shows that this session is not
-        redrawing its line.
+    None where the snapshot noted no length, and where the transcript is no
+    longer the one it measured: shorter than it was, or with other bytes at
+    that point than the snapshot keeps the check value of.
     """
-    if not info or used is None or info["tokens"] == used:
+    seen, mark = meter.number(snap.get("transcript_size")), snap.get("transcript_tail")
+    if seen is None or not 0 <= seen <= info["size"]:
+        return None
+    seen = int(seen)
+    if mark is None:
+        return seen  # the length alone, as a snapshot written by hand may give it
+    if (seen, mark) not in info["measured"]:
+        try:
+            with open(info["path"], "rb") as file:
+                file.seek(max(0, seen - meter.TAIL_MARK))
+                same = zlib.crc32(file.read(min(seen, meter.TAIL_MARK))) == mark
+        except OSError:
+            same = False
+        info["measured"][(seen, mark)] = same
+    return seen if info["measured"][(seen, mark)] else None
+
+
+def written_after(reading, snap, info):
+    """Whether a reading in the transcript was written after the snapshot was taken.
+
+    A transcript only grows, and from 0.2.5 a snapshot notes how long it was
+    at that moment: a row that ends past that point was written later. The
+    times the two carry are not asked. A snapshot keeps the whole second
+    only, and a row is timed when its part of the reply was complete, which
+    can be well before it is written.
+
+    A snapshot that lacks the note, as those of earlier versions do, or one
+    whose transcript has been replaced since, is set against the time on the
+    row, or failing that the time the transcript was last written: from the
+    snapshot's second on, the row is the later. Within that second the two
+    cannot be told apart; a reply that follows a snapshot at once is the
+    likelier case.
+    """
+    seen = measured(snap, info)
+    if seen is not None:
+        return reading["end"] > seen
+    at = reading["at"] if reading["at"] is not None else info["written_at"]
+    return at >= int(meter.number(snap.get("captured_at")) or 0)
+
+
+def outdated(snap, used, info, line_since, now):
+    """Whether the transcript holds a later reading of the session's context than its snapshot does.
+
+    A session redraws its status line whenever its context changes, so its
+    snapshot normally has the count (used) of every reading written since it
+    was taken: the status line knows of a reply before the reply's rows reach
+    the transcript. The snapshot stands as long as that is so. It also stands
+    when it differs from readings written before it was taken, such as the
+    replies of a session that was reopened and reports 0 until the next one.
+    That holds whether the line is on or off.
+
+    A reading written after the snapshot, with another count, is one the
+    snapshot lacks:
+
+      - with the line off (line_since is None) nothing takes snapshots any
+        more, and the transcript is right;
+      - with the line on, the session is about to redraw, and the snapshot
+        stands a moment longer. That is so only for a session that has drawn
+        the line as it is now set (its snapshot is newer than the settings,
+        line_since), and only while every reading the snapshot lacks is less
+        than SNAPSHOT_LAG seconds old. Otherwise the session is not
+        redrawing, and the transcript is right.
+    """
+    if not info or used is None:
         return False
-    if not collecting:
+    lacking = [reading for reading in info["readings"] if reading["tokens"] != used and written_after(reading, snap, info)]
+    if not lacking:
+        return False
+    if line_since is None or not snap.get("file_time", 0.0) > line_since:
         return True
-    captured = meter.number(snap.get("captured_at")) or 0
-    # A snapshot keeps whole seconds, so it may have been taken up to a second later than it says.
-    return info["at"] > captured + 1 and now - info["at"] > SNAPSHOT_LAG
+    # Where the scan could not go far enough back, or a row says nothing of its age, nothing shows the lack to be recent.
+    return not info["whole"] or any(reading["at"] is None or now - reading["at"] > SNAPSHOT_LAG for reading in lacking)
 
 
-def describe_session(session, config, entry, snap, collecting, now):
-    cwd = (entry or {}).get("cwd") or (snap or {}).get("cwd")
+def describe_session(session, config, entry, snap, line_since, now):
+    cwd = (entry or {}).get("cwd") or meter.text((snap or {}).get("cwd"), 1024)
     transcript = transcript_of(session, config, snap)
     # The sidebar's own wording comes first, so a row can be matched to its entry there.
     title = " ".join(sidebar_title(transcript).split()) if transcript else ""
-    label = (snap or {}).get("session_name") or (entry or {}).get("name")
+    label = meter.text((snap or {}).get("session_name"), 120) or (entry or {}).get("name")
     record = {
         "session_id": session,
         "name": title or label or (os.path.basename(cwd) if cwd else session[:8]),
@@ -501,28 +636,33 @@ def describe_session(session, config, entry, snap, collecting, now):
         window = snap.get("context_window") if isinstance(snap.get("context_window"), dict) else {}
         if model.get("id") or model.get("display_name"):
             record["model"] = {"id": model.get("id"), "name": meter.pretty_model(model.get("id"), model.get("display_name"))}
-        record["effort"] = snap.get("effort")
+        record["effort"] = meter.text(snap.get("effort"), 20)
         record["fast"] = snap.get("fast_mode") is True
         used, size, share = (meter.number(window.get(key)) for key in ("total_input_tokens", "context_window_size", "used_percentage"))
-        if share is not None and used is not None:
+        if used is not None:
+            # Before a session's first reply Claude Code reports 0 tokens and no share; that is a reading too.
             record["context"] = {"used_tokens": int(used), "window_tokens": int(size) if size else None, "used_percent": share}
         record["source"] = "status_line"
         record["updated_at"] = max(record["updated_at"] or 0, int(snap.get("captured_at") or 0)) or None
-        if outdated(snap, record["context"]["used_tokens"], info, collecting, now):
-            # The snapshot is history. What every reply changes comes from the transcript, and the
-            # share of the window, which only the status line reports, is left out. The size of the
-            # window is still the model's, and is kept: the compaction point is placed by it.
-            same = canonical_model(info["model"]) == canonical_model(model.get("id"))
+        if outdated(snap, record["context"]["used_tokens"], info, line_since, now):
+            # The snapshot is history. The count comes from the transcript, and so do the model and
+            # effort if a reply has been written since; the share of the window, which only the
+            # status line reports, is left out. The size of the window is still the model's, and
+            # is kept: the compaction point is placed by it.
+            reply = next((reading for reading in info["readings"]
+                          if reading["model"] and written_after(reading, snap, info)), None)
+            same = reply is None or canonical_model(reply["model"]) == canonical_model(model.get("id"))
             if not same:
-                record["model"] = {"id": info["model"], "name": meter.pretty_model(info["model"])}
-            record["effort"] = info["effort"] or (record["effort"] if same else None)
+                record["model"] = {"id": reply["model"], "name": meter.pretty_model(reply["model"])}
+            if reply:
+                record["effort"] = reply["effort"] or (record["effort"] if same else None)
             record["fast"] = record["fast"] and same
             record["context"] = {"used_tokens": info["tokens"], "window_tokens": int(size) if size and same else None,
                                  "used_percent": None}
             record["source"] = "transcript"
             record["updated_at"] = max(record["updated_at"] or 0, info["updated_at"]) or None
     if info and (record["model"] is None or record["context"]["used_tokens"] is None):
-        if record["model"] is None:
+        if record["model"] is None and info["model"]:
             record["model"] = {"id": info["model"], "name": meter.pretty_model(info["model"])}
             record["effort"] = record["effort"] or info["effort"]
         if record["context"]["used_tokens"] is None:
@@ -543,12 +683,21 @@ def status_line_state():
     return "other"
 
 
+def settings_time():
+    """When the settings file was last written, which is the latest the status line can have been set."""
+    try:
+        return os.stat(SETTINGS_PATH).st_mtime
+    except OSError:
+        return 0.0
+
+
 def report(directory=None):
     now = int(time.time())
     snapshots = read_snapshots(now)
     line = status_line_state()
-    # A line that needs an update may still run the script from where the plugin was before.
-    collecting = line in ("enabled", "stale")
+    # Since when the line has been set as it is; None while it takes no snapshots. A line that
+    # needs an update may still run the script from where the plugin was before.
+    line_since = settings_time() if line in ("enabled", "stale") else None
     by_config = {}
     for snap in snapshots.values():
         by_config.setdefault(config_of(snap.get("transcript_path")), []).append(snap)
@@ -561,13 +710,13 @@ def report(directory=None):
         own += [snapshots[session] for session in (registry or {}) if session in snapshots and snapshots[session] not in own]
         sessions = []
         for session, entry in (registry or {}).items():
-            sessions.append(describe_session(session, config, entry, snapshots.get(session), collecting, now))
+            sessions.append(describe_session(session, config, entry, snapshots.get(session), line_since, now))
             placed.append((config, sessions[-1], entry.get("started_at"), transcript_of(session, config, snapshots.get(session))))
         if registry is None:
             # No registry to say which sessions still run: trust recent snapshots.
             for snap in own:
                 if now - snap["captured_at"] <= ORPHAN_MAX_AGE:
-                    sessions.append(describe_session(snap["session_id"], config, None, snap, collecting, now))
+                    sessions.append(describe_session(snap["session_id"], config, None, snap, line_since, now))
         limits = account_limits(config, own, now)
         if not sessions and not any(limits.values()):
             continue
@@ -639,7 +788,7 @@ def read_settings(path):
         with open(path, "rb") as file:
             original = file.read(MAX_JSON_BYTES + 1)
         settings = json.loads(original.decode("utf-8"))
-    except (OSError, ValueError):
+    except (OSError, *meter.BAD_JSON):
         settings = None
     if not isinstance(settings, dict) or len(original) > MAX_JSON_BYTES:
         raise ValueError("The settings file could not be read, so it was left unchanged.")
@@ -667,7 +816,7 @@ def write_settings(path, settings, original):
             break
         else:
             raise OSError("could not back up the settings file")
-        for stale in sorted(glob.glob(os.path.join(BACKUP_DIR, "settings-*.json")))[:-KEPT_BACKUPS]:
+        for stale in sorted(glob.glob(os.path.join(glob.escape(BACKUP_DIR), "settings-*.json")))[:-KEPT_BACKUPS]:
             try:
                 os.unlink(stale)
             except OSError:
@@ -1026,7 +1175,7 @@ def row_time(row):
     """When a transcript row was written, in seconds, or None when it does not say."""
     try:
         return datetime.fromisoformat(row.get("timestamp").replace("Z", "+00:00")).timestamp()
-    except (AttributeError, ValueError):
+    except (AttributeError, ValueError, OverflowError, OSError):
         return None
 
 
@@ -1059,7 +1208,7 @@ def typed_window(path):
             continue
         try:
             row = json.loads(line)
-        except ValueError:
+        except meter.BAD_JSON:
             continue
         text = message_text(row.get("message")) if isinstance(row, dict) and row.get("type") == "user" else ""
         if is_command and AUTOCOMPACT_RECORD in text:
@@ -1221,7 +1370,7 @@ def main():
             continue
         try:
             request = json.loads(line)
-        except ValueError:
+        except meter.BAD_JSON:
             continue
         if not isinstance(request, dict) or "id" not in request:
             continue  # a notification needs no reply
