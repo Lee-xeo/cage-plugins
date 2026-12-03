@@ -1,0 +1,14 @@
+{
+  "name": "claude-niang",
+  "version": "1.4.0",
+  "private": true,
+  "type": "module",
+  "description": "Claude娘桌宠挂件：Claude 桌面端右下角的角色挂件，可换形象、写语录、配点击音效与音乐律动",
+  "scripts": {
+    "test": "node --test --test-concurrency=1"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "license": "MIT"
+}

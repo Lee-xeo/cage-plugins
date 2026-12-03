@@ -576,6 +576,120 @@
       "bytes": 21937
     },
     {
+      "name": "claude-niang",
+      "version": "0.3.2",
+      "description": "A desktop character that shows the lines you give it, follows the music playing on this computer, and reports what it is doing. Ships the character program and the original character image.",
+      "permissions": [
+        "files",
+        "commands"
+      ],
+      "author": {
+        "name": "Kehong-Chen"
+      },
+      "i18n": {
+        "zh-CN": {
+          "displayName": "Claude 娘",
+          "description": "让桌面上的角色显示你给的台词、跟着电脑里播放的音乐摇摆，并报告它当前的状态。"
+        },
+        "zh-TW": {
+          "displayName": "Claude 娘",
+          "description": "讓桌面上的角色顯示你給的台詞、跟著電腦裡播放的音樂搖擺，並報告它目前的狀態。"
+        },
+        "ru": {
+          "displayName": "Claude Niang",
+          "description": "Показывает на рабочем столе персонажа, который произносит заданные реплики, двигается в такт музыке и сообщает своё состояние."
+        },
+        "ar": {
+          "displayName": "Claude Niang",
+          "description": "يجعل شخصية سطح المكتب تعرض العبارات التي تعطيها لها، وتتحرك على إيقاع الموسيقى، وتخبرك بحالتها."
+        },
+        "fa": {
+          "displayName": "Claude Niang",
+          "description": "شخصیتی روی میز کار که جمله‌های شما را نشان می‌دهد، با موسیقی حرکت می‌کند و وضعیت خود را گزارش می‌دهد."
+        },
+        "ko": {
+          "displayName": "Claude Niang",
+          "description": "바탕 화면의 캐릭터가 지정한 대사를 보여 주고, 재생 중인 음악에 맞춰 움직이며, 현재 상태를 알려 줍니다."
+        },
+        "es": {
+          "displayName": "Claude Niang",
+          "description": "Muestra un personaje en el escritorio que dice las líneas que le indiques, sigue la música y comunica su estado."
+        },
+        "be": {
+          "displayName": "Claude Niang",
+          "description": "Паказвае на працоўным стале персанажа, які вымаўляе зададзеныя рэплікі, рухаецца ў такт музыцы і паведамляе свой стан."
+        },
+        "ps": {
+          "displayName": "Claude Niang",
+          "description": "په کمپیوټر کې یو کرکټر ښیي چې ستاسو ورکړل شوې جملې ښکاره کوي، له موسیقۍ سره حرکت کوي او خپل حالت وایي."
+        },
+        "my": {
+          "displayName": "Claude Niang",
+          "description": "ကွန်ပျူတာမျက်နှာပြင်ရှိ ဇာတ်ကောင်က ပေးလိုက်သော စာကြောင်းများကို ပြသပြီး ဂီတနှင့်အတူ လှုပ်ရှားကာ သူ၏အခြေအနေကို အစီရင်ခံပါသည်။"
+        },
+        "prs": {
+          "displayName": "Claude Niang",
+          "description": "یک شخصیت روی میز کار که جمله‌های شما را نشان می‌دهد، با موسیقی حرکت می‌کند و وضعیت خود را گزارش می‌دهد."
+        },
+        "am": {
+          "displayName": "Claude Niang",
+          "description": "በስክሪኑ ላይ ያለ ገፀ ባህሪ የሰጡትን ሐረጎች ያሳያል፣ ከሙዚቃ ጋር ይንቀሳቀሳል እና ሁኔታውን ይነግራል።"
+        },
+        "so": {
+          "displayName": "Claude Niang",
+          "description": "Waxay muujisaa jile ku yaal shaashadda oo muujiya weedhaha aad bixiso, la socda muusiga, oo soo sheega xaaladdiisa."
+        },
+        "ti": {
+          "displayName": "Claude Niang",
+          "description": "ኣብ ስክሪን ዝርከብ ገጸ ባህሪ ዝሃብካዮ ሓረጋት የርኢ፣ ምስ ሙዚቃ ይንቀሳቐስ፣ ኩነታቱ ድማ ይሕብር።"
+        },
+        "fr": {
+          "displayName": "Claude Niang",
+          "description": "Affiche un personnage sur le bureau qui dit les répliques que vous lui donnez, suit la musique et indique son état."
+        }
+      },
+      "displayName": "Claude Niang",
+      "platforms": [
+        "windows"
+      ],
+      "categories": [
+        "desktop",
+        "productivity"
+      ],
+      "kind": "host",
+      "engines": {
+        "cage": ">=0.2.0"
+      },
+      "contributes": {
+        "mcpServers": [
+          {
+            "id": "pet",
+            "command": [
+              "powershell.exe",
+              "-NoLogo",
+              "-NoProfile",
+              "-NonInteractive",
+              "-ExecutionPolicy",
+              "Bypass",
+              "-File",
+              "server.ps1"
+            ]
+          }
+        ]
+      },
+      "runtime": "powershell",
+      "source": {
+        "project": "Gryphus-Triune/Claude-Niang",
+        "version": "1.3.3",
+        "license": "MIT",
+        "url": "https://github.com/Gryphus-Triune/Claude-Niang"
+      },
+      "icon": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/plugins/claude-niang/icon.svg",
+      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/claude-niang-0.3.2.tar.gz",
+      "sha256": "34f687948856a10a435743e1518715f9de86a15063b415dad804bd5510032739",
+      "bytes": 2098241
+    },
+    {
       "name": "clock",
       "version": "0.1.4",
       "description": "Tells the current time on this computer.",
