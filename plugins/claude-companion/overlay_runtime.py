@@ -18,6 +18,12 @@ STATE = Path.home() / ".local/state/cage-xiaoke"
 RUNTIME = Path("/run/cage-desktop")
 
 
+def save_visibility(enabled):
+    with tempfile.NamedTemporaryFile(mode="w", dir=STATE, delete=False) as handle:
+        json.dump(enabled, handle)
+    os.replace(handle.name, STATE / "overlay-enabled.json")
+
+
 class OverlayRuntime:
     def __init__(self):
         STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -35,9 +41,7 @@ class OverlayRuntime:
             return True
 
     def set_enabled(self, enabled):
-        with tempfile.NamedTemporaryFile(mode="w", dir=STATE, delete=False) as handle:
-            json.dump(enabled, handle)
-        os.replace(handle.name, self.preference)
+        save_visibility(enabled)
         self.changed.set()
 
     def status(self):
@@ -58,8 +62,7 @@ class OverlayRuntime:
                 while not self.stopping:
                     delay = 1
                     if child and child.poll() is not None:
-                        if child.returncode == 0 and self.desired():
-                            self.set_enabled(False)  # Hidden from the portrait's menu.
+                        # A completed process must not overwrite a newer Show request.
                         child = None
                         delay = 3
                     if not self.desired():

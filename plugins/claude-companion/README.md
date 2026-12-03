@@ -22,21 +22,21 @@
 | --- | --- |
 | 单击角色 | 按下和松开分别响一声小黄鸭，气泡显示五小时、本周可用的读数及重置时间。再次点击气泡可看一句台词。 |
 | 双击角色 | 切换星星眼、害羞或圈圈眼，随机显示一句原创台词。49 句普通台词会避开刚刚出现的一句，另有一条 0.5% 概率的彩蛋。 |
-| 拖动或右键 | 移动角色、调整人物与右侧额度环大小、开关音效，或查看「用量记录」。 |
-| 本地 Code 回复结束 | 完成与失败分别使用不同表情和合成提示音。气泡显示可核实的额度变化、Token 数和 API 等价金额。 |
+| 拖动或右键 | 拖动可移动角色。右键可调整人物与额度环大小、开关声音，或选「累计用量」在同一个气泡里查看 Token 总数和 API 等价估算。 |
+| 本地 Code 回复结束 | 气泡分三行显示「对话名称与完成或失败状态」「本轮 Token」「API 等价估算」。缺少哪项读数，该项就显示「未报告」。完成与失败各有对应的表情和提示音。 |
 
 ## 运行条件与数据口径
 
 - 市场版要求 Cage 0.2.4 或更新版本，已验证的环境是 Cage 0.2.4 默认 Debian X11 桌面，挂件使用 Python Xlib、Pillow 和 PulseAudio。直接在浏览器打开网页预览可体验表情和台词，真实账号读数来自 Cage。[网页预览](view/index.html)
-- 账号额度来自 Cage 自带的账号查询工具，按当前默认桌面的登录身份核对。单击先展示有效缓存，再异步刷新。多个会话或设备共享同一账号，回合间的额度差值也会包含它们同期的活动。读数缺失或跨过重置时会标为「未报告」。
-- Token 合计包含普通输入、输出、缓存写入和缓存读取。「今日」从 Cage 桌面时区的零点起算，「近 7 天」取过去 168 小时；只汇总本机已记录、保留的最近 2,000 个主回合。金额优先来自会话的 API 等价用量账本，或按可核对的模型单价估算，订阅费用以官方账单为准。
+- 账号额度来自 Cage 自带的账号查询工具，按当前默认桌面的登录身份核对。单击角色先展示有效缓存，再异步刷新。五小时与本周额度由使用同一账号的设备和会话共享。
+- Token 合计包含普通输入、输出、缓存写入和缓存读取。「累计用量」从本机仍可恢复的回合记录起算，以后每有新回合就继续累计。明细最多保留 2,000 个主回合，旧明细清理后仍保留已计入的总数。金额优先采用会话账本中的 API 等价金额差值，也可按有依据的模型单价估算。订阅费用以官方账单为准。
 - 清单声明环境内插件 `guest` 及三项权限。`files` 用于读写客体内的额度摘要、回合统计、偏好和会话桥安装源。`commands` 用于启动挂件、播放声音和调用 Cage 账号工具。挂件通过 X11 窗口属性定位 Claude 窗口。`network` 对应 Cage 账号工具刷新当前账号额度的请求。[Cage 插件文档](https://github.com/Lee-xeo/Claude-Cage/blob/15dcec92cd6fbfd3b8135aee50f5f50d648708c2/docs/plugins.md)
 
 ## 来源与许可
 
 **原创代码与对白。** 挂件、会话桥的独立实现及本版原创台词采用 MIT 许可，版权声明为 `Copyright (c) 2026 Cage Xiaoke contributors`。部分台词取材于 Claude 社区笑话、Anthropic 的物理实验和小卖部实验，具体出处见随包说明。[MIT 全文](LICENSE) · [来源说明](NOTICE.txt) · [物理实验](https://www.anthropic.com/research/vibe-physics) · [小卖部实验](https://www.anthropic.com/research/project-vend-1)
 
-**交互与统计参考。** liangcka 的 `xiaoke-quota` 提供了点气泡翻页、普通语录防重，以及四项 Token 求和、今日与近七天汇总的设计参考。原版从本地 Claude Code 日志统计，Cage 版从本机已采集的主回合事件汇总。市场首发收录本项目的原创语录。liangcka 的原项目代码使用 PolyForm Noncommercial 1.0.0，原许可和 Required Notice 随包保留。[上游交互](https://github.com/liangcka/xiaoke-quota/blob/f1a82ff5549eadfe7d97ac1d76492178ed70a63c/app/ClaudeNiang.ps1) · [上游统计](https://github.com/liangcka/xiaoke-quota/blob/f1a82ff5549eadfe7d97ac1d76492178ed70a63c/app/Collector.ps1#L55-L87) · [上游许可副本](third-party/xiaoke-quota-LICENSE.txt)
+**交互与统计参考。** liangcka 的 `xiaoke-quota` 提供了点气泡翻页、普通语录防重与四项 Token 求和的设计参考。原版从本地 Claude Code 日志统计，Cage 版从本机已采集的主回合事件汇总。市场首发收录本项目的原创语录。liangcka 的原项目代码使用 PolyForm Noncommercial 1.0.0，原许可和 Required Notice 随包保留。[上游交互](https://github.com/liangcka/xiaoke-quota/blob/f1a82ff5549eadfe7d97ac1d76492178ed70a63c/app/ClaudeNiang.ps1) · [上游统计](https://github.com/liangcka/xiaoke-quota/blob/f1a82ff5549eadfe7d97ac1d76492178ed70a63c/app/Collector.ps1#L55-L87) · [上游许可副本](third-party/xiaoke-quota-LICENSE.txt)
 
 **角色图片和动画。** 形象参考 ApprenTice（ApprenTice-Von）在 `AI-Fanworks` 中的《Claude-Chibi》，其原作参考为 ZipZipPipe 的《大 AI 与小 AI 们》。本项目参照该形象，用 ImageGen 重绘铜橙发肩胸像，制作六张透明表情图及十二帧眼睑图集。派生美术采用 **CC BY-NC-SA 4.0**，仅限非商业使用。分享时须保留署名、来源、许可及改动说明，发布改编图时须使用同一许可。[形象参考](https://github.com/ApprenTice-Von/AI-Fanworks/blob/cc5ace4aea5130d3d3ddcc1ebe087e3c7175aadc/ApprenTice/AI-Girls-and-Chibis/Claude-Chibi.png) · [画师授权](https://github.com/ApprenTice-Von/AI-Fanworks/blob/cc5ace4aea5130d3d3ddcc1ebe087e3c7175aadc/ApprenTice/AI-Girls-and-Chibis/README.md#授权说明) · [原作](https://www.bilibili.com/video/BV1tE9XBbErS/) · [完整署名](view/art/署名.txt) · [许可全文](https://creativecommons.org/licenses/by-nc-sa/4.0/)
 

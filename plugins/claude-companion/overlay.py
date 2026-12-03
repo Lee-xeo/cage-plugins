@@ -20,7 +20,8 @@ from Xlib.ext import composite, shape
 from overlay_media import Portrait, chime
 from desktop_quota import DesktopQuota, _identity_mtime
 from overlay_pairing import foreground_client
-from turn_records import RETAIN, claim_desktop_notice, history_overview
+from overlay_runtime import save_visibility
+from turn_records import claim_desktop_notice, event_api_usd, lifetime_usage
 import server
 
 
@@ -50,59 +51,26 @@ def setting_size(value, default, lower, upper):
     return max(lower, min(upper, value)) if type(value) is int else default
 
 
-def measured_number(value, precision, unit=""):
-    if 0 < value < 10 ** -precision:
-        return "<" + unit + f"{10 ** -precision:.{precision}f}"
-    return unit + (f"{value:.{precision}f}".rstrip("0").rstrip(".") or "0")
+def usage_lines(heading, tokens, api_usd, *, cumulative=False, partial_tokens=False, partial_cost=False):
+    token_label = "累计 Token" if cumulative else "本轮 Token"
+    cost_label = "API 等价估算"
+    if partial_tokens:
+        token_label = "已知 Token"
+    if partial_cost:
+        cost_label = "已知等价估算"
+    amount = "未报告"
+    if api_usd is not None:
+        low, high = (format_usd(api_usd[key]) for key in ("min", "max"))
+        amount = low if low == high else f"{low}–{high}"
+    count = f"{tokens:,}" if tokens is not None else "未报告"
+    return [(heading, "heading"), (f"{token_label}　{count}", "usage"),
+            (f"{cost_label}　{amount}", "usage")]
 
 
-def turn_lines(event, heading):
-    usage = event.get("usage") or {}
-    delta = usage.get("quotaDelta") or {}
-    readings = usage.get("quotaReadings") or {}
-    changes = []
-    show_comparison = False
-    for key, label in (("fiveHour", "5 小时"), ("sevenDay", "本周")):
-        value = delta.get(key)
-        pair = readings.get(key)
-        if pair and pair["afterRemainingPercent"] > pair["beforeRemainingPercent"]:
-            before = measured_number(pair["beforeRemainingPercent"], 2)
-            after = measured_number(pair["afterRemainingPercent"], 2)
-            change = f"余 {before}%→{after}%"
-            if pair["baselineSource"] == "desktop-cache":
-                change += "（两处读数）"
-            show_comparison = True
-        else:
-            change = "未报告" if value is None else "0%" if value == 0 else "−" + measured_number(value, 2) + "%"
-        changes.append(label + " " + change)
-    tokens = usage.get("tokens")
-    cost = usage.get("sessionCostDeltaUsd")
-    reference = usage.get("referenceApiUsd")
-    if cost is not None:
-        amount = "API 等价估算　" + measured_number(cost, 6, "$")
-        basis = "取自会话 /cost 差值，仅供参考"
-    elif reference:
-        low = measured_number(reference["min"], 6, "$")
-        high = measured_number(reference["max"], 6, "$")
-        amount = "标准 API 参考　" + (low if low == high else low + "–" + high)
-        basis = "按模型标准 Token 单价估算，仅供参考"
-    else:
-        amount, basis = "API 等价估算　未报告", "等待会话费用或可核对的模型单价"
-    lines = [(heading, "text"),
-             ("本轮用量统计 · 账号同期额度变化", "hint")]
-    lines.extend((text, "text") for text in (changes if show_comparison else ["  ·  ".join(changes)]))
-    ages = usage.get("quotaBaselineAgeSeconds") or {}
-    available = [(label, ages[key]) for key, label in (("fiveHour", "5 小时"), ("sevenDay", "本周"))
-                 if ages.get(key) is not None]
-    if available:
-        if len(available) == 2 and available[0][1] == available[1][1]:
-            stamp = str(available[0][1]) + " 秒"
-        else:
-            stamp = "、".join(f"{label} {age} 秒" for label, age in available)
-        lines.append(("额度基线采于回合开始前 " + stamp, "hint"))
-    lines.extend([("总 Tokens　" + (f"{tokens:,}" if tokens is not None else "未报告"), "text"),
-                  (amount, "text"), (basis, "hint")])
-    return lines
+def format_usd(value):
+    if 0 < value < 0.000001:
+        return "<$0.000001"
+    return "$" + f"{value:.6f}".rstrip("0").rstrip(".")
 
 
 def mask_rectangles(mask):
@@ -214,6 +182,8 @@ class Companion:
         self.has_frame = False
         self.font = ImageFont.truetype(str(FONT_DIR / "NotoSansCJK-Regular.ttc"), 16, index=2)
         self.small = ImageFont.truetype(str(FONT_DIR / "NotoSansCJK-Regular.ttc"), 12, index=2)
+        self.usage_font = ImageFont.truetype(str(FONT_DIR / "NotoSansCJK-Regular.ttc"), 18, index=2)
+        self.heading_font = ImageFont.truetype(str(FONT_DIR / "NotoSansCJK-Bold.ttc"), 18, index=2)
         self.large = ImageFont.truetype(str(FONT_DIR / "NotoSansCJK-Bold.ttc"), 22, index=2)
         self.ring_value = ImageFont.truetype(str(FONT_DIR / "NotoSansCJK-Bold.ttc"), 44, index=2)
         self.ring_label = ImageFont.truetype(str(FONT_DIR / "NotoSansCJK-Bold.ttc"), 37, index=2)
@@ -406,40 +376,23 @@ class Companion:
     def next_page(self):
         if self.page == "quota":
             self.show_quote()
-        elif self.page == "history" and self.history_index + 1 < len(self.history_records):
-            self.history_index += 1
-            self.show_history_card()
         else:
             self.close_page()
 
     def show_history(self):
-        self.history_index, self.history_records = -1, []
         try:
-            totals, self.history_records, capped = history_overview(server.STATE_DIR)
+            total = lifetime_usage(server.STATE_DIR)
         except (OSError, ValueError, sqlite3.Error):
-            self.show_lines("history", [("暂时无法读取用量记录", "text")], 8)
+            self.show_lines("history", [("暂时无法读取累计用量", "text")], 8)
             return
-        lines = [("本机用量记录", "text")]
-        for key, label in (("today", "今日"), ("week", "近 7 天")):
-            total = totals[key]
-            count = f"{total['tokens']:,} Tokens" if total["readings"] else "暂无 Token 读数"
-            lines.extend([(f"{label}　{count}", "text"),
-                          (f"有读数 {total['readings']:,} 轮 / 已记录 {total['turns']:,} 轮", "hint")])
-        if capped:
-            lines.append((f"已达 {RETAIN:,} 轮留存上限，较早记录可能不全", "hint"))
-        lines.append((f"点气泡看最近 {len(self.history_records)} 轮" if self.history_records
-                      else "还没有已记录的回合 · 点气泡收起", "hint"))
-        self.show_lines("history", lines, 22)
-
-    def show_history_card(self):
-        row = self.history_records[self.history_index]
-        event = row["event"]
-        stamp = server.instant(event["at"]).astimezone().strftime("%m-%d %H:%M")
-        state = "已完成" if event["kind"] == "success" else "未完成"
-        lines = turn_lines(event, f"{stamp}　{state} · {row['sessionId'][:6]}")
-        number, total = self.history_index + 1, len(self.history_records)
-        lines.append((f"{number} / {total}　" + ("点气泡看上一轮" if number < total else "点气泡收起"), "hint"))
-        self.show_lines("history", lines, 22)
+        if not total["turns"]:
+            self.show_lines("history", [("还没有已记录的回合", "text")], 8)
+            return
+        lines = usage_lines("现有记录的累计用量" if total["olderHistoryMayBeMissing"] else "累计用量",
+                            total["tokens"], total["apiUsd"], cumulative=True,
+                            partial_tokens=0 < total["tokenTurns"] < total["turns"],
+                            partial_cost=0 < total["pricedTurns"] < total["turns"])
+        self.show_lines("history", lines, 12)
 
     def show_menu(self):
         self.show_lines("menu", [], 20)
@@ -459,7 +412,12 @@ class Companion:
             self.persist()
             self.show_menu()
         elif action == "hide":
-            self.running = False
+            try:
+                save_visibility(False)
+            except OSError:
+                self.show_lines("menu-error", [("隐藏失败，请重试", "text")], 5)
+            else:
+                self.running = False
         elif action == "advance":
             self.next_page()
         elif action != "noop":
@@ -502,18 +460,16 @@ class Companion:
         duration = 9 if success else 10
         self.portrait.set_face("happy" if success else "cry", now)
         self.reset_face = now + duration
-        at = server.instant(event["at"]).astimezone()
-        heading = "这轮回复完成啦。" if success else "这轮没能完成。"
-        lines = turn_lines(event, heading)
-        label = row["title"] or "会话 #" + row["sessionId"][:8]
-        available = self.width - 55
-        if self.small.getlength(label) > available:
-            while label and self.small.getlength(label + "…") > available:
-                label = label[:-1]
-            label += "…"
-        lines.insert(1, (label, "hint"))
-        if wall - at.timestamp() > 60:
-            lines[0] = (heading + "  " + at.strftime("%H:%M"), "text")
+        status = "已完成" if success else "未完成"
+        title = row["title"] or "会话 #" + row["sessionId"][:8]
+        suffix = " · " + status
+        max_width = self.width - 46
+        if self.heading_font.getlength(title + suffix) > max_width:
+            while title and self.heading_font.getlength(title + "…" + suffix) > max_width:
+                title = title[:-1]
+            title += "…"
+        usage = event.get("usage") or {}
+        lines = usage_lines(title + suffix, usage.get("tokens"), event_api_usd(usage))
         self.show_lines("event", lines, duration)
         log("event-" + event["kind"])
 
@@ -696,7 +652,7 @@ class Companion:
         self.actions.append(((left+8, y-15, right-8, y+15), "show-ring"))
         y = top+173
         brush.line((left+14, y-24, right-14, y-24), fill="#e4d3c9")
-        for i, (label, action) in enumerate((("用量记录", "history"), ("开声音" if self.muted else "静音", "mute"),
+        for i, (label, action) in enumerate((("累计用量", "history"), ("开声音" if self.muted else "静音", "mute"),
                                              ("隐藏挂件", "hide"))):
             stride = (right-left-20)//3
             x = left+10+i*stride
@@ -716,10 +672,16 @@ class Companion:
             self.draw_settings(brush, left, right, bottom)
             return
         drawn = []
+        text_width = right - left - 32
         for text, style in self.lines:
-            font = self.small if style == "hint" else self.font if style == "text" else self.large
-            color = {"hint": MUTED, "warning": "#965600", "low": "#af3028"}.get(style, INK)
-            for row in linewrap(text, font, right - left - 32):
+            font = {"heading": self.heading_font, "usage": self.usage_font,
+                    "hint": self.small}.get(style, self.font)
+            color = MUTED if style == "hint" else INK
+            if style == "usage" and font.getlength(text) > text_width:
+                # Keep both endpoints of a dollar estimate on the same line.
+                size = max(1, int(font.size * text_width / font.getlength(text)))
+                font = font.font_variant(size=size)
+            for row in linewrap(text, font, text_width):
                 drawn.append((row, font, color, font.size + 6))
         top = bottom - sum(row[3] for row in drawn) - 18
         brush.rounded_rectangle((left, top, right, bottom), 18, fill=PAPER,

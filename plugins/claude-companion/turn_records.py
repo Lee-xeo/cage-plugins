@@ -1,7 +1,8 @@
-"""A local, bounded journal of the bridge's content-free turn summaries."""
+"""A bounded turn journal with durable cumulative usage totals."""
 
 from contextlib import closing, contextmanager
 from datetime import datetime
+from decimal import Decimal, localcontext
 import hashlib
 import json
 import math
@@ -11,7 +12,6 @@ import re
 import sqlite3
 import stat
 import threading
-import time
 import unicodedata
 
 
@@ -118,6 +118,21 @@ def amount(value, ceiling=2**53 - 1):
     return value if type(value) in (int, float) and 0 <= value <= ceiling and math.isfinite(value) else None
 
 
+def event_api_usd(usage):
+    """One turn's API-equivalent USD estimate, preserving unreported amounts."""
+    if not isinstance(usage, dict):
+        return None
+    cost = amount(usage.get("sessionCostDeltaUsd"))
+    if cost is not None:
+        return {"min": cost, "max": cost}
+    reference = usage.get("referenceApiUsd")
+    if isinstance(reference, dict):
+        low, high = amount(reference.get("min")), amount(reference.get("max"))
+        if low is not None and high is not None and low <= high:
+            return {"min": low, "max": high}
+    return None
+
+
 def public_event(raw):
     if not isinstance(raw, dict) or not isinstance(raw.get("id"), str) or not EVENT_ID.fullmatch(raw["id"]):
         return None
@@ -206,6 +221,94 @@ def writable_database(state):
     return sqlite3.connect(path, timeout=1)
 
 
+def enable_usage_totals(db):
+    """Called inside an immediate transaction, before the bounded journal is pruned."""
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='usage_total'").fetchone():
+        return
+    db.execute("""CREATE TABLE usage_total (
+        id INTEGER PRIMARY KEY CHECK (id=1), turns INTEGER NOT NULL, tokens TEXT NOT NULL,
+        token_turns INTEGER NOT NULL, usd_min TEXT NOT NULL, usd_max TEXT NOT NULL,
+        priced_turns INTEGER NOT NULL, uncertain_start INTEGER NOT NULL)""")
+    # At exactly the old limit, the retained rows cannot tell us whether any
+    # earlier rows were pruned. Preserve that uncertainty through every upgrade.
+    db.execute("""INSERT INTO usage_total
+        SELECT 1,0,'0',0,'0','0',0,COUNT(*)>=? FROM turns""", (RETAIN,))
+    db.execute("""CREATE TABLE usage_receipts (
+        event_id TEXT PRIMARY KEY, pending TEXT) WITHOUT ROWID""")
+    db.execute("CREATE INDEX usage_unfolded ON usage_receipts(event_id) WHERE pending IS NOT NULL")
+    db.execute("INSERT INTO usage_receipts SELECT event_id,data FROM turns")
+    # Older plugin versions can keep writing their original turns table during
+    # a rollback. Preserve their new rows until the next fold, even if pruned.
+    db.execute("""CREATE TRIGGER usage_skip_replay BEFORE INSERT ON turns
+        WHEN EXISTS (SELECT 1 FROM usage_receipts WHERE event_id=NEW.event_id)
+        BEGIN SELECT RAISE(IGNORE); END""")
+    db.execute("""CREATE TRIGGER usage_queue AFTER INSERT ON turns
+        BEGIN INSERT INTO usage_receipts VALUES(NEW.event_id,NEW.data); END""")
+
+
+def fold_usage(db):
+    pending = db.execute("SELECT event_id,pending FROM usage_receipts WHERE pending IS NOT NULL")
+    turns = tokens = token_turns = priced = 0
+    # Decimals come from finite JSON numbers. Keep their decimal sums in SQLite
+    # as text to avoid binary rounding and SQLite's 64-bit integer sum limit.
+    with localcontext() as ctx:
+        ctx.prec = 384
+        low = high = Decimal(0)
+        for event_id, data in pending:
+            try:
+                event = public_event(json.loads(data))
+            except (ValueError, RecursionError):
+                event = None
+            if not event or event["id"] != event_id:
+                continue
+            turns += 1
+            usage = event.get("usage") or {}
+            reading = usage.get("tokens")
+            if reading is not None:
+                token_turns += 1
+                tokens += reading
+            cost = event_api_usd(usage)
+            if cost is not None:
+                priced += 1
+                low += Decimal(str(cost["min"]))
+                high += Decimal(str(cost["max"]))
+        if turns:
+            old_tokens, old_low, old_high = db.execute(
+                "SELECT tokens,usd_min,usd_max FROM usage_total WHERE id=1").fetchone()
+            db.execute("""UPDATE usage_total SET turns=turns+?, tokens=?, token_turns=token_turns+?,
+                usd_min=?, usd_max=?, priced_turns=priced_turns+? WHERE id=1""",
+                       (turns, str(int(old_tokens) + tokens), token_turns, str(Decimal(old_low) + low),
+                        str(Decimal(old_high) + high), priced))
+    # The permanent receipt is just the event UUID after its contribution commits.
+    db.execute("UPDATE usage_receipts SET pending=NULL WHERE pending IS NOT NULL")
+
+
+def read_usage_total(db=None):
+    row = (0, "0", 0, "0", "0", 0, 0)
+    if db is not None:
+        row = db.execute("""SELECT turns,tokens,token_turns,usd_min,usd_max,priced_turns,uncertain_start
+                            FROM usage_total WHERE id=1""").fetchone()
+    turns, tokens, token_turns, low, high, priced, uncertain = row
+    return {"turns": turns, "tokens": int(tokens) if token_turns else None, "tokenTurns": token_turns,
+            "apiUsd": {"min": float(low), "max": float(high)} if priced else None,
+            "pricedTurns": priced, "olderHistoryMayBeMissing": bool(uncertain)}
+
+
+def lifetime_usage(state):
+    """Total all known recorded turns; include coverage counts for each measurement."""
+    with read_database(state) as db:
+        if db is None:
+            return read_usage_total()
+        ready = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='usage_total'").fetchone()
+        if ready and not db.execute("SELECT 1 FROM usage_receipts WHERE pending IS NOT NULL LIMIT 1").fetchone():
+            return read_usage_total(db)
+    with closing(writable_database(state)) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        enable_usage_totals(db)
+        fold_usage(db)
+        return read_usage_total(db)
+
+
 def archive_once(state):
     private_dir(state)
     inbox = state / "inbox"
@@ -222,6 +325,7 @@ def archive_once(state):
     if not pending:
         return 0
     with closing(writable_database(state)) as db, db:
+        db.execute("BEGIN IMMEDIATE")
         db.execute("""CREATE TABLE IF NOT EXISTS turns (
             event_id TEXT PRIMARY KEY, session_id TEXT NOT NULL, ended_at REAL NOT NULL, data TEXT NOT NULL
         )""")
@@ -229,6 +333,7 @@ def archive_once(state):
         db.execute("""CREATE TABLE IF NOT EXISTS desktop_notices (
             event_id TEXT PRIMARY KEY, account_stamp INTEGER NOT NULL, host_key TEXT, cli_key TEXT,
             sounded INTEGER NOT NULL DEFAULT 0)""")
+        enable_usage_totals(db)
         for _, sid, event, notice, _ in pending:
             inserted = db.execute("INSERT OR IGNORE INTO turns VALUES(?,?,?,?)", (
                 event["id"], sid, instant(event["at"]).timestamp(),
@@ -236,6 +341,7 @@ def archive_once(state):
             if inserted.rowcount and notice:
                 db.execute("INSERT INTO desktop_notices(event_id,account_stamp,host_key,cli_key) VALUES(?,?,?,?)",
                            (event["id"], *notice))
+        fold_usage(db)
         db.execute("""DELETE FROM turns WHERE event_id IN (
             SELECT event_id FROM turns ORDER BY ended_at DESC,event_id DESC LIMIT -1 OFFSET ?
         )""", (RETAIN,))
@@ -316,33 +422,6 @@ def recent_turns(state, limit=12, session=None):
         raise ValueError("会话编号无效。")
     with read_database(state) as db:
         return read_recent(db, limit, session)
-
-
-def history_overview(state, now=None):
-    now = time.time() if now is None else now
-    # Resolve midnight in Cage's local timezone, including its DST offset at
-    # midnight. The longer period is exactly 168 hours before the observation.
-    today = datetime.fromtimestamp(now).replace(hour=0, minute=0, second=0, microsecond=0, fold=0).timestamp()
-    week = now - 7 * 24 * 3600
-    totals = {key: {"tokens": 0, "readings": 0, "turns": 0} for key in ("today", "week")}
-    with read_database(state) as db:
-        recent = read_recent(db, 12)
-        if db is None:
-            return totals, recent, False
-        count, oldest = db.execute("SELECT count(*),min(ended_at) FROM turns").fetchone()
-        capped = count >= RETAIN and oldest >= week
-        for at, data in db.execute("SELECT ended_at,data FROM turns WHERE ended_at BETWEEN ? AND ?", (week, now)):
-            event = public_event(json.loads(data))
-            if not event:
-                continue
-            tokens = (event.get("usage") or {}).get("tokens")
-            for period in ("week", "today") if at >= today else ("week",):
-                total = totals[period]
-                total["turns"] += 1
-                if tokens is not None:
-                    total["tokens"] += tokens
-                    total["readings"] += 1
-    return totals, recent, capped
 
 
 class TurnRecorder:
