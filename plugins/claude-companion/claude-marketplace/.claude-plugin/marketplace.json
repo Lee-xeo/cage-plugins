@@ -1,0 +1,12 @@
+{
+  "name": "cage-xiaoke-local",
+  "description": "Cage 小克会话插件的本地安装源",
+  "owner": { "name": "Cage 小克" },
+  "plugins": [
+    {
+      "name": "cage-xiaoke-bridge",
+      "source": "./claude-plugin",
+      "description": "供小克挂件提醒本桌面各 Code 会话的回复结果，并查看额度和用量"
+    }
+  ]
+}
