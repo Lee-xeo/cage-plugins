@@ -68,6 +68,8 @@ class TaskRecord:
     usage: dict[str, Any] | None = None
     activities: list[dict[str, Any]] = field(default_factory=list)
     handle: TaskHandle | None = None
+    persistence_error: str | None = None
+    _pending_finalization: dict[str, Any] | None = None
 
     def elapsed_ms(self) -> int:
         end = self.ended_at if self.ended_at is not None else time.monotonic()
@@ -355,6 +357,7 @@ class TaskRunner:
             provider_session_id: str | None = None
             if session_id:
                 clean_sid = validate_identifier(session_id, "session_id")
+                self._reconcile_pending_finalizations(session_id=clean_sid)
                 active_in_sess = next(
                     (
                         t
@@ -371,6 +374,22 @@ class TaskRunner:
                         f"(task_id '{active_in_sess.id}', phase '{active_in_sess.phase}'). "
                         f"Wait for task '{active_in_sess.id}' to finish via ai_task_status "
                         "or cancel it before retrying your follow-up."
+                    )
+                pending_in_sess = next(
+                    (
+                        t
+                        for t in self._tasks.values()
+                        if t.session_id == clean_sid
+                        and t._pending_finalization is not None
+                        and (not self.project_dir or t.project_dir == self.project_dir)
+                    ),
+                    None,
+                )
+                if pending_in_sess is not None:
+                    raise RuntimeError(
+                        f"Session '{clean_sid}' could not finalize its previous turn "
+                        f"(task_id '{pending_in_sess.id}'): {pending_in_sess.persistence_error or 'storage error'}. "
+                        "Restore local state storage and retry."
                     )
                 provider_session_id = self.store.begin_followup_turn(
                     session_id=clean_sid,
@@ -529,28 +548,51 @@ class TaskRunner:
             finished_ts = utc_now()
             final_elapsed = rec.elapsed_ms()
         finally:
-            # 1) Persist provider_session_id, turn transcript, and cleared active_task_id at most once
-            # BEFORE marking in-memory TaskRecord ended, without letting store errors hang the task.
+            if final_status == "completed" and final_answer is not None:
+                turn_role = "assistant"
+                turn_content = final_answer
+                turn_meta: dict[str, Any] | None = {"usage": final_usage, "elapsed_ms": final_elapsed}
+            else:
+                turn_role = "system"
+                turn_content = f"[{final_status}] {final_error or ''}".strip()
+                turn_meta = None
+
+            pending_payload: dict[str, Any] | None = None
+            persist_err: str | None = None
             try:
-                if final_status == "completed" and final_answer is not None:
-                    self.store.finish_session_turn(
-                        rec.session_id,
-                        task_id=rec.id,
-                        role="assistant",
-                        content=final_answer,
-                        provider_session_id=captured_psid,
-                        meta={"usage": final_usage, "elapsed_ms": final_elapsed},
-                    )
-                else:
-                    self.store.finish_session_turn(
-                        rec.session_id,
-                        task_id=rec.id,
-                        role="system",
-                        content=f"[{final_status}] {final_error or ''}".strip(),
-                        provider_session_id=captured_psid,
-                    )
-            except Exception:
-                pass
+                self.store.finish_session_turn(
+                    rec.session_id,
+                    task_id=rec.id,
+                    role=turn_role,
+                    content=turn_content,
+                    provider_session_id=captured_psid,
+                    meta=turn_meta,
+                )
+            except Exception as store_exc:
+                persist_err = sanitize_diagnostic(
+                    f"Failed to save session turn: {store_exc}",
+                    self.project_dir,
+                )
+                pending_payload = {
+                    "intended_status": final_status,
+                    "intended_answer": final_answer,
+                    "intended_error": final_error,
+                    "intended_usage": final_usage,
+                    "captured_psid": captured_psid,
+                    "finished_ts": finished_ts,
+                    "final_elapsed": final_elapsed,
+                    "turn_role": turn_role,
+                    "turn_content": turn_content,
+                    "turn_meta": turn_meta,
+                }
+
+            published_status = "failed" if pending_payload is not None else final_status
+            published_phase = "persist_failed" if pending_payload is not None else final_status
+            published_error = (
+                f"{final_error} ({persist_err})"
+                if (pending_payload is not None and final_error)
+                else (persist_err if pending_payload is not None else final_error)
+            )
 
             # 2) Persist task snapshot independently so a snapshot failure never re-appends a turn.
             snapshot = {
@@ -564,15 +606,15 @@ class TaskRunner:
                 "model": rec.model,
                 "effort": rec.effort,
                 "service_destination": rec.service_destination,
-                "status": final_status,
-                "phase": final_status,
-                "last_activity": final_status,
+                "status": published_status,
+                "phase": published_phase,
+                "last_activity": published_phase,
                 "created_at": rec.created_at,
                 "finished_at": finished_ts,
                 "elapsed_ms": final_elapsed,
                 "events_count": rec.events_count,
                 "answer": final_answer,
-                "error": final_error,
+                "error": published_error,
                 "usage": final_usage,
                 "activities": rec.activities[-15:],
             }
@@ -581,20 +623,79 @@ class TaskRunner:
             except Exception:
                 pass
 
-            # 3) Always mark TaskRecord finished and wake all waiting status/shutdown callers.
+            # 3) Always mark TaskRecord finished and wake all waiting status/shutdown callers;
+            # never publish "completed" while session state failed to persist.
             with self._cond:
                 rec.provider_session_id = captured_psid
-                rec.status = final_status
-                rec.phase = final_status
-                rec.last_activity = final_status
+                rec._pending_finalization = pending_payload
+                rec.persistence_error = persist_err
+                rec.status = published_status
+                rec.phase = published_phase
+                rec.last_activity = published_phase
                 rec.answer = final_answer
-                rec.error = final_error
+                rec.error = published_error
                 rec.usage = final_usage
                 rec.finished_at = finished_ts
                 rec.handle = None
                 rec.ended_at = time.monotonic()
                 rec.changed_at = rec.ended_at
                 self._cond.notify_all()
+
+    def _reconcile_pending_finalizations(
+        self,
+        session_id: str | None = None,
+        task_id: str | None = None,
+    ) -> None:
+        """
+        Idempotently retry committing any finished task whose `finish_session_turn` previously
+        hit a transient storage error, restoring the intended task & session state once healthy.
+        """
+        with self._cond:
+            candidates = [
+                t
+                for t in self._tasks.values()
+                if t.ended_at is not None
+                and t._pending_finalization is not None
+                and (not self.project_dir or t.project_dir == self.project_dir)
+                and (session_id is None or t.session_id == session_id)
+                and (task_id is None or t.id == task_id)
+            ]
+            for rec in candidates:
+                pending = rec._pending_finalization
+                if not pending:
+                    continue
+                try:
+                    self.store.finish_session_turn(
+                        rec.session_id,
+                        task_id=rec.id,
+                        role=pending["turn_role"],
+                        content=pending["turn_content"],
+                        provider_session_id=pending["captured_psid"],
+                        meta=pending["turn_meta"],
+                    )
+                except Exception as exc:
+                    err = sanitize_diagnostic(f"Failed to save session turn: {exc}", self.project_dir)
+                    rec.persistence_error = err
+                    base_err = pending["intended_error"]
+                    rec.error = f"{base_err} ({err})" if base_err else err
+                    continue
+
+                intended_status = str(pending["intended_status"])
+                rec._pending_finalization = None
+                rec.persistence_error = None
+                rec.status = intended_status
+                rec.phase = intended_status
+                rec.last_activity = intended_status
+                rec.answer = pending["intended_answer"]
+                rec.error = pending["intended_error"]
+                rec.usage = pending["intended_usage"]
+                rec.changed_at = time.monotonic()
+                self._cond.notify_all()
+
+                try:
+                    self.store.save_task_snapshot(self._persistable_snapshot(rec))
+                except Exception:
+                    pass
 
     def _persistable_snapshot(self, rec: TaskRecord) -> dict[str, Any]:
         return {
@@ -687,6 +788,9 @@ class TaskRunner:
             out["error"] = rec.error or "Task did not complete."
             if rec.answer:
                 out["partial_answer"] = rec.answer[:4000]
+            if rec._pending_finalization is not None:
+                out["persist_pending"] = True
+                out["persist_error"] = rec.persistence_error
         return out
 
     def get_task_status(
@@ -702,6 +806,9 @@ class TaskRunner:
             rec = self._tasks.get(tid)
             if not rec or (self.project_dir and rec.project_dir != self.project_dir):
                 raise ValueError(f"Unknown task_id '{tid}' in the active project.")
+            was_running = rec.ended_at is None
+            if not was_running and rec._pending_finalization is not None:
+                self._reconcile_pending_finalizations(task_id=tid)
             if wait_sec > 0 and rec.ended_at is None and not self._closed:
                 initial_change = rec.changed_at
                 deadline = time.monotonic() + wait_sec
@@ -745,10 +852,12 @@ class TaskRunner:
         self,
         sess: dict[str, Any],
         active_by_session: dict[str, str],
+        pending_by_session: dict[str, TaskRecord] | None = None,
     ) -> dict[str, Any]:
         sid = str(sess.get("id") or "")
         active_tid = active_by_session.get(sid)
-        if not active_tid:
+        pending_rec = (pending_by_session or {}).get(sid)
+        if not active_tid and pending_rec is None:
             stored_tid = sess.get("active_task_id")
             stored_pid = sess.get("active_pid")
             stored_rid = sess.get("active_runner_id")
@@ -760,13 +869,19 @@ class TaskRunner:
                 elif is_pid_alive(stored_pid):
                     active_tid = stored_tid
         has_active = bool(active_tid)
+        has_pending = pending_rec is not None
         has_psid = bool(str(sess.get("provider_session_id") or "").strip())
-        return {
+        out: dict[str, Any] = {
             "active_task_id": active_tid,
             "has_active_turn": has_active,
+            "pending_finalization": has_pending,
             "has_provider_session": has_psid,
-            "resumable": has_psid and not has_active,
+            "resumable": has_psid and not has_active and not has_pending,
         }
+        if pending_rec is not None:
+            out["pending_task_id"] = pending_rec.id
+            out["persist_error"] = pending_rec.persistence_error
+        return out
 
     # ---- History & Dashboard ----
     def get_session_history(
@@ -775,17 +890,25 @@ class TaskRunner:
         provider: str | None = None,
         limit: int = 20,
     ) -> dict[str, Any]:
+        target_sid = validate_identifier(session_id, "session_id") if session_id else None
+        self._reconcile_pending_finalizations(session_id=target_sid)
         with self._lock:
             active_by_session = {
                 t.session_id: t.id
                 for t in self._tasks.values()
                 if t.ended_at is None and t.session_id and (not self.project_dir or t.project_dir == self.project_dir)
             }
-        if session_id:
-            sid = validate_identifier(session_id, "session_id")
-            sess = self.store.get_session(sid)
+            pending_by_session = {
+                t.session_id: t
+                for t in self._tasks.values()
+                if t._pending_finalization is not None
+                and t.session_id
+                and (not self.project_dir or t.project_dir == self.project_dir)
+            }
+        if target_sid:
+            sess = self.store.get_session(target_sid)
             if not sess or (self.project_dir and sess.get("project_dir") != self.project_dir):
-                raise ValueError(f"Unknown session_id '{sid}' in the active project.")
+                raise ValueError(f"Unknown session_id '{target_sid}' in the active project.")
             turns = list(sess.get("turns") or [])
             safe_limit = max(1, min(int(limit or 20), 60))
             return {
@@ -800,7 +923,7 @@ class TaskRunner:
                     "created_at": sess.get("created_at"),
                     "updated_at": sess.get("updated_at"),
                     "turn_count": len(turns),
-                    **self._session_state_fields(sess, active_by_session),
+                    **self._session_state_fields(sess, active_by_session, pending_by_session),
                 },
                 "turns": turns[-safe_limit:],
             }
@@ -819,7 +942,7 @@ class TaskRunner:
                 "mode": s.get("mode"),
                 "turn_count": len(s.get("turns") or []),
                 "updated_at": s.get("updated_at"),
-                **self._session_state_fields(s, active_by_session),
+                **self._session_state_fields(s, active_by_session, pending_by_session),
             }
             for s in sessions
         ]
@@ -827,6 +950,7 @@ class TaskRunner:
 
     def dashboard_state(self, refresh: bool = False) -> dict[str, Any]:
         """Fast composite snapshot for the sidebar dashboard UI (credentials masked)."""
+        self._reconcile_pending_finalizations()
         policy, providers = self._collect_providers(include_host_paths=True, refresh=refresh)
         safe_policy = dict(policy)
         safe_policy["proxy"] = mask_proxy_config(policy.get("proxy"))
@@ -836,6 +960,13 @@ class TaskRunner:
                 t.session_id: t.id
                 for t in self._tasks.values()
                 if t.ended_at is None and t.session_id and (not self.project_dir or t.project_dir == self.project_dir)
+            }
+            pending_by_session = {
+                t.session_id: t
+                for t in self._tasks.values()
+                if t._pending_finalization is not None
+                and t.session_id
+                and (not self.project_dir or t.project_dir == self.project_dir)
             }
             tasks_list = sorted(
                 (t for t in self._tasks.values() if not self.project_dir or t.project_dir == self.project_dir),
@@ -862,6 +993,8 @@ class TaskRunner:
                     "partial_text": t.partial_text if t.ended_at is None else "",
                     "answer": t.answer,
                     "error": t.error,
+                    "persist_pending": t._pending_finalization is not None,
+                    "persist_error": t.persistence_error,
                     "usage": t.usage,
                     "activities": t.activities[-12:],
                 }
@@ -886,7 +1019,7 @@ class TaskRunner:
                     "mode": s.get("mode"),
                     "updated_at": s.get("updated_at"),
                     "turn_count": len(s.get("turns") or []),
-                    **self._session_state_fields(s, active_by_session),
+                    **self._session_state_fields(s, active_by_session, pending_by_session),
                 }
                 for s in sessions
             ],
@@ -904,6 +1037,7 @@ class TaskRunner:
             return {"ok": True, "policy": safe_policy}
         if action == "delete_session":
             sid = validate_identifier(str(payload.get("session_id") or ""), "session_id")
+            self._reconcile_pending_finalizations(session_id=sid)
             with self._lock:
                 has_running = any(
                     t.session_id == sid
@@ -911,18 +1045,36 @@ class TaskRunner:
                     and (not self.project_dir or t.project_dir == self.project_dir)
                     for t in self._tasks.values()
                 )
+                ended_task_ids = {
+                    t.id
+                    for t in self._tasks.values()
+                    if t.session_id == sid
+                    and t.ended_at is not None
+                    and (not self.project_dir or t.project_dir == self.project_dir)
+                }
             if has_running:
                 raise RuntimeError("Cancel the running turn in this session before deleting it.")
             sess = self.store.get_session(sid)
             if not sess or (self.project_dir and sess.get("project_dir") != self.project_dir):
                 return {"ok": False, "session_id": sid}
-            deleted = self.store.delete_session(sid)
+            deleted = self.store.delete_session(sid, ignore_task_ids=ended_task_ids)
+            if deleted:
+                with self._lock:
+                    for t in self._tasks.values():
+                        if t.session_id == sid:
+                            t._pending_finalization = None
+                            t.persistence_error = None
             return {"ok": deleted, "session_id": sid}
         if action == "clear_finished_tasks":
+            self._reconcile_pending_finalizations()
             with self._lock:
                 for tid in list(self._tasks):
                     rec = self._tasks[tid]
-                    if rec.ended_at is not None and (not self.project_dir or rec.project_dir == self.project_dir):
+                    if (
+                        rec.ended_at is not None
+                        and rec._pending_finalization is None
+                        and (not self.project_dir or rec.project_dir == self.project_dir)
+                    ):
                         del self._tasks[tid]
             cleared = self.store.clear_finished_tasks()
             return {"ok": True, "cleared": cleared}

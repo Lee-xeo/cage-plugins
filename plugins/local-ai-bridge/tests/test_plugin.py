@@ -1269,6 +1269,132 @@ class RunnerIsolationAndProtocolTests(unittest.TestCase):
                 runner_a.shutdown(wait_workers=True)
                 runner_b.shutdown(wait_workers=True)
 
+    def test_transient_finish_session_turn_failure_reports_error_and_recovers_idempotently(self) -> None:
+        """
+        Regression test covering `finish_session_turn` failing once:
+        1) While `finish_session_turn` fails, `get_task_status`, `get_session_history`, and
+           `dashboard_state` reflect the save failure (`status="failed"`, `phase="persist_failed"`,
+           `persist_pending=True`, `resumable=False`) instead of falsely reporting success/resumable.
+        2) Once storage recovers, finalization completes safely on query, direct follow-up, or
+           session deletion—releasing `active_task_id`, allowing multi-turn continuation on the
+           same native CLI session, and never writing duplicate assistant replies.
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            proj = root / "repo"
+            proj.mkdir()
+            store = StateStore(root / "state", str(proj))
+            fake = FakeProvider(delay=0.02)
+            runner = TaskRunner(str(proj), store, {"codex": fake})
+            try:
+                # --- Scenario A: storage fails during Turn 1 + initial queries, then recovers ---
+                with mock.patch.object(
+                    store,
+                    "finish_session_turn",
+                    side_effect=OSError("simulated transient write failure"),
+                ):
+                    t1 = runner.start_task("codex", prompt="turn one")
+                    sid = t1["session_id"]
+                    st_broken = runner.get_task_status(t1["task_id"], wait_seconds=5)
+                    self.assertEqual(st_broken["status"], "failed")
+                    self.assertEqual(st_broken["phase"], "persist_failed")
+                    self.assertTrue(st_broken.get("persist_pending"))
+                    self.assertIn("Failed to save session turn", st_broken.get("error") or "")
+                    self.assertEqual(st_broken.get("partial_answer"), "echo:read-only:turn one")
+
+                    hist_broken = runner.get_session_history(session_id=sid)
+                    self.assertFalse(hist_broken["session"]["resumable"])
+                    self.assertFalse(hist_broken["session"]["has_active_turn"])
+                    self.assertTrue(hist_broken["session"]["pending_finalization"])
+                    self.assertIn("Failed to save session turn", hist_broken["session"].get("persist_error") or "")
+                    self.assertEqual([t["role"] for t in hist_broken["turns"]], ["user"])
+
+                    dash_broken = runner.dashboard_state()
+                    s_dash = next(s for s in dash_broken["sessions"] if s["id"] == sid)
+                    self.assertFalse(s_dash["resumable"])
+                    self.assertTrue(s_dash["pending_finalization"])
+
+                    with self.assertRaisesRegex(RuntimeError, "Failed to save session turn"):
+                        runner.start_task("codex", session_id=sid, prompt="while storage broken")
+
+                # Storage restored: next status/history query reconciles Turn 1 cleanly
+                st_healed = runner.get_task_status(t1["task_id"])
+                self.assertEqual(st_healed["status"], "completed")
+                self.assertEqual(st_healed["answer"], "echo:read-only:turn one")
+                self.assertFalse(st_healed.get("persist_pending", False))
+
+                # Calling finish_session_turn again with the same task_id must be idempotent (no duplicate reply)
+                store.finish_session_turn(
+                    sid,
+                    task_id=t1["task_id"],
+                    role="assistant",
+                    content="echo:read-only:turn one",
+                    provider_session_id="prov-sess-123",
+                )
+                hist_healed = runner.get_session_history(session_id=sid)
+                self.assertTrue(hist_healed["session"]["resumable"])
+                self.assertFalse(hist_healed["session"]["pending_finalization"])
+                self.assertEqual([t["role"] for t in hist_healed["turns"]], ["user", "assistant"])
+
+                # Follow-up now succeeds and resumes the same native provider_session_id
+                t2 = runner.start_task("codex", session_id=sid, prompt="turn two")
+                st2 = runner.get_task_status(t2["task_id"], wait_seconds=5)
+                self.assertEqual(st2["status"], "completed")
+                self.assertEqual(fake.calls[-1].provider_session_id, "prov-sess-123")
+                hist_after_t2 = runner.get_session_history(session_id=sid)
+                self.assertEqual(
+                    [t["role"] for t in hist_after_t2["turns"]],
+                    ["user", "assistant", "user", "assistant"],
+                )
+
+                # --- Scenario B: 1-shot failure (`finish_session_turn` fails once, then healthy) ---
+                orig_finish = store.finish_session_turn
+                attempts = 0
+
+                def fail_once(*args, **kwargs):
+                    nonlocal attempts
+                    attempts += 1
+                    if attempts == 1:
+                        raise OSError("one-shot disk glitch")
+                    return orig_finish(*args, **kwargs)
+
+                with mock.patch.object(store, "finish_session_turn", side_effect=fail_once):
+                    b1 = runner.start_task("codex", prompt="one-shot first")
+                    b1_sid = b1["session_id"]
+                    # Waiting status call reflects the 1st-attempt save failure
+                    b1_status = runner.get_task_status(b1["task_id"], wait_seconds=5)
+                    self.assertEqual(b1_status["status"], "failed")
+                    self.assertTrue(b1_status.get("persist_pending"))
+
+                    # Direct follow-up without an intermediate query reconciles Turn 1 and continues cleanly
+                    b2 = runner.start_task("codex", session_id=b1_sid, prompt="one-shot followup")
+                    b2_status = runner.get_task_status(b2["task_id"], wait_seconds=5)
+                    self.assertEqual(b2_status["status"], "completed")
+                    b_hist = runner.get_session_history(session_id=b1_sid)
+                    self.assertEqual(
+                        [t["role"] for t in b_hist["turns"]],
+                        ["user", "assistant", "user", "assistant"],
+                    )
+
+                # --- Scenario C: 1-shot failure followed directly by delete_session ---
+                del_attempts = 0
+
+                def fail_once_del(*args, **kwargs):
+                    nonlocal del_attempts
+                    del_attempts += 1
+                    if del_attempts == 1:
+                        raise OSError("one-shot delete test glitch")
+                    return orig_finish(*args, **kwargs)
+
+                with mock.patch.object(store, "finish_session_turn", side_effect=fail_once_del):
+                    c1 = runner.start_task("codex", prompt="delete after glitch")
+                    c1_status = runner.get_task_status(c1["task_id"], wait_seconds=5)
+                    self.assertEqual(c1_status["status"], "failed")
+                    del_res = runner.manage_policy("delete_session", {"session_id": c1["session_id"]})
+                    self.assertTrue(del_res["ok"])
+            finally:
+                runner.shutdown(wait_workers=True)
+
     def test_multiprocess_concurrent_store_stress(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             state_dir = Path(tmp) / "shared-state"

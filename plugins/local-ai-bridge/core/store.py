@@ -626,7 +626,10 @@ class StateStore:
         provider_session_id: str | None = None,
         meta: dict[str, Any] | None = None,
     ) -> dict[str, Any] | None:
-        """Atomically persist native `provider_session_id`, append final turn output, and release active turn lock."""
+        """
+        Idempotently persist native `provider_session_id`, append final turn output at most once
+        per `task_id`, and release the active turn lock.
+        """
         with self._project_lock():
             data = self._load_sessions_map()
             sess = data.get(session_id)
@@ -641,16 +644,21 @@ class StateStore:
                 sess.pop("active_runner_id", None)
             now = utc_now()
             turns = list(sess.get("turns") or [])
-            turns.append(
-                {
-                    "role": role,
-                    "content": content,
-                    "task_id": task_id,
-                    "at": now,
-                    **({"meta": meta} if meta else {}),
-                }
+            already_recorded = any(
+                isinstance(t, dict) and t.get("task_id") == task_id and t.get("role") != "user"
+                for t in turns
             )
-            sess["turns"] = turns[-MAX_TURNS_PER_SESSION:]
+            if not already_recorded:
+                turns.append(
+                    {
+                        "role": role,
+                        "content": content,
+                        "task_id": task_id,
+                        "at": now,
+                        **({"meta": meta} if meta else {}),
+                    }
+                )
+                sess["turns"] = turns[-MAX_TURNS_PER_SESSION:]
             sess["updated_at"] = now
             data[session_id] = sess
             self._save_sessions_map(data)
@@ -684,7 +692,11 @@ class StateStore:
         items.sort(key=lambda s: str(s.get("updated_at") or ""), reverse=True)
         return items[: max(1, min(limit, 100))]
 
-    def delete_session(self, session_id: str) -> bool:
+    def delete_session(
+        self,
+        session_id: str,
+        ignore_task_ids: set[str] | None = None,
+    ) -> bool:
         with self._project_lock():
             data = self._load_sessions_map()
             sess = data.get(session_id)
@@ -692,7 +704,12 @@ class StateStore:
                 return False
             active_tid = sess.get("active_task_id")
             active_pid = sess.get("active_pid")
-            if isinstance(active_tid, str) and active_tid and is_pid_alive(active_pid):
+            if (
+                isinstance(active_tid, str)
+                and active_tid
+                and (not ignore_task_ids or active_tid not in ignore_task_ids)
+                and is_pid_alive(active_pid)
+            ):
                 raise RuntimeError("Cancel the running turn in this session before deleting it.")
             del data[session_id]
             self._save_sessions_map(data)

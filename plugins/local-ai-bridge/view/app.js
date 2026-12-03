@@ -105,6 +105,8 @@ const I18N = {
     followupBusyHint: "A turn is still running in this session; wait for completion or cancel it before retrying.",
     followupUnresumablePlaceholder: "Previous turn ended before a resumable CLI session ID was created — start a new task instead.",
     followupUnresumableHint: "No native CLI conversation ID is available to resume this session.",
+    followupPersistPlaceholder: "Saving the previous turn failed — click Refresh once storage recovers to finalize and continue.",
+    followupPersistHint: "Failed to save the previous session turn; click Refresh after restoring storage.",
   },
   zh: {
     title: "本地 AI 协作桥",
@@ -185,6 +187,8 @@ const I18N = {
     followupBusyHint: "同一会话上一轮仍在运行中，请等待完成或取消后再重试追问。",
     followupUnresumablePlaceholder: "上一轮结束前未生成可恢复的原生 CLI 会话 ID，请点击右上角新建任务。",
     followupUnresumableHint: "当前会话缺少原生 CLI 会话 ID，无法继续恢复对话。",
+    followupPersistPlaceholder: "上一轮结果保存失败，待存储恢复后点击「刷新」即可完成收尾并继续追问...",
+    followupPersistHint: "上一轮会话保存失败，请恢复本机存储空间/权限后刷新重试。",
   },
 };
 
@@ -642,17 +646,25 @@ function getSessionFollowupGuard(sessionId) {
   const activeTask = tasks.find(
     (x) => x.session_id === sessionId && (x.status === "running" || x.status === "queued" || x.status === "cancelling")
   );
+  const pendingTask = tasks.find((x) => x.session_id === sessionId && Boolean(x.persist_pending));
   const sessSummary = (state.dashboard?.sessions || []).find((s) => s.id === sessionId);
   const sessDetail = state.sessionDetail?.session?.id === sessionId ? state.sessionDetail.session : null;
   const activeTaskId = activeTask?.id || sessSummary?.active_task_id || sessDetail?.active_task_id || null;
   const hasActiveTurn = Boolean(activeTask || sessSummary?.has_active_turn || sessDetail?.has_active_turn);
+  const pendingFinalization = Boolean(
+    pendingTask || sessSummary?.pending_finalization || sessDetail?.pending_finalization
+  );
+  const persistError =
+    pendingTask?.persist_error || sessSummary?.persist_error || sessDetail?.persist_error || null;
   const knownHasNative = sessSummary !== undefined
     ? Boolean(sessSummary.has_provider_session)
     : (sessDetail !== undefined && sessDetail !== null ? Boolean(sessDetail.has_provider_session) : false);
   return {
     hasActiveTurn,
     activeTaskId,
-    canResume: !hasActiveTurn && knownHasNative,
+    pendingFinalization,
+    persistError,
+    canResume: !hasActiveTurn && !pendingFinalization && knownHasNative,
   };
 }
 
@@ -664,6 +676,10 @@ function updateFollowupHint() {
   if (guard.hasActiveTurn) {
     const suffix = guard.activeTaskId ? ` (Task ${guard.activeTaskId.slice(0, 8)})` : "";
     $("followup-hint").textContent = `${t("followupBusyHint")}${suffix}`;
+    return;
+  }
+  if (guard.pendingFinalization) {
+    $("followup-hint").textContent = guard.persistError || t("followupPersistHint");
     return;
   }
   if (!guard.canResume) {
@@ -701,6 +717,8 @@ function updateFollowupBox(providerId, sessionId) {
   modeSel.disabled = !guard.canResume;
   if (guard.hasActiveTurn) {
     inputEl.placeholder = t("followupBusyPlaceholder");
+  } else if (guard.pendingFinalization) {
+    inputEl.placeholder = t("followupPersistPlaceholder");
   } else if (!guard.canResume) {
     inputEl.placeholder = t("followupUnresumablePlaceholder");
   } else {
@@ -1238,6 +1256,10 @@ async function handleSendFollowup() {
   const guard = getSessionFollowupGuard(form.dataset.sessionId || "");
   if (guard.hasActiveTurn) {
     await notify(t("followupBusyHint"), "error");
+    return;
+  }
+  if (guard.pendingFinalization) {
+    await notify(guard.persistError || t("followupPersistHint"), "error");
     return;
   }
   if (!guard.canResume) {
