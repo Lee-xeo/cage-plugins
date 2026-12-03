@@ -103,6 +103,7 @@ test('film_open refuses what is outside the project, hidden, or not given', asyn
   await refused('film_open', { folder: 'x\0y' }, /character/);
   await refused('film_studio', { folder: '../x' }, /inside the project/);
   await refused('film_studio', {}, /folder is required/);
+  await refused('film_studio', { folder: 'a', browser: 'chrome' }, /browser is system/);
   // the answer says the project's own spelling, not a path of this computer's other than that
   assert.ok(!(await refused('film_open', { folder: '../x' })).includes(SCRATCH.replace(/\/$/, '') + '/../'));
 });

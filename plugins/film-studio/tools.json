@@ -289,13 +289,19 @@
  },
  {
   "name": "film_studio",
-  "description": "Show a film (made if missing) in the editor in the person's browser.",
+  "description": "Show a film (made if missing) in the editor: in a window of its own, or in the person's own browser when they chose it.",
   "inputSchema": {
    "type": "object",
    "properties": {
     "folder": {
      "type": "string",
      "maxLength": 1024
+    },
+    "browser": {
+     "type": "string",
+     "enum": [
+      "system"
+     ]
     }
    },
    "additionalProperties": false,

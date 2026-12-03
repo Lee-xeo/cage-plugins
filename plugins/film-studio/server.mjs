@@ -179,7 +179,8 @@ const handlers = {
     const opened = await openEditor(path, project);
     noteOpened(path);
     return text(`film  ${project.shown(path)}\n${opened.alreadyOpen ? 'The editor was already open and now shows this film.'
-      : !opened.shown ? 'The editor runs, but no browser could be opened; the person can open it from the Film Studio page.'
+      : opened.unavailable ? `The editor runs, but its window of its own could not be opened (${opened.unavailable}), and it was not opened in the person's own browser instead: the film's pages would run there with the network open. The person can choose to open it in their own browser from the Film Studio page.`
+        : !opened.shown ? 'The editor runs, but no browser could be opened; the person can open it from the Film Studio page.'
         : opened.where === 'own' ? `The editor is open in a window of its own (${opened.browser}, on a profile of the plugin's with the network closed), showing this film.`
           : 'The editor is open in the person\'s browser, showing this film.'}`);
   },
@@ -244,13 +245,15 @@ const handlers = {
     return jobAnswer(setup(step));
   },
 
-  async film_studio({ folder }) {
+  async film_studio({ folder, browser }) {
+    if (browser !== undefined && browser !== 'system') throw new Refused('browser is system, or not given');
     const path = project.film(folder);
     project.noLinksOut(path);
     await ready({ wait: 45 });
-    const opened = await openEditor(path, project);
-    if (!opened.shown) throw new Refused('no browser could be opened on this computer');
-    return text('opened', opened);
+    // the person's own browser only when they said so on the page, just now or in its settings
+    const opened = await openEditor(path, project, { system: browser === 'system' });
+    if (!opened.shown && !opened.unavailable) throw new Refused('no browser could be opened on this computer');
+    return text(opened.unavailable ? 'not opened' : 'opened', opened);
   },
 
   async film_preferences({ preview }) {

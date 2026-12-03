@@ -37,7 +37,8 @@ export function openBrowser(url, { platform = process.platform, start = spawn } 
   const [program, args] = platform === 'win32' ? ['rundll32.exe', ['url.dll,FileProtocolHandler', url]]
     : platform === 'darwin' ? ['/usr/bin/open', [url]] : ['xdg-open', [url]];
   return new Promise((done) => {
-    const child = start(program, args, { detached: true, stdio: 'ignore', windowsHide: true });
+    let child;
+    try { child = start(program, args, { detached: true, stdio: 'ignore', windowsHide: true }); } catch { done(false); return; }
     child.on('error', () => done(false));
     child.on('spawn', () => { child.unref(); done(true); });
   });
@@ -92,7 +93,9 @@ export function openIsolated(url, browser, { profile = join(DATA, 'preview-profi
   editorAddress(url);
   seedProfile(profile);
   return new Promise((done) => {
-    const child = start(browser.program, [`--user-data-dir=${profile}`, ...PREVIEW_FLAGS, `--app=${url}`], { detached: true, stdio: 'ignore', windowsHide: false });
+    let child;
+    // a program that is not one fails at once on Windows, and later elsewhere
+    try { child = start(browser.program, [`--user-data-dir=${profile}`, ...PREVIEW_FLAGS, `--app=${url}`], { detached: true, stdio: 'ignore', windowsHide: false }); } catch { done(false); return; }
     child.on('error', () => done(false));
     child.on('spawn', () => { child.unref(); done(true); });
   });
@@ -109,11 +112,26 @@ export function setPreviewIn(where) {
 }
 
 /**
- * Open a film in the editor (made if it is not there), and the editor in the
- * person's browser unless a page of it is open already. The address holds the
- * person's key, so it is never answered.
+ * Show the editor at its address where the person chose. In a window of its own
+ * unless they chose their own browser (`system`, from their settings or from
+ * their answer just now): when that window cannot be had, nothing is opened and
+ * the reason is given, for the person to choose.
  */
-export async function openEditor(folder, project) {
+export async function showEditor(url, { system = previewIn() === 'system', find = findChromium, isolated = openIsolated, own = openBrowser } = {}) {
+  if (system) return { shown: await own(url), where: 'system' };
+  const browser = find();
+  if (!browser) return { shown: false, where: 'own', unavailable: 'no Microsoft Edge, Google Chrome or Chromium was found on this computer', browser: null };
+  if (!await isolated(url, browser)) return { shown: false, where: 'own', unavailable: `${browser.name} could not be started`, browser: browser.name };
+  return { shown: true, where: 'own', browser: browser.name };
+}
+
+/**
+ * Open a film in the editor (made if it is not there), and show the editor
+ * unless a page of it is open already (showEditor). The address holds the
+ * person's key, so it is never answered. `system`: the person said to use their
+ * own browser this time.
+ */
+export async function openEditor(folder, project, { system = false } = {}) {
   // A project's folder is one only when a film is in it: the film gets a folder of its own otherwise.
   if (folder === project.root && !existsSync(join(folder, 'film.html'))) throw new Refused('the film needs a folder of its own inside the project');
   const answer = await openfilm(['open', folder], { cwd: project.root, agent: false });
@@ -121,11 +139,7 @@ export async function openEditor(folder, project) {
   if (answer.code !== 0 || !opened.url) throw new Refused(withoutAddress((answer.stderr || answer.stdout).trim()) || 'the editor did not start');
   giveLocalize(folder, project);
   if (opened.alreadyOpen) return { folder, alreadyOpen: true, shown: true, where: null };
-  const browser = previewIn() === 'own' ? findChromium() : null;
-  if (browser && await openIsolated(opened.url, browser)) return { folder, alreadyOpen: false, shown: true, where: 'own', browser: browser.name };
-  // asked for the person's own browser, or no Chromium browser here to start on a profile of the plugin's
-  const shown = await openBrowser(opened.url);
-  return { folder, alreadyOpen: false, shown, where: 'system', fellBack: previewIn() === 'own' };
+  return { folder, alreadyOpen: false, ...await showEditor(opened.url, { system: system || previewIn() === 'system' }) };
 }
 
 /** Where a film's copy of lib/localize.mjs is. */

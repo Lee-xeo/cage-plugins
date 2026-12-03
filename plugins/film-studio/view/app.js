@@ -43,7 +43,11 @@ const TEXT = {
     newNameBad: "请填写影片名称，不要包含 / 或 \\，也不要以点开头。",
     previewNoteOwn: browser => `「在 Studio 中打开」用一个独立窗口预览：用这台电脑的 ${browser}，但不带你的账号、Cookie 和扩展，并且断网。影片页面的代码在那里运行。可在「设置」里改用你的浏览器。`,
     previewNoteSystem: "检查画面和渲染在断网的浏览器里进行；「在 Studio 中打开」用你的浏览器预览，影片页面的代码会在那里运行，预览里仍有一个联网缺口（WebRTC）。",
-    previewNoteNone: "这台电脑没有 Edge、Chrome 或 Chromium，「在 Studio 中打开」会用你的浏览器预览：影片页面的代码会在那里运行，预览里仍有一个联网缺口（WebRTC）。",
+    previewNoteNone: "这台电脑没有 Edge、Chrome 或 Chromium，无法打开独立窗口。「在 Studio 中打开」时会先问你是否改用你的浏览器：影片页面的代码会在那里运行，预览里仍有一个联网缺口（WebRTC）。",
+    ownUnavailableTitle: "改用你的浏览器打开 Studio？",
+    ownUnavailable: browser => `${browser ? `${browser} 没能启动` : "这台电脑没有找到 Edge、Chrome 或 Chromium"}，无法打开断网的独立窗口。可以改用你的默认浏览器打开这一次：影片页面的代码会在那里运行，并且可以联网（还有一个 WebRTC 缺口，见 README）。只打开你信任的影片。设置不会改变。`,
+    ownUnavailableLabel: "用我的浏览器打开",
+    notOpened: "没有打开 Studio。",
     previewConfirmTitle: "在你的浏览器中打开 Studio？",
     previewConfirm: "Studio 会在你的默认浏览器里打开，用于预览和手动剪辑。影片的页面是程序，会在这个浏览器里运行：检查画面和渲染时它们是断网的，但这里的预览还有一个联网缺口（WebRTC，见 README）。只打开你信任的影片。之后不再提示。",
     previewOwnSetting: "在独立窗口中打开 Studio（推荐：不带你的账号和扩展，并且断网）",
@@ -123,7 +127,11 @@ const TEXT = {
     newNameBad: "Enter a film name without / or \\, not starting with a dot.",
     previewNoteOwn: browser => `Open in Studio previews in a window of its own: this computer's ${browser}, without your sign-ins, cookies or extensions, and with the network closed. The film's pages run there. Settings can use your own browser instead.`,
     previewNoteSystem: "Looks and renders are drawn in a browser with the network closed; Open in Studio previews in your own browser, where the film's pages run, with one gap left in the preview (WebRTC).",
-    previewNoteNone: "This computer has no Edge, Chrome or Chromium, so Open in Studio previews in your own browser: the film's pages run there, with one gap left in the preview (WebRTC).",
+    previewNoteNone: "This computer has no Edge, Chrome or Chromium, so no window of its own can be opened. Open in Studio asks first whether to use your own browser: the film's pages run there, with one gap left in the preview (WebRTC).",
+    ownUnavailableTitle: "Open Studio in your browser?",
+    ownUnavailable: browser => `${browser ? `${browser} could not be started` : "No Edge, Chrome or Chromium was found on this computer"}, so the window of its own with the network closed cannot be opened. Studio can open in your default browser this time instead: the film's pages run there, and can reach the network (with one WebRTC gap, see the README). Open only films you trust. Your settings stay as they are.`,
+    ownUnavailableLabel: "Open in my browser",
+    notOpened: "Studio was not opened.",
     previewConfirmTitle: "Open Studio in your browser?",
     previewConfirm: "Studio opens in your default browser, to preview and cut by hand. A film's pages are programs, and they run in that browser: looks and renders draw them with the network closed, but this preview has one gap left (WebRTC, see the README). Open only films you trust. This is not asked again.",
     previewOwnSetting: "Open Studio in a window of its own (recommended: without your sign-ins and extensions, and with the network closed)",
@@ -598,10 +606,10 @@ function filmItem(film, m) {
 }
 function menuItem(text, handler) { return h("button", { type: "button", role: "menuitem", text, onclick: handler }); }
 
-/** Where the editor will be shown: a window of its own, or the person's browser. */
-const previewOwn = () => Boolean(dash && dash.preview && dash.preview.in === "own" && dash.preview.browser);
+/** Whether the person chose a window of its own for the editor (when there is none to be had, they are asked then). */
+const previewOwn = () => Boolean(dash && dash.preview && dash.preview.in === "own");
 
-/** The first time the editor is opened from here in the person's own browser, say what that means. */
+/** The first time the editor is opened from here in the person's own browser by their settings, say what that means. */
 async function previewNoted() {
   if (ui.previewNoted || previewOwn()) return true;
   const { confirmed } = await request("ui/confirm", { title: T.previewConfirmTitle, message: T.previewConfirm, confirmLabel: T.previewConfirmLabel });
@@ -613,14 +621,27 @@ async function previewNoted() {
 
 const openedText = data => data.alreadyOpen ? T.studioAlready : data.where === "own" ? T.studioOpenedOwn(data.browser) : T.studioOpened;
 
+/**
+ * The editor's window of its own could not be opened, and nothing was: ask
+ * before opening it in the person's own browser, this time only.
+ */
+async function openedOrAsk(result, folder) {
+  const data = result.structuredContent || {};
+  if (!data.unavailable) { notify(openedText(data)); return; }
+  const { confirmed } = await request("ui/confirm", { title: T.ownUnavailableTitle, message: T.ownUnavailable(data.browser), confirmLabel: T.ownUnavailableLabel, danger: true });
+  if (!confirmed) { notify(T.notOpened); return; }
+  const again = await callTool("film_studio", { folder, browser: "system" });
+  if (toolFailed(again)) return;
+  notify(openedText(again.structuredContent || {}));
+}
+
 async function openFilmInStudio(folder, name, button) {
   if (button) button.disabled = true;
   try {
     if (!await previewNoted()) return;
     const result = await callTool("film_studio", { folder });
     if (toolFailed(result)) return;
-    const data = result.structuredContent || {};
-    notify(openedText(data));
+    await openedOrAsk(result, folder);
     refresh();
   } catch (error) { reportFailure(error); } finally { if (button) button.disabled = false; }
 }
@@ -694,7 +715,7 @@ async function createFilm(event) {
     if (toolFailed(result)) return;
     $("new-name").value = "";
     updateTarget();
-    notify(openedText(result.structuredContent || {}));
+    await openedOrAsk(result, name);
     refresh();
   } catch (error) { reportFailure(error); } finally { button.disabled = false; }
 }

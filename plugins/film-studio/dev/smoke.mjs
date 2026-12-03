@@ -252,6 +252,60 @@ try {
     assert.equal((await tool('film_dashboard')).structuredContent.studio.running, true);
   }
 
+  step('a window of its own that cannot start: nothing is opened, by Claude\'s film_open or by the page\'s film_studio');
+  {
+    // Another server, on a computer whose Edge is there but cannot start: a file that is not a program.
+    const broken = join(project, '.broken');
+    const env = { ...process.env, PATH: path };
+    if (process.platform === 'win32') {
+      for (const name of ['ProgramFiles', 'ProgramFiles(x86)']) {
+        const edge = join(broken, name, 'Microsoft', 'Edge', 'Application');
+        mkdirSync(edge, { recursive: true });
+        writeFileSync(join(edge, 'msedge.exe'), 'not a program');
+        env[name] = join(broken, name);
+      }
+    } else {
+      mkdirSync(broken, { recursive: true });
+      writeFileSync(join(broken, 'microsoft-edge'), 'not a program'); // not executable
+      env.PATH = `${broken}${delimiter}${path}`;
+    }
+    const other = spawn(process.execPath, ['server.mjs', project], { cwd: root, env, stdio: ['pipe', 'pipe', 'inherit'] });
+    const answers = new Map();
+    createInterface({ input: other.stdout }).on('line', (line) => { try { const m = JSON.parse(line); answers.get(m.id)?.(m); } catch { /* not ours */ } });
+    let n = 0;
+    const call = (name, args) => new Promise((done) => { const id = ++n; answers.set(id, (m) => done(m.result)); other.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } })}\n`); });
+    const before = existsSync(recorded) ? readFileSync(recorded, 'utf8') : '';
+    try {
+      const preview = (await call('film_dashboard', {})).structuredContent.preview;
+      assert.deepEqual(preview, { in: 'own', browser: 'Microsoft Edge' }, JSON.stringify(preview));
+      const byClaude = await call('film_open', { folder: 'smoke film' });
+      say(indent(textOf(byClaude)));
+      const byPage = await call('film_studio', { folder: 'smoke film' });
+      if (/already open/.test(textOf(byClaude)) || byPage.structuredContent?.alreadyOpen) {
+        say('   skipped: the editor is already open in a browser here (close it to try this)');
+      } else {
+        assert.ok(!byClaude.isError, textOf(byClaude));
+        assert.match(textOf(byClaude), /could not be opened \(Microsoft Edge could not be started\), and it was not opened in the person's own browser/);
+        assert.ok(!byPage.isError, textOf(byPage));
+        assert.deepEqual({ ...byPage.structuredContent, folder: undefined }, { folder: undefined, alreadyOpen: false, shown: false, where: 'own', unavailable: 'Microsoft Edge could not be started', browser: 'Microsoft Edge' });
+        if (standIn) {
+          await sleep(1000);
+          assert.equal(existsSync(recorded) ? readFileSync(recorded, 'utf8') : '', before, 'the person\'s browser was opened');
+          // and once the person says so on the page, their own browser, this time
+          const chosen = await call('film_studio', { folder: 'smoke film', browser: 'system' });
+          assert.equal(chosen.structuredContent.where, 'system', textOf(chosen));
+          for (let i = 0; i < 50 && (existsSync(recorded) ? readFileSync(recorded, 'utf8') : '') === before; i += 1) await sleep(100);
+          assert.notEqual(readFileSync(recorded, 'utf8'), before, 'the person\'s browser was not opened when they chose it');
+          assert.equal((await call('film_dashboard', {})).structuredContent.preview.in, 'own', 'the setting was changed');
+        }
+        say('   nothing was opened; the reason was given to Claude and to the page');
+      }
+    } finally {
+      other.stdin.end();
+      other.kill();
+    }
+  }
+
   step('make a 3-second film');
   writeFileSync(join(film, 'film.html'), FILM);
   writeFileSync(join(film, 'clock.html'), CLOCK);

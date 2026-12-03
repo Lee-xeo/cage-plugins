@@ -5,7 +5,7 @@ import { mkdirSync, readFileSync, statSync, symlinkSync, utimesSync, writeFileSy
 import { basename, join } from 'node:path';
 import { folderIn } from './helpers.mjs';
 
-const { changed, withoutAddress, openBrowser, openIsolated, findChromium, previewIn, setPreviewIn, PREVIEW_FLAGS, seedProfile, giveLocalize, localizeIn, films, studio, noteOpened, lastOpened } = await import('../lib/studio.mjs');
+const { changed, withoutAddress, openBrowser, openIsolated, showEditor, findChromium, previewIn, setPreviewIn, PREVIEW_FLAGS, seedProfile, giveLocalize, localizeIn, films, studio, noteOpened, lastOpened } = await import('../lib/studio.mjs');
 const { Project, Refused, OPENFILM_HOME, PLUGIN } = await import('../lib/paths.mjs');
 
 /** A stand-in for spawn that writes down what it was asked and answers as told. */
@@ -101,6 +101,67 @@ test('seedProfile keeps what the browser wrote and puts WebRTC back to closed', 
   writeFileSync(file, 'not json');
   seedProfile(profile);
   assert.equal(JSON.parse(readFileSync(file, 'utf8')).webrtc.ip_handling_policy, 'disable_non_proxied_udp');
+});
+
+test('showEditor never falls back to the person\'s browser: a window of its own, or nothing and the reason', async () => {
+  const url = 'http://127.0.0.1:4747/projects/x?key=abc';
+  const profile = join(folderIn('show'), 'p');
+  const edge = { name: 'Microsoft Edge', program: 'C:\\msedge.exe' };
+  /** The two ways to show it, each with a stand-in for spawn that writes down what it was asked. */
+  const ways = (ownWindow = 'spawn') => {
+    const window = starter(ownWindow);
+    const system = starter();
+    return {
+      window, system,
+      isolated: (address, browser) => openIsolated(address, browser, { profile, start: window.start }),
+      own: (address) => openBrowser(address, { platform: 'win32', start: system.start }),
+    };
+  };
+
+  // a browser was found, but it is not a program: on Windows spawn throws at once
+  const throwing = starter();
+  const thrown = await showEditor(url, {
+    system: false, find: () => edge,
+    isolated: (address, browser) => openIsolated(address, browser, { profile, start: () => { throw Object.assign(new Error('spawn UNKNOWN'), { code: 'UNKNOWN' }); } }),
+    own: (address) => openBrowser(address, { platform: 'win32', start: throwing.start }),
+  });
+  assert.equal(thrown.unavailable, 'Microsoft Edge could not be started');
+  assert.equal(throwing.seen.length, 0, 'the person\'s browser was not opened');
+
+  // a browser was found, but it could not be started
+  let w = ways('error');
+  assert.deepEqual(await showEditor(url, { system: false, find: () => edge, isolated: w.isolated, own: w.own }),
+    { shown: false, where: 'own', unavailable: 'Microsoft Edge could not be started', browser: 'Microsoft Edge' });
+  assert.equal(w.window.seen.length, 1, 'the window of its own was tried');
+  assert.equal(w.system.seen.length, 0, 'the person\'s browser was not opened');
+
+  // no browser was found
+  w = ways();
+  const none = await showEditor(url, { system: false, find: () => null, isolated: w.isolated, own: w.own });
+  assert.equal(none.shown, false);
+  assert.match(none.unavailable, /no Microsoft Edge, Google Chrome or Chromium/);
+  assert.equal(w.window.seen.length + w.system.seen.length, 0, 'nothing was started');
+
+  // it opens
+  w = ways();
+  assert.deepEqual(await showEditor(url, { system: false, find: () => edge, isolated: w.isolated, own: w.own }), { shown: true, where: 'own', browser: 'Microsoft Edge' });
+  assert.equal(w.system.seen.length, 0);
+
+  // the person's own browser only when they said so
+  w = ways();
+  assert.deepEqual(await showEditor(url, { system: true, find: () => edge, isolated: w.isolated, own: w.own }), { shown: true, where: 'system' });
+  assert.equal(w.window.seen.length, 0);
+  assert.deepEqual(w.system.seen[0].args, ['url.dll,FileProtocolHandler', url]);
+
+  // by default it is what the settings say: a window of its own
+  assert.equal(previewIn(), 'own');
+  w = ways('error');
+  assert.equal((await showEditor(url, { find: () => edge, isolated: w.isolated, own: w.own })).shown, false);
+  assert.equal(w.system.seen.length, 0);
+  setPreviewIn('system');
+  w = ways();
+  assert.equal((await showEditor(url, { find: () => edge, isolated: w.isolated, own: w.own })).where, 'system');
+  setPreviewIn('own');
 });
 
 test('previewIn is own until the person chooses their own browser', () => {
