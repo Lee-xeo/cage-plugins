@@ -15,6 +15,10 @@ struct PanelView: View {
             }
         }
         .frame(width: 340)
+        // An opaque backing like a system menu's. The panel window's own
+        // material lets whatever is behind it tint the whole panel, which
+        // turns muddy over a dark window.
+        .background(Color(nsColor: .windowBackgroundColor))
         .onAppear { store.panelOpened() }
     }
 
