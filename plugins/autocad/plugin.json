@@ -1,0 +1,68 @@
+{
+  "name": "autocad",
+  "displayName": "AutoCAD",
+  "version": "0.1.0",
+  "description": "Creates, draws, edits, verifies, exports, and previews native .dwg/.dxf drawings using AutoCAD with AutoLISP support.",
+  "icon": "icon.svg",
+  "engines": {
+    "cage": ">=0.2.0"
+  },
+  "kind": "host",
+  "platforms": [
+    "darwin"
+  ],
+  "permissions": [
+    "commands",
+    "files"
+  ],
+  "categories": [
+    "desktop",
+    "productivity"
+  ],
+  "contributes": {
+    "mcpServers": [
+      {
+        "id": "autocad",
+        "command": [
+          "python3",
+          "-I",
+          "-B",
+          "server.py",
+          "${PROJECT_DIR}"
+        ]
+      }
+    ],
+    "settings": [
+      {
+        "id": "app-path",
+        "title": "AutoCAD application path",
+        "description": "Optional override for the local AutoCAD .app path. Leave blank to auto-detect on first use; saving restarts the plugin.",
+        "type": "string",
+        "env": "AUTOCAD_APP_PATH"
+      },
+      {
+        "id": "bundle-id",
+        "title": "AutoCAD bundle identifier",
+        "description": "Optional override for the AutoCAD bundle identifier. Leave blank to auto-detect from Info.plist on first use; saving restarts the plugin.",
+        "type": "string",
+        "env": "AUTOCAD_BUNDLE_ID"
+      },
+      {
+        "id": "dwg-format",
+        "title": "Default DWG save format",
+        "description": "DWG version used when saving drawings; saving restarts the plugin.",
+        "type": "choice",
+        "env": "AUTOCAD_DWG_FORMAT",
+        "choices": [
+          "2018",
+          "2013",
+          "2010",
+          "2007",
+          "2004",
+          "2000"
+        ],
+        "default": "2018"
+      }
+    ]
+  }
+}
