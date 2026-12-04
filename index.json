@@ -2109,8 +2109,8 @@
       "runtime": "python3",
       "icon": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/plugins/menu-bar-status/icon.png",
       "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/menu-bar-status-0.1.0.tar.gz",
-      "sha256": "2d77b9f6b97e4765f38873357911af01c6b16c549b4fb547e9b8a1b53a9112be",
-      "bytes": 498401
+      "sha256": "2c354f5055a6b80abfd59ff3debbe3105673094de03e56a55bc7aeea0e951e28",
+      "bytes": 564130
     },
     {
       "name": "powerpoint-slides",

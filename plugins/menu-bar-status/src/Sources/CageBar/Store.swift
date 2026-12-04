@@ -14,7 +14,7 @@ final class Store: ObservableObject {
 
     @Published private(set) var phase: Phase = .loading
     @Published private(set) var accounts: [Account] = []
-    @Published private(set) var runningSessions: [CLISession] = []
+    @Published private(set) var sessions: [SessionItem] = []
     @Published private(set) var lastUpdated: Date?
     @Published private(set) var isRefreshing = false
     @Published private(set) var isCheckingQuota = false
@@ -22,9 +22,10 @@ final class Store: ObservableObject {
     @Published var launchAtLoginError: String?
 
     /// Sessions change often and quota rarely, so quota is read on every
-    /// sixth pass (once a minute) and whenever the panel is opened.
-    private let interval: UInt64 = 10_000_000_000
-    private let quotaEvery = 6
+    /// twelfth pass (once a minute) and whenever the panel is opened. Five
+    /// seconds keeps "needs you" from showing late.
+    private let interval: UInt64 = 5_000_000_000
+    private let quotaEvery = 12
     /// How old a quota reading may get before Cage is asked for a new one.
     private let backgroundQuotaAge: TimeInterval = 600
     private let panelQuotaAge: TimeInterval = 120
@@ -80,10 +81,10 @@ final class Store: ObservableObject {
 
     private func read(_ client: CageClient, quotaMaxAge: TimeInterval?) async {
         do {
-            let sessions = try await client.sessions()
-            runningSessions = sessions
-                .filter { $0.running == true }
-                .sorted { ($0.updatedDate ?? .distantPast) > ($1.updatedDate ?? .distantPast) }
+            let running = try await client.sessions().filter { $0.running == true }
+            async let statuses = client.sessionStatuses()
+            async let links = client.claudeSessionIDs(for: running.map(\.id))
+            sessions = Self.items(running, statuses: await statuses, links: await links)
             if quotaMaxAge != nil || !accountsLoaded {
                 let data = try await client.accounts()
                 // A quota check in flight publishes its own, newer rosters.
@@ -99,7 +100,7 @@ final class Store: ObservableObject {
             }
         } catch CageError.service(let code, let message) {
             if code == "service_unavailable" {
-                runningSessions = []
+                sessions = []
                 phase = .stopped
             } else {
                 phase = .error(message.isEmpty ? code : message)
@@ -109,6 +110,41 @@ final class Store: ObservableObject {
         } catch {
             phase = .error(error.localizedDescription)
         }
+    }
+
+    /// Gives each running session its state. A session is matched to a status
+    /// by the Claude Code session Cage recorded for it; without that record,
+    /// by folder, and only when exactly one unclaimed status is in its project.
+    private static func items(
+        _ running: [CLISession], statuses: [SessionStatus], links: [String: String]
+    ) -> [SessionItem] {
+        var byID: [String: SessionStatus] = [:]
+        for status in statuses { if let id = status.sessionId { byID[id] = status } }
+        let claimed = Set(running.compactMap { links[$0.id] })
+
+        return running.map { session -> SessionItem in
+            if let id = links[session.id], let status = byID[id] {
+                return SessionItem(session: session, state: SessionState(status))
+            }
+            guard links[session.id] == nil, let workspace = session.workspace, !workspace.isEmpty else {
+                return SessionItem(session: session, state: .unknown)
+            }
+            let inProject = statuses.filter { status in
+                guard let id = status.sessionId, !claimed.contains(id), let cwd = status.cwd else { return false }
+                return cwd == workspace || cwd.hasPrefix(workspace + "/")
+            }
+            let sharing = running.filter { links[$0.id] == nil && $0.workspace == workspace }.count
+            let state = inProject.count == 1 && sharing == 1 ? SessionState(inProject[0]) : .unknown
+            return SessionItem(session: session, state: state)
+        }
+        .sorted {
+            if $0.state.rank != $1.state.rank { return $0.state.rank < $1.state.rank }
+            return ($0.session.updatedDate ?? .distantPast) > ($1.session.updatedDate ?? .distantPast)
+        }
+    }
+
+    var needsUserCount: Int {
+        sessions.filter { if case .needsUser = $0.state { return true } else { return false } }.count
     }
 
     private func quotaNeedsCheck(olderThan maxAge: TimeInterval) -> Bool {

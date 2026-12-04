@@ -105,3 +105,55 @@ struct CLISession: Decodable, Identifiable {
 
     var updatedDate: Date? { updatedAt.flatMap(parseISODate) }
 }
+
+// MARK: - Session state
+
+/// What Claude Code records about one of its own live sessions, in a small
+/// status file it keeps up to date. This is the only place that says whether
+/// a session is working, finished, or stopped on a question.
+struct SessionStatus: Decodable {
+    let sessionId: String?
+    let cwd: String?
+    let status: String?
+    let waitingFor: String?
+}
+
+/// Cage numbers sessions differently from Claude Code; its local record of a
+/// session names the Claude Code session behind it.
+struct SessionLink: Decodable {
+    let cliId: String?
+}
+
+enum SessionState: Equatable {
+    /// Stopped until the user answers; the reason is Claude Code's own wording.
+    case needsUser(String?)
+    case working
+    case idle
+    /// Running, but no status could be matched to it.
+    case unknown
+
+    init(_ status: SessionStatus) {
+        switch status.status {
+        case "waiting", "blocked": self = .needsUser(status.waitingFor)
+        case "busy": self = .working
+        case "idle": self = .idle
+        default: self = .unknown
+        }
+    }
+
+    /// Order in the list: what needs the user comes first.
+    var rank: Int {
+        switch self {
+        case .needsUser: return 0
+        case .working: return 1
+        case .idle: return 2
+        case .unknown: return 3
+        }
+    }
+}
+
+struct SessionItem: Identifiable {
+    let session: CLISession
+    let state: SessionState
+    var id: String { session.id }
+}

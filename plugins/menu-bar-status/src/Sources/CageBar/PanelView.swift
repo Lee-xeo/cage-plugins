@@ -105,30 +105,42 @@ struct PanelView: View {
                 .padding(.bottom, 12)
             }
             Divider()
-            sectionTitle(L("运行中的会话", "Running sessions") + "  \(store.runningSessions.count)")
+            sectionTitle(L("会话", "Sessions") + "  \(store.sessions.count)")
             sessionList(now: now)
         }
     }
 
     @ViewBuilder
     private func sessionList(now: Date) -> some View {
-        if store.runningSessions.isEmpty {
-            emptyRow(L("没有运行中的会话", "No sessions are running"))
+        if store.sessions.isEmpty {
+            emptyRow(L("没有打开的会话", "No sessions are open"))
         } else {
-            let rows = VStack(spacing: 0) {
-                ForEach(store.runningSessions) { session in
-                    SessionRow(
-                        session: session,
-                        accountName: store.accounts.count > 1 ? store.accountName(for: session) : nil,
-                        now: now,
-                        action: store.openCage
-                    )
+            // Already sorted by state, so each state's sessions are adjacent.
+            let groups = Dictionary(grouping: store.sessions) { $0.state.rank }
+            let rows = VStack(alignment: .leading, spacing: 0) {
+                ForEach(groups.keys.sorted(), id: \.self) { rank in
+                    let items = groups[rank] ?? []
+                    Text(SessionRow.groupTitle(items[0].state) + "  \(items.count)")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(SessionRow.color(items[0].state))
+                        .padding(.horizontal, 8)
+                        .padding(.top, 4)
+                        .padding(.bottom, 1)
+                    ForEach(items) { item in
+                        SessionRow(
+                            session: item.session,
+                            state: item.state,
+                            accountName: store.accounts.count > 1 ? store.accountName(for: item.session) : nil,
+                            now: now,
+                            action: store.openCage
+                        )
+                    }
                 }
             }
             .padding(.horizontal, 6)
             .padding(.bottom, 6)
-            if store.runningSessions.count > 6 {
-                ScrollView { rows }.frame(height: 270)
+            if store.sessions.count > 6 {
+                ScrollView { rows }.frame(height: 300)
             } else {
                 rows
             }
@@ -312,6 +324,7 @@ private struct QuotaRow: View {
 
 private struct SessionRow: View {
     let session: CLISession
+    let state: SessionState
     let accountName: String?
     let now: Date
     let action: () -> Void
@@ -324,7 +337,7 @@ private struct SessionRow: View {
         Button(action: action) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Circle()
-                    .fill(Color.green)
+                    .fill(Self.color(state))
                     .frame(width: 6, height: 6)
                     .alignmentGuide(.firstTextBaseline) { $0[.bottom] + 3 }
                 VStack(alignment: .leading, spacing: 2) {
@@ -348,8 +361,44 @@ private struct SessionRow: View {
         .help(session.workspace ?? "")
     }
 
+    static func color(_ state: SessionState) -> Color {
+        switch state {
+        case .needsUser: return .orange
+        case .working: return .green
+        case .idle, .unknown: return .gray
+        }
+    }
+
+    static func groupTitle(_ state: SessionState) -> String {
+        switch state {
+        case .needsUser: return L("需要你操作", "Needs you")
+        case .working: return L("运行中", "Working")
+        case .idle: return L("空闲", "Idle")
+        case .unknown: return L("状态未知", "State unknown")
+        }
+    }
+
+    /// Claude Code's reason for waiting, in the interface language where it
+    /// is one of the fixed phrases; anything else is shown as written.
+    private var waitingReason: String? {
+        guard case .needsUser(let reason) = state else { return nil }
+        guard let reason, !reason.isEmpty else { return L("等待你操作", "Waiting for you") }
+        switch reason {
+        case "dialog open": return L("有对话框等你处理", "A dialog is open")
+        case "input needed": return L("等你输入", "Input needed")
+        case "sandbox request": return L("等你批准沙箱请求", "Sandbox request")
+        case "goal proposal": return L("等你确认目标", "Goal proposal")
+        default:
+            if reason.hasPrefix("approve ") {
+                return L("等你批准 \(reason.dropFirst(8))", "Approve \(reason.dropFirst(8))")
+            }
+            return reason
+        }
+    }
+
     private var subtitle: String {
         var parts: [String] = []
+        if let waitingReason { parts.append(waitingReason) }
         if let project = session.projectName { parts.append(project) }
         if let accountName { parts.append(accountName) }
         if let date = session.updatedDate { parts.append(ago(date, now: now)) }

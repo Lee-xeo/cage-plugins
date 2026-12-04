@@ -8,7 +8,9 @@ enum CageError: Error {
 
 /// Reads Cage state through `cage agent`, its versioned JSON interface.
 /// Everything is a read except `startQuotaCheck`, which asks Cage to re-read
-/// quota the same way opening its own account panel does.
+/// quota the same way opening its own account panel does. Session state comes
+/// from two places the interface does not cover: Claude Code's status files
+/// in the environment, and Cage's local session records.
 struct CageClient {
     let binary: URL
 
@@ -72,6 +74,49 @@ struct CageClient {
             throw CageError.failed("HTTP \(code)")
         }
         return result.body?.sessions ?? []
+    }
+
+    /// The status file of every live Claude Code session in the environment,
+    /// one JSON object per line. Files left by ended sessions are skipped by
+    /// checking that the process they are named after still exists. Returns
+    /// nothing when the environment cannot be reached: sessions then show
+    /// without a state, which is better than failing the whole refresh.
+    func sessionStatuses() async -> [SessionStatus] {
+        let script = #"for f in "$HOME"/.local/share/cage/claude-accounts/*/config/sessions/*.json; do "#
+            + #"p=${f##*/}; p=${p%.json}; [ -d "/proc/$p" ] && { cat "$f"; echo; }; done"#
+        guard let output = try? await run(["run", "--workdir", "/tmp", "sh", "-c", script]) else { return [] }
+        let decoder = JSONDecoder()
+        return output.split(separator: UInt8(ascii: "\n")).compactMap {
+            try? decoder.decode(SessionStatus.self, from: Data($0))
+        }
+    }
+
+    /// The Claude Code session behind each Cage session, read from Cage's
+    /// local session records. The agent interface does not report this.
+    func claudeSessionIDs(for cageSessionIDs: [String]) async -> [String: String] {
+        let folder = Self.configFolder.appendingPathComponent("mobile-cli-sessions")
+        return await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .utility).async {
+                let decoder = JSONDecoder()
+                decoder.keyDecodingStrategy = .convertFromSnakeCase
+                var found: [String: String] = [:]
+                for id in cageSessionIDs where !id.contains("/") && !id.hasPrefix(".") {
+                    let file = folder.appendingPathComponent(id + ".json")
+                    guard let data = try? Data(contentsOf: file),
+                          let link = try? decoder.decode(SessionLink.self, from: data),
+                          let cliID = link.cliId, !cliID.isEmpty else { continue }
+                    found[id] = cliID
+                }
+                continuation.resume(returning: found)
+            }
+        }
+    }
+
+    private static var configFolder: URL {
+        if let config = ProcessInfo.processInfo.environment["CLAUDE_CAGE_CONFIG"], !config.isEmpty {
+            return URL(fileURLWithPath: config).deletingLastPathComponent()
+        }
+        return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude-cage")
     }
 
     private func agent<T: Decodable>(_ arguments: [String]) async throws -> T {
