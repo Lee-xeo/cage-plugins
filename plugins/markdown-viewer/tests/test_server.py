@@ -1920,6 +1920,96 @@ class ServerTests(unittest.TestCase):
             self.assertIn("[Lower](B.md)", ci_after)
             self.assertIn("[[B]] [[B]]", ci_after)
 
+    def test_rename_wikilink_respects_resolution_precedence(self):
+        """PR #10 regression: renaming other/Guide.md does not rewrite root [[Guide]] pointing to Guide.md."""
+        sys.path.insert(0, str(PLUGIN_DIR))
+        try:
+            import index_engine as md_index
+            import server as md_server
+        finally:
+            sys.path.pop(0)
+
+        def _resolve_in_dir(base_dir: pathlib.Path, raw_target: str, src_path: str) -> list[str]:
+            all_paths = sorted(
+                p.relative_to(base_dir).as_posix()
+                for p in base_dir.rglob("*.md")
+                if p.is_file()
+            )
+            lower_paths = {p.lower(): p for p in all_paths}
+            lower_no_ext = {md_index._strip_ext(p).lower(): p for p in all_paths}
+            stem_map: dict[str, list[str]] = {}
+            for p in all_paths:
+                stem = pathlib.PurePosixPath(md_index._strip_ext(p)).name.lower()
+                stem_map.setdefault(stem, []).append(p)
+            return md_index._resolve_wikilink_candidates(
+                raw_target, src_path, "", lower_paths, lower_no_ext, stem_map
+            )
+
+        # 1. Root Guide.md + other/Guide.md + Index.md: renaming other/Guide.md -> other/New.md
+        #    preserves [[Guide]] and its navigation target (root Guide.md) while rewriting [[other/Guide]].
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            (root / "other").mkdir()
+            (root / "Guide.md").write_text("# Root Guide\n", encoding="utf-8")
+            (root / "other" / "Guide.md").write_text("# Other Guide\n", encoding="utf-8")
+            (root / "Index.md").write_text(
+                "Root [[Guide]] and [[Guide.md]] vs [[other/Guide]] and [[other/Guide#Sec|Alias]].\n",
+                encoding="utf-8",
+            )
+
+            self.assertEqual(_resolve_in_dir(root, "Guide", "Index.md"), ["Guide.md"])
+            self.assertEqual(_resolve_in_dir(root, "other/Guide", "Index.md"), ["other/Guide.md"])
+
+            res = md_server.rename_markdown_file(str(root), "other/Guide.md", "other/New.md", update_links=True)
+            self.assertEqual(res["newPath"], "other/New.md")
+            index_after = (root / "Index.md").read_text(encoding="utf-8")
+            self.assertEqual(
+                index_after,
+                "Root [[Guide]] and [[Guide.md]] vs [[other/New]] and [[other/New#Sec|Alias]].\n",
+            )
+            self.assertEqual(_resolve_in_dir(root, "Guide", "Index.md"), ["Guide.md"])
+            self.assertEqual(_resolve_in_dir(root, "other/New", "Index.md"), ["other/New.md"])
+
+        # 2. Renaming root Guide.md -> MainGuide.md rewrites [[Guide]] and preserves [[other/Guide]].
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            (root / "other").mkdir()
+            (root / "Guide.md").write_text("# Root Guide\n", encoding="utf-8")
+            (root / "other" / "Guide.md").write_text("# Other Guide\n", encoding="utf-8")
+            (root / "Index.md").write_text("Root [[Guide]] vs [[other/Guide]].\n", encoding="utf-8")
+
+            md_server.rename_markdown_file(str(root), "Guide.md", "MainGuide.md", update_links=True)
+            index_after = (root / "Index.md").read_text(encoding="utf-8")
+            self.assertEqual(index_after, "Root [[MainGuide]] vs [[other/Guide]].\n")
+            self.assertEqual(_resolve_in_dir(root, "MainGuide", "Index.md"), ["MainGuide.md"])
+            self.assertEqual(_resolve_in_dir(root, "other/Guide", "Index.md"), ["other/Guide.md"])
+
+        # 3. Ambiguous bare [[Guide]] (a/Guide.md & other/Guide.md, no root file) is NOT rewritten.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            (root / "a").mkdir()
+            (root / "other").mkdir()
+            (root / "a" / "Guide.md").write_text("# A Guide\n", encoding="utf-8")
+            (root / "other" / "Guide.md").write_text("# Other Guide\n", encoding="utf-8")
+            (root / "Index.md").write_text("Ambiguous [[Guide]] vs explicit [[other/Guide]].\n", encoding="utf-8")
+
+            md_server.rename_markdown_file(str(root), "other/Guide.md", "other/New.md", update_links=True)
+            index_after = (root / "Index.md").read_text(encoding="utf-8")
+            self.assertEqual(index_after, "Ambiguous [[Guide]] vs explicit [[other/New]].\n")
+
+        # 4. Unique bare [[Guide]] pointing to other/Guide.md uses full path when root New.md already exists.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            (root / "other").mkdir()
+            (root / "New.md").write_text("# Root New\n", encoding="utf-8")
+            (root / "other" / "Guide.md").write_text("# Other Guide\n", encoding="utf-8")
+            (root / "Index.md").write_text("Unique [[Guide]].\n", encoding="utf-8")
+
+            md_server.rename_markdown_file(str(root), "other/Guide.md", "other/New.md", update_links=True)
+            index_after = (root / "Index.md").read_text(encoding="utf-8")
+            self.assertEqual(index_after, "Unique [[other/New]].\n")
+            self.assertEqual(_resolve_in_dir(root, "other/New", "Index.md"), ["other/New.md"])
+
 
 if __name__ == "__main__":
     unittest.main()

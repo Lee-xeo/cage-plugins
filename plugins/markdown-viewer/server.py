@@ -1189,11 +1189,26 @@ def rename_markdown_file(
     old_ws, old_rel = _split_scoped_norm(old_norm, scope)
     old_rel_case_profile: tuple[tuple[str, bool], ...] = ()
     old_rel_no_ext_profile: tuple[tuple[str, bool], ...] = ()
+    scan_workspaces: list[tuple[str, str]] = []
+    pre_files: list[tuple[str, str, str, str]] = []
     if update_links:
         old_rel_case_profile = _build_path_case_profile(old_root_real, old_rel)
         if old_rel_case_profile:
             leaf_name, leaf_cs = old_rel_case_profile[-1]
             old_rel_no_ext_profile = old_rel_case_profile[:-1] + ((_strip_ext(leaf_name), leaf_cs),)
+        if scope == "all":
+            scan_workspaces = list(discover_workspaces(root_dir).items())
+        else:
+            scan_workspaces = [(old_ws, old_root_real)]
+        seen_pre_keys: set[str] = set()
+        for ws_name, ws_root in scan_workspaces:
+            for rel_path, _full in _iter_markdown_files(ws_root):
+                key = f"{ws_name}/{rel_path}" if scope == "all" else rel_path
+                if key not in seen_pre_keys:
+                    seen_pre_keys.add(key)
+                    pre_files.append((key, ws_name, ws_root, rel_path))
+        if old_norm not in seen_pre_keys:
+            pre_files.append((old_norm, old_ws, old_root_real, old_rel))
 
     new_parent = os.path.dirname(new_real)
     _ensure_safe_parent_dir(new_root_real, new_parent, label="Destination parent directory")
@@ -1221,53 +1236,145 @@ def rename_markdown_file(
     updated_files = []
     if update_links:
         new_ws, new_rel = _split_scoped_norm(new_norm, scope)
-        old_rel_no_ext = _strip_ext(old_rel)
         new_rel_no_ext = _strip_ext(new_rel)
         new_stem = pathlib.PurePosixPath(new_rel_no_ext).name
         new_norm_no_ext = _strip_ext(new_norm)
 
-        def _wiki_matches_norm(clean_target: str, clean_no_ext: str) -> bool:
-            if scope != "all" or "/" not in clean_no_ext:
-                return False
-            cand_ws, cand_inner_no_ext = clean_no_ext.split("/", 1)
-            if cand_ws != old_ws:
-                return False
-            if clean_target != clean_no_ext:
-                _, cand_inner = clean_target.split("/", 1)
-                return _rel_path_matches(cand_inner, old_rel_case_profile)
-            return _rel_path_matches(cand_inner_no_ext, old_rel_no_ext_profile)
+        # Build pre-rename lookup tables matching the link-opening resolution order:
+        # 1) explicit ./ or ../ relative path
+        # 2) exact workspace-qualified / workspace-root path (with or without extension)
+        # 3) basename / stem fallback only when exact path has no match and target has no '/'
+        by_key_lower: dict[str, list[tuple[str, str, str, str]]] = {}
+        by_key_no_ext_lower: dict[str, list[tuple[str, str, str, str]]] = {}
+        by_base_lower: dict[str, list[tuple[str, str, str, str]]] = {}
+        by_stem_lower: dict[str, list[tuple[str, str, str, str]]] = {}
+        for entry in pre_files:
+            e_key, _e_ws, _e_root, e_rel = entry
+            e_key_no_ext = _strip_ext(e_key)
+            e_base = pathlib.PurePosixPath(e_rel).name
+            e_stem = _strip_ext(e_base)
+            by_key_lower.setdefault(e_key.lower(), []).append(entry)
+            by_key_no_ext_lower.setdefault(e_key_no_ext.lower(), []).append(entry)
+            by_base_lower.setdefault(e_base.lower(), []).append(entry)
+            by_stem_lower.setdefault(e_stem.lower(), []).append(entry)
 
-        def _wiki_matches_local(
-            clean_target: str,
-            clean_no_ext: str,
-            rel_resolved: str,
-            rel_resolved_no_ext: str,
-        ) -> bool:
-            if not old_rel_case_profile or not old_rel_no_ext_profile:
+        profile_cache: dict[str, tuple[tuple[tuple[str, bool], ...], tuple[tuple[str, bool], ...]]] = {
+            old_norm: (old_rel_case_profile, old_rel_no_ext_profile)
+        }
+
+        def _get_profiles(entry: tuple[str, str, str, str]):
+            e_key, _e_ws, e_root, e_rel = entry
+            cached = profile_cache.get(e_key)
+            if cached is not None:
+                return cached
+            rel_prof = _build_path_case_profile(e_root, e_rel)
+            if rel_prof:
+                leaf_name, leaf_cs = rel_prof[-1]
+                no_ext_prof = rel_prof[:-1] + ((_strip_ext(leaf_name), leaf_cs),)
+            else:
+                no_ext_prof = ()
+            pair = (rel_prof, no_ext_prof)
+            profile_cache[e_key] = pair
+            return pair
+
+        def _entry_matches_rel(entry: tuple[str, str, str, str], cand_rel: str, has_ext: bool) -> bool:
+            rel_prof, no_ext_prof = _get_profiles(entry)
+            prof = rel_prof if has_ext else no_ext_prof
+            return bool(prof) and _rel_path_matches(cand_rel, prof)
+
+        def _entry_matches_leaf(entry: tuple[str, str, str, str], cand_leaf: str, has_ext: bool) -> bool:
+            rel_prof, no_ext_prof = _get_profiles(entry)
+            prof = rel_prof if has_ext else no_ext_prof
+            if not prof:
                 return False
-            if clean_target != clean_no_ext:
-                if _rel_path_matches(clean_target, old_rel_case_profile) or _rel_path_matches(
-                    rel_resolved, old_rel_case_profile
-                ):
-                    return True
-                if "/" not in clean_target:
-                    leaf_name, leaf_cs = old_rel_case_profile[-1]
-                    return _segment_matches(clean_target, leaf_name, leaf_cs)
-                return False
-            if _rel_path_matches(clean_no_ext, old_rel_no_ext_profile) or _rel_path_matches(
-                rel_resolved_no_ext, old_rel_no_ext_profile
-            ):
-                return True
+            leaf_name, leaf_cs = prof[-1]
+            return _segment_matches(cand_leaf, leaf_name, leaf_cs)
+
+        def _match_exact_key(cand: str, has_ext: bool, ws_filter: Optional[str] = None) -> list[str]:
+            bucket = (by_key_lower if has_ext else by_key_no_ext_lower).get(cand.lower(), [])
+            matched: list[str] = []
+            for entry in bucket:
+                c_key, c_ws, _c_root, _c_rel = entry
+                if ws_filter is not None and c_ws != ws_filter:
+                    continue
+                if scope == "all":
+                    if "/" not in cand:
+                        continue
+                    cand_ws, cand_inner = cand.split("/", 1)
+                    if cand_ws != c_ws:
+                        continue
+                    if _entry_matches_rel(entry, cand_inner, has_ext):
+                        matched.append(c_key)
+                else:
+                    if _entry_matches_rel(entry, cand, has_ext):
+                        matched.append(c_key)
+            return matched
+
+        def _resolve_pre_wiki(raw_target: str, ws_name: str, src_dir: str) -> tuple[list[str], bool]:
+            has_ext = _strip_ext(raw_target) != raw_target
+            if raw_target.startswith("./") or raw_target.startswith("../"):
+                rel_resolved = (
+                    posixpath.normpath(posixpath.join(src_dir, raw_target))
+                    if src_dir not in ("", ".")
+                    else posixpath.normpath(raw_target)
+                )
+                if rel_resolved and rel_resolved != "." and not rel_resolved.startswith(".."):
+                    cand = f"{ws_name}/{rel_resolved}" if scope == "all" else rel_resolved
+                    hits = _match_exact_key(cand, has_ext, ws_filter=ws_name if scope == "all" else None)
+                    if hits:
+                        return hits, False
+                if raw_target.startswith("./"):
+                    stripped = _strip_leading_dot_slash(raw_target)
+                    if stripped:
+                        if scope == "all" and "/" in stripped:
+                            hits = _match_exact_key(stripped, has_ext)
+                            if hits:
+                                return hits, True
+                        cand = f"{ws_name}/{stripped}" if scope == "all" else stripped
+                        hits = _match_exact_key(cand, has_ext, ws_filter=ws_name if scope == "all" else None)
+                        if hits:
+                            return hits, False
+                return [], False
+
+            clean_target = raw_target.lstrip("/")
+            if not clean_target:
+                return [], False
+
+            if scope == "all":
+                if "/" in clean_target:
+                    hits = _match_exact_key(clean_target, has_ext)
+                    if hits:
+                        return hits, True
+                hits = _match_exact_key(f"{ws_name}/{clean_target}", has_ext, ws_filter=ws_name)
+                if hits:
+                    return hits, False
+            else:
+                hits = _match_exact_key(clean_target, has_ext)
+                if hits:
+                    return hits, False
+
             if "/" not in clean_target:
-                leaf_stem, leaf_cs = old_rel_no_ext_profile[-1]
-                return _segment_matches(clean_no_ext, leaf_stem, leaf_cs)
-            return False
+                bucket = (by_base_lower if has_ext else by_stem_lower).get(clean_target.lower(), [])
+                hits = [entry[0] for entry in bucket if _entry_matches_leaf(entry, clean_target, has_ext)]
+                if hits:
+                    return hits, False
+            return [], False
+
+        new_stem_low = new_stem.lower()
+        new_stem_has_conflict = False
+        if "/" in new_rel_no_ext:
+            for entry in by_stem_lower.get(new_stem_low, []):
+                if entry[0] != old_norm:
+                    new_stem_has_conflict = True
+                    break
+            if not new_stem_has_conflict:
+                root_key_low = f"{new_ws.lower()}/{new_stem_low}" if scope == "all" else new_stem_low
+                for entry in by_key_no_ext_lower.get(root_key_low, []):
+                    if entry[0] != old_norm:
+                        new_stem_has_conflict = True
+                        break
 
         same_workspace = scope != "all" or old_ws == new_ws
-        if scope == "all":
-            scan_workspaces = list(discover_workspaces(root_dir).items())
-        else:
-            scan_workspaces = [(old_ws, old_root_real)]
 
         for ws_name, ws_root in scan_workspaces:
             for rel_path, full_file in _iter_markdown_files(ws_root):
@@ -1296,40 +1403,31 @@ def rename_markdown_file(
                     if not raw_target:
                         return match.group(0)
 
-                    clean_target = _strip_leading_dot_slash(raw_target) if raw_target.startswith("./") else raw_target.lstrip("/")
-                    clean_no_ext = _strip_ext(clean_target)
-                    rel_resolved = (
-                        posixpath.normpath(posixpath.join(src_dir, raw_target))
-                        if src_dir not in ("", ".")
-                        else posixpath.normpath(raw_target)
-                    )
-                    rel_resolved_no_ext = _strip_ext(rel_resolved)
-
-                    replacement_target = None
-                    if same_workspace:
-                        if _wiki_matches_norm(clean_target, clean_no_ext):
-                            replacement_target = new_norm_no_ext
-                        elif (scope != "all" or ws_name == old_ws) and _wiki_matches_local(
-                            clean_target, clean_no_ext, rel_resolved, rel_resolved_no_ext
-                        ):
-                            replacement_target = (
-                                new_rel_no_ext
-                                if ("/" in clean_target or raw_target.startswith("./") or raw_target.startswith("../"))
-                                else new_stem
-                            )
-                    else:
-                        if ws_name == old_ws and (
-                            _wiki_matches_norm(clean_target, clean_no_ext)
-                            or _wiki_matches_local(clean_target, clean_no_ext, rel_resolved, rel_resolved_no_ext)
-                        ):
-                            replacement_target = new_norm_no_ext
-                        elif ws_name == new_ws and _wiki_matches_norm(clean_target, clean_no_ext):
-                            replacement_target = new_rel_no_ext
-                        elif _wiki_matches_norm(clean_target, clean_no_ext):
-                            replacement_target = new_norm_no_ext
-
-                    if replacement_target is None:
+                    resolved_keys, via_norm = _resolve_pre_wiki(raw_target, ws_name, src_dir)
+                    if resolved_keys != [old_norm]:
                         return match.group(0)
+
+                    clean_target = (
+                        _strip_leading_dot_slash(raw_target)
+                        if raw_target.startswith("./")
+                        else raw_target.lstrip("/")
+                    )
+                    had_path = "/" in clean_target or raw_target.startswith("./") or raw_target.startswith("../")
+
+                    if same_workspace:
+                        if via_norm:
+                            replacement_target = new_norm_no_ext
+                        elif scope != "all" or ws_name == old_ws:
+                            replacement_target = new_rel_no_ext if (had_path or new_stem_has_conflict) else new_stem
+                        else:
+                            replacement_target = new_norm_no_ext if new_stem_has_conflict else new_stem
+                    else:
+                        if ws_name == new_ws:
+                            replacement_target = (
+                                new_rel_no_ext if (had_path or via_norm or new_stem_has_conflict) else new_stem
+                            )
+                        else:
+                            replacement_target = new_norm_no_ext
 
                     rebuilt = replacement_target
                     if heading_rest:

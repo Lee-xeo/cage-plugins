@@ -4,6 +4,10 @@ import { attachEditorAssist, extractHeadingsFromMarkdown } from "./editor-assist
 import { buildStandaloneHtml } from "./export-html.mjs";
 import { createFindBar, locateSourceLine } from "./findbar.mjs";
 import { applyI18n, resolveEffectiveLocale, translate } from "./i18n.mjs";
+import {
+  handleMarkdownLinkNavigation,
+  resolveWikilinkCandidates as resolveWikilinkCandidatesFromList,
+} from "./link-nav.mjs";
 import { createAssetLoader } from "./render/asset-loader.mjs";
 import { renderDataviewBlock } from "./render/dataview.mjs";
 import { renderDiffView } from "./render/diff-view.mjs";
@@ -406,9 +410,15 @@ function fileHasDraft(filePath) {
 function findHeadingInContainer(container, idOrSlug) {
   if (!container || !idOrSlug) return null;
   const raw = String(idOrSlug);
+  const slug = slugify(raw);
   const headings = container.querySelectorAll("h1, h2, h3, h4, h5, h6");
   for (const h of headings) {
-    if (h.id === raw || h.id === `md-h-${raw}` || (h.dataset && h.dataset.headingSlug === raw)) {
+    if (
+      h.id === raw ||
+      h.id === `md-h-${raw}` ||
+      (h.dataset && h.dataset.headingSlug === raw) ||
+      (slug && (h.id === slug || h.id === `md-h-${slug}` || (h.dataset && h.dataset.headingSlug === slug)))
+    ) {
       return h;
     }
   }
@@ -609,34 +619,8 @@ function flushPendingDraftAndState() {
   schedulePersistState(true);
 }
 
-function resolveRelativePath(baseFile, href) {
-  const cleanHref = href.split(/[?#]/, 1)[0];
-  const baseParts = baseFile.split("/").slice(0, -1);
-  const relParts = cleanHref.split("/");
-  const stack = [...baseParts];
-  for (const part of relParts) {
-    if (!part || part === ".") continue;
-    if (part === "..") {
-      if (stack.length === 0) return null;
-      stack.pop();
-    } else {
-      stack.push(part);
-    }
-  }
-  return stack.join("/");
-}
-
 function resolveWikilinkCandidates(target) {
-  const clean = target.replace(/\\/g, "/").replace(/^\.\//, "").toLowerCase();
-  const stripExt = (p) => p.replace(/\.(md|markdown|mdx)$/i, "");
-  const exact = allFiles.filter((f) => f.path.toLowerCase() === clean || stripExt(f.path.toLowerCase()) === clean);
-  if (exact.length > 0) return exact.map((f) => f.path);
-  return allFiles
-    .filter((f) => {
-      const base = f.path.split("/").pop().toLowerCase();
-      return base === clean || stripExt(base) === clean;
-    })
-    .map((f) => f.path);
+  return resolveWikilinkCandidatesFromList(allFiles, target, currentFilePath);
 }
 
 function annotateWikilinks(container) {
@@ -1807,6 +1791,51 @@ leaveCancelBtn.addEventListener("click", () => {
   pendingLeaveAction = null;
 });
 
+function navigateMarkdownAnchor(anchor, options = {}) {
+  const {
+    container = docContent,
+    collapsedSet = collapsedDocHeadings,
+    allowRelativeNav = store.ui.activeTab === "files",
+    beforeNavigate = null,
+    externalToastMsg = null,
+    externalFallbackMsg = "已复制外部链接",
+  } = options;
+
+  return handleMarkdownLinkNavigation(anchor, {
+    allFiles,
+    currentFilePath,
+    allowRelativeNav,
+    slugify,
+    isRelativeMarkdownHref,
+    onBeforeNavigate: () => {
+      if (typeof beforeNavigate === "function") beforeNavigate();
+    },
+    onOpenFile: (targetPath, openOpts) => {
+      setTab("files");
+      guardUnsavedAction(() => openProjectFile(targetPath, openOpts));
+    },
+    onDisambiguate: (rawTarget, candidates, heading) => {
+      setTab("files");
+      openDisambigModal(rawTarget, candidates, heading);
+    },
+    onMissingWikilink: (rawTarget) => {
+      setTab("files");
+      setRailTab("links", true);
+      loadLinksPanel();
+      showToast(`未找到双链目标「[[${rawTarget}]]」，已打开链接巡检`);
+    },
+    onSameDocAnchor: (targetId) => {
+      const targetEl = targetId ? findHeadingInContainer(container, targetId) : null;
+      if (targetEl) {
+        if (collapsedSet) unfoldAncestorsOf(container, targetEl, collapsedSet);
+        targetEl.scrollIntoView({ behavior: "smooth" });
+      }
+    },
+    onExternalLink: (href) =>
+      copyWithToast(href, externalToastMsg || `已复制链接: ${href}`, externalFallbackMsg),
+  });
+}
+
 function attachInteractiveHandlers(container) {
   const collapsedSet = container === docContent ? collapsedDocHeadings : collapsedSnippetHeadings;
   container.addEventListener("click", (event) => {
@@ -1842,47 +1871,11 @@ function attachInteractiveHandlers(container) {
     if (!anchor) return;
     event.preventDefault();
 
-    if (anchor.dataset.mdWikilink) {
-      const rawTarget = anchor.dataset.mdWikilink;
-      const candidates = resolveWikilinkCandidates(rawTarget);
-      const heading = anchor.dataset.mdHeading || "";
-      if (candidates.length === 1) {
-        setTab("files");
-        guardUnsavedAction(() => openProjectFile(candidates[0], { anchorSlug: heading ? slugify(heading) : "" }));
-      } else if (candidates.length > 1) {
-        setTab("files");
-        openDisambigModal(rawTarget, candidates, heading);
-      } else {
-        setTab("files");
-        setRailTab("links", true);
-        loadLinksPanel();
-        showToast(`未找到双链目标「[[${rawTarget}]]」，已打开链接巡检`);
-      }
-      return;
-    }
-
-    const href = anchor.dataset.mdHref || anchor.getAttribute("href") || "";
-    if (!href) return;
-
-    if (href.startsWith("#")) {
-      const targetId = href.slice(1);
-      const targetEl = targetId ? findHeadingInContainer(container, targetId) : null;
-      if (targetEl) {
-        unfoldAncestorsOf(container, targetEl, collapsedSet);
-        targetEl.scrollIntoView({ behavior: "smooth" });
-      }
-      return;
-    }
-
-    if (isRelativeMarkdownHref(href) && currentFilePath && store.ui.activeTab === "files") {
-      const resolved = resolveRelativePath(currentFilePath, href);
-      if (resolved) {
-        guardUnsavedAction(() => openProjectFile(resolved));
-        return;
-      }
-    }
-
-    copyWithToast(href, `已复制链接: ${href}`, "已复制外部链接");
+    void navigateMarkdownAnchor(anchor, {
+      container,
+      collapsedSet,
+      allowRelativeNav: store.ui.activeTab === "files",
+    });
   });
 }
 
@@ -5584,38 +5577,15 @@ function openSlidesModal() {
       const token = renderHydrateToken;
       hydrateDataviewBlocks(bodyEl, token);
     },
-    onLinkClick: async (anchor) => {
-      const wiki = anchor.dataset && anchor.dataset.mdWikilink;
-      if (wiki) {
-        closeSlidesModal();
-        const heading = anchor.dataset.mdHeading || "";
-        const target = resolveWikilinkTarget(wiki);
-        if (target) {
-          guardUnsavedAction(() => openProjectFile(target, { heading }));
-        } else {
-          showToast(`未找到双向链接目标: ${wiki}`);
-        }
-        return;
-      }
-      const href = (anchor.dataset && anchor.dataset.mdHref) || anchor.getAttribute("href") || "";
-      if (!href) return;
-      if (href.startsWith("#")) {
-        const headingEl = findHeadingInContainer(slidesModal, href.slice(1));
-        if (headingEl) headingEl.scrollIntoView({ behavior: "smooth" });
-        return;
-      }
-      if (/^(https?|mailto):/i.test(href)) {
-        await copyWithToast(href, "外部链接已拦截并复制地址", "已复制外部链接地址");
-        return;
-      }
-      if (isRelativeMarkdownHref(href)) {
-        const { relPath, hash } = resolveRelativePath(currentFilePath, href);
-        closeSlidesModal();
-        guardUnsavedAction(() => openProjectFile(relPath, { heading: hash }));
-        return;
-      }
-      showToast("演示模式下已拦截页面跳转");
-    },
+    onLinkClick: (anchor) =>
+      navigateMarkdownAnchor(anchor, {
+        container: slidesModal,
+        collapsedSet: null,
+        allowRelativeNav: true,
+        beforeNavigate: closeSlidesModal,
+        externalToastMsg: "外部链接已拦截并复制地址",
+        externalFallbackMsg: "已复制外部链接地址",
+      }),
     onClose: closeSlidesModal,
   });
 }

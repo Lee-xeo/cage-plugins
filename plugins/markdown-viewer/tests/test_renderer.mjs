@@ -1,6 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { isRelativeMarkdownHref, parseFrontmatter, renderMarkdown, sanitizeHref } from "../view/renderer.mjs";
+import { isRelativeMarkdownHref, parseFrontmatter, renderMarkdown, sanitizeHref, slugify } from "../view/renderer.mjs";
+import {
+  handleMarkdownLinkNavigation,
+  parseRelativeMarkdownLink,
+  resolveRelativePath,
+  resolveWikilinkCandidates,
+} from "../view/link-nav.mjs";
 import { findShortestPath, renderKnowledgeGraph } from "../view/render/graph-view.mjs";
 import {
   buildKanbanMarkdownReport,
@@ -1535,4 +1541,131 @@ test("PR #10 exclusive document creation helper avoids read probe and handles co
   const errOutcome = parseCreateResult({ isError: true, content: [{ type: "text", text: "invalid path" }] });
   assert.equal(errOutcome.status, "error");
   assert.equal(errOutcome.message, "invalid path");
+});
+
+test("PR #10 slides link navigation reuses shared wikilink and relative-anchor logic", async () => {
+  const doc = createMockDocument();
+  const files = [
+    { path: "Guide.md" },
+    { path: "other/Guide.md" },
+    { path: "other/target.md" },
+    { path: "docs/deck.md" },
+    { path: "a/Topic.md" },
+    { path: "b/Topic.md" },
+    { path: "Index.md" },
+  ];
+
+  // 1. Resolution order matches exact-path-first before basename/stem fallback
+  assert.deepEqual(resolveWikilinkCandidates(files, "Guide"), ["Guide.md"]);
+  assert.deepEqual(resolveWikilinkCandidates(files, "other/Guide"), ["other/Guide.md"]);
+  assert.deepEqual(
+    resolveWikilinkCandidates(
+      [{ path: "Guide.md" }, { path: "other/New.md" }, { path: "Index.md" }],
+      "Guide",
+    ),
+    ["Guide.md"],
+  );
+  assert.equal(resolveRelativePath("docs/deck.md", "../other/target.md#部署步骤"), "other/target.md");
+  assert.deepEqual(
+    parseRelativeMarkdownLink("docs/deck.md", "../other/target.md#Section%202", slugify),
+    { relPath: "other/target.md", rawHash: "Section 2", anchorSlug: "section-2" },
+  );
+
+  // 2. Render Slides deck and click wikilinks + relative links with heading anchors
+  const slidesHost = doc.createElement("div");
+  const events = [];
+  const deckMd = [
+    "# Slide 1",
+    "",
+    "Wiki: [[Guide#核心架构]]",
+    "",
+    "Ambiguous: [[Topic#细节]]",
+    "",
+    "Relative: [目标文档](../other/target.md#部署步骤)",
+    "",
+    "Encoded: [编码标题](../other/target.md#Section%202)",
+    "",
+    "Local: [页内](#Slide%201)",
+  ].join("\n");
+
+  const handle = renderSlidesDeck(slidesHost, deckMd, {
+    document: doc,
+    bindKeyboard: false,
+    onLinkClick: (anchor) =>
+      handleMarkdownLinkNavigation(anchor, {
+        allFiles: files,
+        currentFilePath: "docs/deck.md",
+        allowRelativeNav: true,
+        slugify,
+        isRelativeMarkdownHref,
+        onBeforeNavigate: (kind) => events.push({ type: "close-slides", kind }),
+        onOpenFile: (targetPath, opts) => events.push({ type: "open-file", path: targetPath, opts }),
+        onDisambiguate: (target, candidates, heading) =>
+          events.push({ type: "disambiguate", target, candidates, heading }),
+        onMissingWikilink: (target) => events.push({ type: "missing", target }),
+        onSameDocAnchor: (targetId) => events.push({ type: "same-doc", targetId }),
+        onExternalLink: (href) => events.push({ type: "external", href }),
+      }),
+  });
+
+  const stageWrap = slidesHost.querySelectorAll("div.slides-stage-wrap")[0];
+  const anchors = slidesHost.querySelectorAll("a");
+  assert.equal(anchors.length, 5);
+
+  const clickAnchor = async (anchorEl) => {
+    let prevented = false;
+    for (const fn of stageWrap.listeners.get("click") || []) {
+      await fn({
+        type: "click",
+        target: { closest: (sel) => (sel === "a" ? anchorEl : null) },
+        preventDefault: () => { prevented = true; },
+      });
+    }
+    assert.equal(prevented, true);
+  };
+
+  // Click wikilink [[Guide#核心架构]]
+  events.length = 0;
+  await clickAnchor(anchors[0]);
+  assert.deepEqual(events, [
+    { type: "close-slides", kind: "wikilink" },
+    { type: "open-file", path: "Guide.md", opts: { anchorSlug: "核心架构" } },
+  ]);
+
+  // Click ambiguous wikilink [[Topic#细节]]
+  events.length = 0;
+  await clickAnchor(anchors[1]);
+  assert.deepEqual(events, [
+    { type: "close-slides", kind: "disambiguate" },
+    { type: "disambiguate", target: "Topic", candidates: ["a/Topic.md", "b/Topic.md"], heading: "细节" },
+  ]);
+
+  // Click relative Markdown link with Chinese heading anchor
+  events.length = 0;
+  await clickAnchor(anchors[2]);
+  assert.deepEqual(events, [
+    { type: "close-slides", kind: "relative-link" },
+    { type: "open-file", path: "other/target.md", opts: { anchorSlug: "部署步骤" } },
+  ]);
+
+  // Click relative Markdown link with percent-encoded heading anchor
+  events.length = 0;
+  await clickAnchor(anchors[3]);
+  assert.deepEqual(events, [
+    { type: "close-slides", kind: "relative-link" },
+    { type: "open-file", path: "other/target.md", opts: { anchorSlug: "section-2" } },
+  ]);
+
+  // Click same-document heading anchor (does not close Slides)
+  events.length = 0;
+  await clickAnchor(anchors[4]);
+  assert.deepEqual(events, [{ type: "same-doc", targetId: "Slide 1" }]);
+
+  handle.destroy();
+
+  // 3. Guard against stale broken identifiers in app.js
+  const fs = await import("node:fs");
+  const appSource = fs.readFileSync(new URL("../view/app.js", import.meta.url), "utf-8");
+  assert.equal(appSource.includes("resolveWikilinkTarget"), false);
+  assert.equal(appSource.includes("const { relPath, hash } = resolveRelativePath"), false);
 });
