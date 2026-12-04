@@ -365,7 +365,7 @@ private struct SessionRow: View {
         switch state {
         case .needsUser: return .orange
         case .working: return .green
-        case .idle, .unknown: return .gray
+        case .idle, .unknown: return .secondary
         }
     }
 
