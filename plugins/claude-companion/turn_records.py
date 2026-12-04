@@ -22,8 +22,8 @@ TOKEN_KEYS = ("tokens", "inputTokens", "outputTokens", "cacheReadTokens", "cache
 RETAIN = 2000
 DATABASE = "turn-history.sqlite3"
 HOST_ID = re.compile(r"local_" + EVENT_ID.pattern)
-LEGACY_RUNTIME = str(OLD_DESKTOP)
-DEFAULT_RUNTIMES = (str(DESKTOP), LEGACY_RUNTIME)
+LEGACY_RUNTIME = OLD_DESKTOP.as_posix()
+DEFAULT_RUNTIMES = (DESKTOP.as_posix(), LEGACY_RUNTIME)
 
 
 def fingerprint(value):

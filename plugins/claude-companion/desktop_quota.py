@@ -1,7 +1,9 @@
 """Account quota for Cage's default Desktop display. No model prompt is sent."""
 
+from contextlib import ExitStack, contextmanager
 from datetime import datetime, timezone
 import hashlib
+from itertools import chain
 import json
 import os
 from pathlib import Path
@@ -11,12 +13,13 @@ import subprocess
 import tempfile
 import threading
 import time
-from guest_paths import OLD_DESKTOP, account_helper, account_profiles, desktop_runtime
+from guest_paths import OLD_DESKTOP, account_profiles, desktop_runtime, run_account_helper
 from turn_records import instant, private_dir
 
 
 METER = Path.home() / ".local/state/cage-xiaoke/default-account-meter.json"
 INTERVAL = 60
+PROFILE_ID = re.compile(r"default|[0-9a-f]{24}")
 
 
 def _read_runtime(path, limit):
@@ -43,7 +46,7 @@ def _scope():
         fields = data.splitlines()[0].split()
         if len(fields) == 4:
             code, subject = (value.decode("ascii") for value in fields[2:])
-            if re.fullmatch(r"default|[a-f0-9]{24}", code) and re.fullmatch(r"[a-f0-9]{64}", subject):
+            if PROFILE_ID.fullmatch(code) and re.fullmatch(r"[a-f0-9]{64}", subject):
                 binding = code, subject
     except (IndexError, UnicodeError):
         pass
@@ -71,16 +74,100 @@ def _scope():
 
 def _invoke(*arguments):
     try:
-        proc = subprocess.run([account_helper(), *arguments], stdin=subprocess.DEVNULL,
-                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                              timeout=17 if arguments[0] == "usage" else 4)
+        proc = run_account_helper(arguments, timeout=17 if arguments[0] == "usage" else 4)
         if proc.returncode == 0 and len(proc.stdout) <= 131072:
             result = json.loads(proc.stdout)
             if isinstance(result, dict):
                 return result
     except (OSError, ValueError, RecursionError, subprocess.TimeoutExpired):
         pass
-    return {}
+    return None
+
+
+@contextmanager
+def _profile_directory(path, parent_fd=None):
+    # Open every component relative to the previous descriptor; a path lookup
+    # must never cross a symlink while inspecting the account profile store.
+    with ExitStack() as stack:
+        flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+        fd = parent_fd
+        for part in path.parts:
+            fd = os.open(part, flags, dir_fd=fd)
+            stack.callback(os.close, fd)
+        info = os.fstat(fd)
+        if info.st_uid != os.getuid() or info.st_mode & 0o022:
+            raise PermissionError("unsafe quota directory")
+        yield fd
+
+
+def _quota_file(root_fd, name, subject):
+    try:
+        with _profile_directory(Path(name), root_fd) as profile_fd:
+            flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+            with os.fdopen(os.open("quota.json", flags, dir_fd=profile_fd), "rb") as file:
+                info = os.fstat(file.fileno())
+                if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1
+                        or info.st_mode & 0o077 or not 0 < info.st_size <= 8192):
+                    return None
+                data = file.read(8193)
+            if len(data) > 8192:
+                return None
+            raw = json.loads(data)
+        seen = raw.get("observed_at") if isinstance(raw, dict) else None
+        if type(seen) is int and 0 < seen <= time.time() and _summary(raw, subject):
+            return raw
+    except (OSError, ValueError, RecursionError):
+        pass
+    return None
+
+
+def _named_profiles(root):
+    try:
+        with _profile_directory(root) as store:
+            names = sorted(n for n in os.listdir(store) if n != "default" and PROFILE_ID.fullmatch(n))
+    except OSError:
+        return
+    yield from names
+
+
+def _account_quotas(code, subject):
+    if code is not None and not PROFILE_ID.fullmatch(code):
+        return {}
+    root = account_profiles()
+    names = [code] if code else ["default", *_named_profiles(root)]
+    caches = _invoke("quotas", *names)
+    if caches is not None:
+        return caches
+    # Some Cage builds cannot launch the helper. Only its own quota snapshots
+    # can supplement that failure; a successful empty response is authoritative.
+    try:
+        with _profile_directory(root) as fd:
+            caches = {n: row for n in names if (row := _quota_file(fd, n, subject)) is not None}
+        return caches if root == account_profiles() else {}
+    except OSError:
+        return {}
+
+
+def _configured_profiles(preferred):
+    root = account_profiles()
+    seen = set()
+    for name in chain((preferred, "default"), _named_profiles(root)):
+        if not isinstance(name, str) or not PROFILE_ID.fullmatch(name) or name in seen:
+            continue
+        seen.add(name)
+        try:
+            if name == "default":
+                with _profile_directory(Path.home() / ".claude"):
+                    pass
+            else:
+                # The official usage command initializes a missing config. Only
+                # ask it about existing profiles, without opening any login file.
+                with (_profile_directory(root) as store, _profile_directory(Path(name), store) as profile,
+                      _profile_directory(Path("config"), profile)):
+                    pass
+        except OSError:
+            continue
+        yield name
 
 
 def _iso(seconds):
@@ -167,7 +254,7 @@ def _summary(raw, subject, live_since=None):
     now = time.time()
     result = {"fiveHour": None, "sevenDay": None}
     timestamps = []
-    for field, name in (("five_hour", "fiveHour"), ("seven_day", "sevenDay")):
+    for field, name, duration in (("five_hour", "fiveHour", 5 * 3600), ("seven_day", "sevenDay", 7 * 86400)):
         meter = raw.get(field)
         if not isinstance(meter, dict):
             continue
@@ -175,7 +262,8 @@ def _summary(raw, subject, live_since=None):
         seen = meter.get("observed_at", raw.get("observed_at"))
         if (type(used) not in (int, float) or not 0 <= used <= 100
                 or type(reset) is not int or (reset != 0 and reset <= now)
-                or type(seen) is not int or not 0 < seen <= now):
+                or type(seen) is not int or not 0 < seen <= now
+                or (reset == 0 and now - seen >= duration)):
             continue
         try:
             result[name] = {"remainingPercent": round(100 - used, 1),
@@ -196,8 +284,7 @@ class DesktopQuota:
     """peek() returns safe display fields; refresh() queues a throttled official check."""
 
     def __init__(self, profile_hint=None):
-        self._hint = profile_hint if isinstance(profile_hint, str) and re.fullmatch(
-            r"default|[0-9a-f]{24}", profile_hint) else None
+        self._hint = profile_hint if isinstance(profile_hint, str) and PROFILE_ID.fullmatch(profile_hint) else None
         self._lock = threading.Lock()
         self._scope = None
         self._runtime = None
@@ -244,44 +331,48 @@ class DesktopQuota:
     def _load(self, runtime, scope, generation, previously_verified):
         code, subject = scope
         before = _identity_mtime()
+        caches = _account_quotas(code, subject)
         if code is None:
             # 'quotas' returns summaries for the requested profiles. Directory
             # names alone never establish which account the Desktop is using.
-            try:
-                names = sorted(p.name for p in account_profiles().iterdir() if re.fullmatch(r"[a-f0-9]{24}", p.name))
-            except OSError:
-                names = []
-            caches = _invoke("quotas", "default", *names)
-            matches = [name for name in ["default", *names] if _summary(caches.get(name), subject)]
+            matches = [name for name, row in caches.items() if PROFILE_ID.fullmatch(name) and _summary(row, subject)]
             code = self._hint if self._hint in matches else max(
                 matches, key=lambda name: caches[name].get("observed_at", 0),
                 default=previously_verified or self._hint)
-            cached = caches.get(code)
-        else:
-            cached = _invoke("quotas", code).get(code)
+        cached = caches.get(code)
         with self._lock:
-            if generation != self._generation or scope != _scope() or desktop_runtime() != runtime:
+            if (generation != self._generation or scope != _scope() or desktop_runtime() != runtime
+                    or _identity_mtime() != before):
                 if generation == self._generation:
                     self._worker = False
                 return
             summary = _summary(cached, subject)
             if not self._mismatch and summary:
                 self._raw = cached
+                self._live_since = None
                 self._verified_code = code
                 _publish_meter(runtime, scope, before, summary)
-            if not self._want_live or not code:
-                self._want_live = False
+            if not self._want_live:
                 self._worker = False
                 return
             self._want_live = False
         started = int(time.time())
-        before = _identity_mtime()
-        reading = _invoke("usage", code, subject)
+        reading = {}
+        candidates = (code,) if scope[0] else _configured_profiles(code)
+        for candidate in candidates:
+            if desktop_runtime() != runtime or _scope() != scope or _identity_mtime() != before:
+                break
+            # Cage verifies the expected subject before its network request and
+            # rechecks it afterwards. A different login can be skipped locally.
+            reading = _invoke("usage", candidate, subject) or {}
+            code = candidate
+            if reading.get("usage_status") not in ("identity_changed", "error"):
+                break
         with self._lock:
             if generation != self._generation:
                 return
             self._worker = False
-            if scope != _scope() or desktop_runtime() != runtime:
+            if scope != _scope() or desktop_runtime() != runtime or _identity_mtime() != before:
                 return
             status = reading.get("usage_status")
             if status in ("identity_changed", "not_applicable"):

@@ -51,10 +51,7 @@ function defaultAccount(stamp) {
 // from Cage's identity summary is needed; snapshots omit these private fields.
 async function accountStamp($) {
   let runtime = await $.env.get('XDG_RUNTIME_DIR')
-  if (runtime === DEFAULT_RUNTIME || runtime === LEGACY_RUNTIME) {
-    runtime = await defaultRuntime($, runtime)
-  } else if (!/^\/run\/desktop-[A-Za-z0-9_-]+$/.test(runtime || '')) {
-    if (runtime && !/^\/run\/user\/\d+$/.test(runtime)) return null
+  if (!runtime || /^\/run\/user\/\d+$/.test(runtime)) {
     const home = await $.env.get('HOME')
     if (typeof home !== 'string' || home.replace(/\/+$/, '') + '/.local/state/cage-xiaoke' !== bridgeDirectory(home)) return null
     const display = await $.env.get('DISPLAY')
@@ -62,6 +59,15 @@ async function accountStamp($) {
       if (display || !(await $.session.surfaces()).includes('desktop')) return null
     }
     runtime = await defaultRuntime($)
+  } else if (runtime === DEFAULT_RUNTIME || runtime === LEGACY_RUNTIME) {
+    runtime = await defaultRuntime($, runtime)
+  } else if (!/^\/run\/desktop-[A-Za-z0-9_-]+$/.test(runtime)) {
+    // The 0.2.4 launcher can export a temporary symlink to the default desktop.
+    if (!runtime.startsWith('/')) return null
+    const resolved = await $.fs.stat(runtime, { resolve: true }).catch(() => null)
+    if (resolved?.kind !== 'dir' || !resolved.isLink ||
+        (resolved.realPath !== DEFAULT_RUNTIME && resolved.realPath !== LEGACY_RUNTIME)) return null
+    runtime = await defaultRuntime($, resolved.realPath)
   }
   if (!runtime) return null
   const info = await $.fs.stat(runtime + '/account.json').catch(() => null)

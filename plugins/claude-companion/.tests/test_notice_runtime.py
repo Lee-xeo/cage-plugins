@@ -1,4 +1,5 @@
 """Run with python3 -B -m unittest discover -s .tests from the plugin directory on Linux."""
+from contextlib import closing
 from datetime import datetime, timezone
 import json
 from pathlib import Path
@@ -44,13 +45,13 @@ class NoticeMigrationTests(unittest.TestCase):
             self.assertEqual(self.claim(runtime, False), expected)
             self.assertIsNone(self.claim(runtime, True))
         self.assertIsNone(self.claim("/run/desktop-other", True))
-        with sqlite3.connect(self.state / DATABASE) as db:
+        with closing(sqlite3.connect(self.state / DATABASE)) as db:
             self.assertEqual(db.execute("SELECT COUNT(*) FROM turns").fetchone()[0], 3)
 
     def test_pending_legacy_database_row_can_only_notify_legacy_desktop(self):
         event_id = self.queue()
         self.assertEqual(archive_once(self.state), 1)
-        with sqlite3.connect(self.state / DATABASE) as db:
+        with closing(sqlite3.connect(self.state / DATABASE)) as db, db:
             db.execute("DROP TABLE desktop_notices")
             db.execute("""CREATE TABLE desktop_notices (event_id TEXT PRIMARY KEY, account_stamp INTEGER NOT NULL,
                           host_key TEXT, cli_key TEXT, sounded INTEGER NOT NULL DEFAULT 0)""")

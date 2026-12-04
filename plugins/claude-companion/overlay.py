@@ -599,7 +599,8 @@ class Companion:
         if windows:
             stamp = server.instant(self.account_reading.get("quotaAt"))
             if stamp:
-                brush.text((right - 16, top + 23), stamp.astimezone().strftime("%H:%M 更新"),
+                stamp_format = "%m-%d %H:%M 缓存" if self.account_reading.get("source") == "desktop-account-cache" else "%H:%M 更新"
+                brush.text((right - 16, top + 23), stamp.astimezone().strftime(stamp_format),
                            font=self.small, fill=MUTED, anchor="rm")
             brush.line((left+16, top+42, right-16, top+42), fill="#e6d4c9", width=1)
             ring = self.quota_ring(windows, 96)

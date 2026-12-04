@@ -21,6 +21,11 @@ function layoutStat(path: string, layout: Layout, stamp: number | null) {
   return { deny: 'ENOENT' }
 }
 
+// client_runtime.py uses a private temporary directory and a digest of the target.
+const wrappedRuntime = '/tmp/runtime-0123456789abcdef/paths/0123456789abcdef0123456789abcdef'
+const wrappedDesktop = { runtime: wrappedRuntime, display: ':78', home: '/home/guest', surface: 'desktop' } as const
+const dirLink = { kind: 'dir', size: 32, mtimeMs: 1, isLink: true } as const
+
 const desktopCases = [
   { name: '0.2.4 default', layout: 'legacy', runtime: legacyRuntime, display: ':78', home: '/home/guest', surface: 'desktop', expected: true },
   { name: '0.2.5 default', layout: 'current', runtime: currentRuntime, display: ':78', home: '/home/guest', surface: 'desktop', expected: true },
@@ -28,6 +33,14 @@ const desktopCases = [
   { name: 'legacy service during a live upgrade', layout: 'migration', runtime: legacyRuntime, display: ':78', home: '/home/guest', surface: 'desktop', expected: true },
   { name: 'real neutral and legacy services', layout: 'both', runtime: currentRuntime, display: ':78', home: '/home/guest', surface: 'desktop', expected: true },
   { name: 'stale legacy service', layout: 'both', runtime: legacyRuntime, display: ':78', home: '/home/guest', surface: 'desktop', expected: false },
+  { ...wrappedDesktop, name: 'wrapped 0.2.4 default', layout: 'legacy', aliasStat: { ...dirLink, realPath: legacyRuntime }, expected: true },
+  { ...wrappedDesktop, name: 'wrapped 0.2.5 default', layout: 'current', aliasStat: { ...dirLink, realPath: currentRuntime }, expected: true },
+  { ...wrappedDesktop, name: 'wrapped legacy default during migration', layout: 'migration', aliasStat: { ...dirLink, realPath: legacyRuntime }, expected: true },
+  { ...wrappedDesktop, name: 'wrapped stale legacy service', layout: 'both', aliasStat: { ...dirLink, realPath: legacyRuntime }, expected: false },
+  { ...wrappedDesktop, name: 'wrapped numbered Desktop', layout: 'current', aliasStat: { ...dirLink, realPath: '/run/desktop-03' }, expected: false },
+  { ...wrappedDesktop, name: 'foreign directory link', layout: 'current', aliasStat: { ...dirLink, realPath: '/tmp/other' }, expected: false },
+  { ...wrappedDesktop, name: 'ordinary temporary directory', layout: 'current', aliasStat: { ...dirLink, isLink: false, realPath: wrappedRuntime }, expected: false },
+  { ...wrappedDesktop, name: 'dangling runtime link', layout: 'current', expected: false },
   { name: 'unknown neutral symlink', layout: 'foreign-link', runtime: currentRuntime, display: ':78', home: '/home/guest', surface: 'desktop', expected: false },
   { name: 'terminal on the default display', layout: 'current', runtime: currentRuntime, display: ':78', home: '/home/guest', surface: 'terminal', expected: false },
   { name: 'numbered Desktop', layout: 'current', runtime: '/run/desktop-03', display: ':79', home: '/home/guest/.local/share/desktop-profiles/03/home', surface: 'desktop', expected: false },
@@ -40,14 +53,23 @@ for (const scenario of desktopCases) {
     const hostId = 'local_66dd99e1-327e-46b5-9ec0-6bf55f635203'
     const queue: any[] = []
     let account = 1234
+    const now = 1800000000000
+    const reset = '2030-01-01T00:00:00.000Z'
+    const accountRuntime = ['legacy', 'migration'].includes(scenario.layout) ? legacyRuntime : currentRuntime
+    let quotaAvailable = false
     mock.env(on, { HOME: scenario.home, DISPLAY: scenario.display, XDG_RUNTIME_DIR: scenario.runtime,
       CLAUDE_CODE_ENTRYPOINT: 'claude-desktop', CLAUDE_CODE_HOST_SESSION_ID: hostId })
-    mock.clock(on, { now: 1800000000000 })
+    mock.clock(on, { now })
     on('session.id', () => ({ value: cliId }))
     on('session.surfaces', () => ({ value: scenario.surface ? [scenario.surface] : [] }))
-    on('session.usage', () => ({ value: { startedAt: 0, context: { window: 10 }, rateLimits: [] } }))
-    on('fs.stat', (_, e) => layoutStat(e.path, scenario.layout, account))
-    on('fs.read', () => ({ deny: 'no cached quota' }))
+    on('session.usage', () => ({ value: { startedAt: 0, context: { window: 10 },
+      rateLimits: quotaAvailable ? [{ kind: 'five_hour', percentUsed: 21, resetsAt: reset }] : [] } }))
+    on('fs.stat', (_, e) => {
+      if (e.path.replace(/\\/g, '/').endsWith(wrappedRuntime) && 'aliasStat' in scenario && e.resolve) return { value: scenario.aliasStat }
+      return layoutStat(e.path, scenario.layout, account)
+    })
+    on('fs.read', () => ({ value: JSON.stringify({ accountMtimeMs: account, accountRuntime,
+      fiveHour: { remainingPercent: 80, observedAt: new Date(now).toISOString(), resetsAt: reset } }) }))
     on('fs.write', (_, e) => {
       if (e.path.replace(/\\/g, '/').includes('/inbox/')) queue.push(JSON.parse(e.text))
       else expect(e.text.includes(cliId)).toBe(false)
@@ -58,14 +80,18 @@ for (const scenario of desktopCases) {
     on('turn.start', (_, e) => ({ turnId: e.turnId }))
     on('turn.complete', () => ({ text: '' }))
     await $.session.start({ surface: scenario.surface, isInteractive: true, cwd: '/project' })
-    const end = { isAborted: false, durationMs: 50, answer: '', reason: 'answer' } as const
+    const end = { isAborted: false, durationMs: 50, answer: '', reason: 'answer',
+      usage: { model: 'test', input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } } as const
     await $.turn.start({ turnId: 'one', text: '' })
+    quotaAvailable = true
     await $.turn.complete({ ...end, turnId: 'one' })
     expect(queue).toHaveLength(1)
     expect(Boolean(queue[0].notice)).toBe(scenario.expected)
     if (scenario.expected) {
-      const accountRuntime = ['legacy', 'migration'].includes(scenario.layout) ? legacyRuntime : currentRuntime
       expect(queue[0].notice).toEqual({ desktop: 'default', accountRuntime, accountMtimeMs: 1234, hostId, cliId })
+    }
+    if (scenario.runtime === wrappedRuntime) {
+      expect(queue[0].event.usage.quotaDelta.fiveHour).toBe(scenario.expected ? 1 : null)
     }
     await $.turn.start({ turnId: 'two', text: '' })
     account++
