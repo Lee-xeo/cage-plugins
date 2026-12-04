@@ -175,7 +175,13 @@ h1 {
   background: var(--strong);
   /* A light edge on both sides keeps the mark visible on top of a filled bar. */
   box-shadow: -1px 0 0 var(--halo), 1px 0 0 var(--halo);
+  cursor: help;
 }
+/* The mark is 2px by 5px; an invisible margin around it is what the pointer has to find to show
+   its tip, so a session's bar does not clip it. Only a mark at the very end of the bar could
+   show a pixel past it. */
+.session-ctx .bar { overflow: visible; }
+.bar > .mark::after { content: ""; position: absolute; inset: -6px -5px; }
 
 /* The session has not picked the window up yet. */
 .bar > .mark.pending { background: var(--warn); opacity: 1; }

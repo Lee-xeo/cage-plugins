@@ -56,18 +56,21 @@ const STRINGS = {
     startFailed: msg => `无法启动：${msg}`,
     autoTitle: "自动压缩",
     autoSwitch: "自动压缩开关",
-    autoOn: (p, list) => `context 达到窗口的 ${p}% 时自动压缩${list ? `：${list}` : ""}`,
+    autoOn: (p, list) => `context 接近窗口的 ${p}% 时自动压缩${list ? `：${list}` : ""}`,
     autoOff: "未开启，按 Claude Code 默认时机压缩",
     autoUnavailable: "启用终端状态栏并在会话里发一条消息后可用",
     autoMinimum: "最低 100k",
     autoEnableTitle: p => `达到 ${p}% 时自动压缩？`,
-    autoEnableMessage: p => `会把自动压缩窗口（autoCompactWindow）写入每个账号的 Claude Code 设置，由 Claude Code 在 context 达到窗口的 ${p}% 时自行压缩。新开或重开的会话自动生效；已经在运行的会话，要在它的终端里输入一次浮窗给出的 /autocompact 命令。关闭开关会恢复原来的设置。`,
-    autoOver: (n, p) => `当前有 ${n} 个会话已超过 ${p}%，生效后它们会在下一次请求时被压缩，压缩后无法撤销。`,
+    autoEnableMessage: p => `会把自动压缩窗口（autoCompactWindow）写入每个账号的 Claude Code 设置，由 Claude Code 在 context 接近窗口的 ${p}%（提前约 ${formatTokens(OUTPUT_RESERVE + COMPACT_BUFFER)}）时自行压缩。新开或重开的会话自动生效；已经在运行的会话，要在它的终端里输入一次浮窗给出的 /autocompact 命令。关闭开关会恢复原来的设置。`,
+    autoOver: (n, p) => `当前有 ${n} 个会话已超过新的实际压缩触发点（新的压缩窗口减去 ${formatTokens(OUTPUT_RESERVE + COMPACT_BUFFER)}），生效后它们会在下一次请求时被压缩，压缩后无法撤销。`,
     pendingTitle: n => `${n} 个运行中的会话待生效（橙色刻度）`,
     pendingHow: "在其终端输入一次，或重开会话",
     pendingHowType: "在其终端输入一次",
     pendingTip: command => `待生效：在其终端输入 ${command}，或重开会话`,
     pendingTipType: command => `待生效：在其终端输入 ${command}（设置里的数值被手动改过，重开不会生效）`,
+    markTip: window => window
+      ? `刻度是压缩窗口 ${formatTokens(window)}。实际压缩触发点是 ${formatTokens(window)} 减去 ${formatTokens(OUTPUT_RESERVE)}（给回复预留）再减去 ${formatTokens(COMPACT_BUFFER)}（缓冲），约 ${formatTokens(window - OUTPUT_RESERVE - COMPACT_BUFFER)}`
+      : `刻度是压缩窗口。实际压缩触发点是窗口减去 ${formatTokens(OUTPUT_RESERVE)}（给回复预留）再减去 ${formatTokens(COMPACT_BUFFER)}（缓冲）`,
     copy: "复制",
     autoCopied: command => `已复制 ${command}，粘贴到会话终端并回车`,
     autoLowerTitle: p => `把压缩时机改为 ${p}%？`,
@@ -103,18 +106,21 @@ const STRINGS = {
     startFailed: msg => `無法啟動：${msg}`,
     autoTitle: "自動壓縮",
     autoSwitch: "自動壓縮開關",
-    autoOn: (p, list) => `context 達到視窗的 ${p}% 時自動壓縮${list ? `：${list}` : ""}`,
+    autoOn: (p, list) => `context 接近視窗的 ${p}% 時自動壓縮${list ? `：${list}` : ""}`,
     autoOff: "未開啟，依 Claude Code 預設時機壓縮",
     autoUnavailable: "啟用終端機狀態列並在工作階段送出一則訊息後可用",
     autoMinimum: "最低 100k",
     autoEnableTitle: p => `達到 ${p}% 時自動壓縮？`,
-    autoEnableMessage: p => `會把自動壓縮視窗（autoCompactWindow）寫入每個帳號的 Claude Code 設定，由 Claude Code 在 context 達到視窗的 ${p}% 時自行壓縮。新開或重開的工作階段自動生效；已在執行的工作階段，要在它的終端機輸入一次浮動視窗提供的 /autocompact 指令。關閉開關會還原原本的設定。`,
-    autoOver: (n, p) => `目前有 ${n} 個工作階段已超過 ${p}%，生效後它們會在下一次請求時被壓縮，壓縮後無法復原。`,
+    autoEnableMessage: p => `會把自動壓縮視窗（autoCompactWindow）寫入每個帳號的 Claude Code 設定，由 Claude Code 在 context 接近視窗的 ${p}%（提前約 ${formatTokens(OUTPUT_RESERVE + COMPACT_BUFFER)}）時自行壓縮。新開或重開的工作階段自動生效；已在執行的工作階段，要在它的終端機輸入一次浮動視窗提供的 /autocompact 指令。關閉開關會還原原本的設定。`,
+    autoOver: (n, p) => `目前有 ${n} 個工作階段已超過新的實際壓縮觸發點（新的壓縮視窗減去 ${formatTokens(OUTPUT_RESERVE + COMPACT_BUFFER)}），生效後它們會在下一次請求時被壓縮，壓縮後無法復原。`,
     pendingTitle: n => `${n} 個執行中的工作階段待生效（橘色刻度）`,
     pendingHow: "在其終端機輸入一次，或重開工作階段",
     pendingHowType: "在其終端機輸入一次",
     pendingTip: command => `待生效：在其終端機輸入 ${command}，或重開工作階段`,
     pendingTipType: command => `待生效：在其終端機輸入 ${command}（設定裡的數值被手動改過，重開不會生效）`,
+    markTip: window => window
+      ? `刻度是壓縮視窗 ${formatTokens(window)}。實際壓縮觸發點是 ${formatTokens(window)} 減去 ${formatTokens(OUTPUT_RESERVE)}（給回覆預留）再減去 ${formatTokens(COMPACT_BUFFER)}（緩衝），約 ${formatTokens(window - OUTPUT_RESERVE - COMPACT_BUFFER)}`
+      : `刻度是壓縮視窗。實際壓縮觸發點是視窗減去 ${formatTokens(OUTPUT_RESERVE)}（給回覆預留）再減去 ${formatTokens(COMPACT_BUFFER)}（緩衝）`,
     copy: "複製",
     autoCopied: command => `已複製 ${command}，貼到工作階段的終端機並按 Enter`,
     autoLowerTitle: p => `把壓縮時機改為 ${p}%？`,
@@ -150,18 +156,21 @@ const STRINGS = {
     startFailed: msg => `Could not start: ${msg}`,
     autoTitle: "Auto-compact",
     autoSwitch: "Auto-compact switch",
-    autoOn: (p, list) => `Compacts when context reaches ${p}% of the window${list ? `: ${list}` : ""}`,
+    autoOn: (p, list) => `Compacts when context nears ${p}% of the window${list ? `: ${list}` : ""}`,
     autoOff: "Off: Claude Code compacts at its default point",
     autoUnavailable: "Available once the terminal status line is on and a session has sent a message",
     autoMinimum: "minimum 100k",
     autoEnableTitle: p => `Compact automatically at ${p}%?`,
-    autoEnableMessage: p => `This writes the auto-compact window (autoCompactWindow) to each account's Claude Code settings, and Claude Code then compacts by itself when context reaches ${p}% of the window. Sessions you start or reopen pick it up by themselves; a session that is already running needs the /autocompact command shown in the overlay typed into its terminal once. Turning the switch off restores the previous settings.`,
-    autoOver: (n, p) => `${n} session${n === 1 ? " is" : "s are"} already above ${p}% and will be compacted on the next request once this is in effect. Compaction cannot be undone.`,
+    autoEnableMessage: p => `This writes the auto-compact window (autoCompactWindow) to each account's Claude Code settings, and Claude Code then compacts by itself when context nears ${p}% of the window (about ${formatTokens(OUTPUT_RESERVE + COMPACT_BUFFER)} before it). Sessions you start or reopen pick it up by themselves; a session that is already running needs the /autocompact command shown in the overlay typed into its terminal once. Turning the switch off restores the previous settings.`,
+    autoOver: (n, p) => `${n} session${n === 1 ? " is" : "s are"} already past where compaction would start (the new window less ${formatTokens(OUTPUT_RESERVE + COMPACT_BUFFER)}) and will be compacted on the next request once this is in effect. Compaction cannot be undone.`,
     pendingTitle: n => `${n} running session${n === 1 ? "" : "s"} not in effect yet (orange mark)`,
     pendingHow: "Type once in its terminal, or reopen it",
     pendingHowType: "Type once in its terminal",
     pendingTip: command => `Not in effect yet: type ${command} in its terminal, or reopen the session`,
     pendingTipType: command => `Not in effect yet: type ${command} in its terminal (the setting was changed by hand, so reopening will not do it)`,
+    markTip: window => window
+      ? `The mark is the ${formatTokens(window)} auto-compact window. Compaction actually starts at ${formatTokens(window)} minus ${formatTokens(OUTPUT_RESERVE)} (kept for the reply) minus ${formatTokens(COMPACT_BUFFER)} (buffer), about ${formatTokens(window - OUTPUT_RESERVE - COMPACT_BUFFER)}`
+      : `The mark is the auto-compact window. Compaction actually starts at the window minus ${formatTokens(OUTPUT_RESERVE)} (kept for the reply) minus ${formatTokens(COMPACT_BUFFER)} (buffer)`,
     copy: "Copy",
     autoCopied: command => `Copied ${command}. Paste it into the session's terminal and press Enter`,
     autoLowerTitle: p => `Change the compaction point to ${p}%?`,
@@ -174,6 +183,11 @@ const STRINGS = {
 // Theme colors worth following; surfaces stay translucent tints from style.css.
 const THEME_TOKENS = ["ink", "strong", "muted", "accent", "success", "danger"];
 const POLL_MS = 5000;
+// Claude Code compacts below the auto-compact window: it keeps room for the reply (the model's
+// output limit, at most 20k) and a further buffer. Read from Claude Code 2.1.336.
+const OUTPUT_RESERVE = 20000;
+const COMPACT_BUFFER = 13000;
+const MIN_WINDOW = 100000;  // the smallest auto-compact window Claude Code accepts, as in server.py
 
 let visible = true;
 let isFloating = true;
@@ -251,16 +265,17 @@ function formatRemaining(seconds) {
   return hours ? `${days}d${hours}h` : `${days}d`;
 }
 
-function bar(percent, mark, markPending) {
+function bar(percent, mark, markPending, markTitle) {
   const node = make("div", "bar");
-  const tone = percent === null ? "" : toneFor(percent);
+  const tone = percent === null ? "" : toneFor(Math.round(percent));
   if (tone) node.classList.add(tone);
   const fill = make("i");
   fill.style.width = `${percent === null ? 0 : Math.max(0, Math.min(100, percent))}%`;
   node.appendChild(fill);
   if (typeof mark === "number") {
     const tick = make("b", markPending ? "mark pending" : "mark");
-    tick.style.left = `${Math.max(0, Math.min(100, mark))}%`;
+    tick.style.left = mark >= 100 ? "calc(100% - 2px)" : `${Math.max(0, mark)}%`;
+    if (markTitle) tick.title = markTitle;
     node.appendChild(tick);
   }
   return node;
@@ -271,7 +286,7 @@ function limitRow(parent, label, reading, now) {
   parent.appendChild(make("span", "limit-name", label));
   parent.appendChild(bar(percent));
   const shown = make("span", "limit-pct", percent === null ? "—" : `${Math.round(percent)}%`);
-  if (percent !== null && toneFor(percent)) shown.classList.add(toneFor(percent));
+  if (percent !== null && toneFor(Math.round(percent))) shown.classList.add(toneFor(Math.round(percent)));
   parent.appendChild(shown);
   parent.appendChild(make("span", "limit-reset",
     reading ? text.resetsIn(formatRemaining(reading.resets_at - now)) : text.noReading));
@@ -303,15 +318,16 @@ function sessionNode(session) {
     const mark = context.compact_at_tokens && context.window_tokens
       ? (context.compact_at_tokens / context.window_tokens) * 100
       : (context.compact_state && auto ? auto.percent : null);
-    row.appendChild(bar(known ? context.used_percent : null, mark, waiting));
-    if (waiting && context.compact_command) {
-      // Reopening only helps while the settings still hold the chosen share.
-      row.title = (context.compact_on_restart === false ? text.pendingTipType : text.pendingTip)(context.compact_command);
-    }
+    // Reopening only helps while the settings still hold the chosen share.
+    const pendingTip = waiting && context.compact_command
+      ? (context.compact_on_restart === false ? text.pendingTipType : text.pendingTip)(context.compact_command) : "";
+    const markTip = mark === null ? "" : text.markTip(context.compact_at_tokens && context.window_tokens ? context.compact_at_tokens : null);
+    row.appendChild(bar(known ? context.used_percent : null, mark, waiting, [pendingTip, markTip].filter(Boolean).join("\n")));
+    if (pendingTip) row.title = pendingTip;
     const amount = formatTokens(context.used_tokens) + (context.window_tokens ? ` / ${formatTokens(context.window_tokens)}` : "");
     row.appendChild(make("span", "ctx-amount", amount));
     const shown = make("span", "pct", known ? `${Math.round(context.used_percent)}%` : "—");
-    if (known && toneFor(context.used_percent)) shown.classList.add(toneFor(context.used_percent));
+    if (known && toneFor(Math.round(context.used_percent))) shown.classList.add(toneFor(Math.round(context.used_percent)));
     if (!known && !waiting) row.title = lineState === "enabled" || lineState === "stale" ? text.tokensOnlyOn : text.tokensOnly;
     row.appendChild(shown);
     node.appendChild(row);
@@ -443,21 +459,30 @@ function renderAuto(data) {
   renderPending();
 }
 
-// How full a session's context is, in percent, or null when that cannot be told. A report
-// that leaves the percentage out may still carry the token count and the size of the window.
-function contextShare(context) {
-  if (!context) return null;
-  if (typeof context.used_percent === "number") return context.used_percent;
-  if (typeof context.used_tokens === "number" && context.window_tokens) {
-    return (context.used_tokens / context.window_tokens) * 100;
-  }
-  return null;
+// The name a settings file keeps a model under, as canonical_model in server.py: no [1m], no date.
+function settingsName(id) {
+  return typeof id === "string" ? id.trim().replace(/\[[^\]]*\]$/, "").replace(/-\d{8}$/, "") || null : null;
+}
+
+// Where a session would compact with the share set to percent, or null without a window to place it
+// in. The plugin writes one window per model name, scaled from the largest window seen for that name
+// (variants share it), as compact_at in server.py does; the session holds it to its own window, and
+// Claude Code starts below it. A report that leaves the percentage out still has tokens and window.
+function compactsFrom(session, percent) {
+  const window = session.context && session.context.window_tokens;
+  if (!window) return null;
+  const name = settingsName(session.model && session.model.id);
+  const model = auto && name ? auto.models.find(entry => entry.id === name) : null;
+  const scale = model && model.window_tokens ? model.window_tokens : window;
+  const chosen = Math.max(MIN_WINDOW, Math.min(Math.round((scale * percent) / 100 / 1000) * 1000, scale));
+  return Math.min(chosen, window) - OUTPUT_RESERVE - COMPACT_BUFFER;
 }
 
 function sessionsAbove(percent) {
   return liveSessions.filter(session => {
-    const share = contextShare(session.context);
-    return share !== null && share >= percent;
+    const from = compactsFrom(session, percent);
+    const used = session.context && session.context.used_tokens;
+    return from !== null && typeof used === "number" && used >= from;
   }).length;
 }
 

@@ -8,6 +8,7 @@
 # Python's standard library only. It must never fail loudly: whatever goes
 # wrong, it still prints a line, because its output is what the terminal shows.
 import json
+import math
 import os
 import re
 import sys
@@ -170,11 +171,18 @@ def paint(value, code, color):
     return "\033[%sm%s\033[0m" % (code, value) if color else value
 
 
+def whole(value):
+    """value to the nearest whole number, halves up, as the overlay rounds it."""
+    return int(math.floor(value + 0.5))
+
+
 def percent_text(used, color):
-    shown = "%d%%" % round(used)
-    if used >= 90:
+    # The colour goes by the figure shown, so the two never disagree.
+    figure = whole(used)
+    shown = "%d%%" % figure
+    if figure >= 90:
         return paint(shown, "31", color)
-    if used >= 70:
+    if figure >= 70:
         return paint(shown, "33", color)
     return shown
 
@@ -193,9 +201,9 @@ def segments(snap, now, color, countdown):
     parts = [model_label(snap)]
     window = snap.get("context_window") or {}
     used, size, share = window.get("total_input_tokens"), window.get("context_window_size"), window.get("used_percentage")
-    if share is not None and used is not None:
-        amount = format_tokens(used) + ("/" + format_tokens(size) if size else "")
-        parts.append("ctx %s %s" % (amount, percent_text(share, color)))
+    if share is not None and used is not None and size is not None and size >= 1:
+        # Claude Code's share is of the auto-compact window when one is set; the one shown is of the whole window.
+        parts.append("ctx %s/%s %s" % (format_tokens(used), format_tokens(size), percent_text(used * 100 / size, color)))
     elif used:
         parts.append("ctx " + format_tokens(used))
     limits = snap.get("rate_limits") or {}

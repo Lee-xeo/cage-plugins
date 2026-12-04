@@ -6,7 +6,7 @@
 
 | 形态 | 内容 |
 | --- | --- |
-| 浮窗 | 顶部是 5h / 7d 额度条和重置倒计时；下面每个运行中的会话两行：名称与模型 × effort，context 进度条、已用 / 窗口、百分比。忙碌的会话排在前面。会话名称与工作台侧边栏的标题一致 |
+| 浮窗 | 顶部是 5h / 7d 额度条和重置倒计时；下面每个运行中的会话两行：名称与模型 × effort，context 进度条、已用 / 窗口、百分比（已用 token 占模型窗口的比例）。开启自动压缩后，进度条上的刻度标出压缩窗口，悬停可看实际触发点。忙碌的会话排在前面。会话名称与工作台侧边栏的标题一致 |
 | 终端状态栏 | 每个会话的终端底部一行，例如 `Fable 5.2 × xhigh │ ctx 112k/1M 11% │ 5h 7% ↻2h14m │ 7d 14% ↻5d`。默认不开，在浮窗底部点「启用」 |
 | 工具 | `session_usage`，Claude 可以调用，返回上面这些数据；可选参数 `directory` 只看某个目录下的会话 |
 
@@ -16,7 +16,7 @@
 
 | 数据 | 来源 |
 | --- | --- |
-| 模型、effort、context（含窗口大小与百分比）、5h / 7d | Claude Code 交给状态栏脚本的 JSON（[官方文档](https://code.claude.com/docs/en/statusline)）。`collector.py` 每次刷新把其中一小部分存成快照 |
+| 模型、effort、context（含窗口大小）、5h / 7d | Claude Code 交给状态栏脚本的 JSON（[官方文档](https://code.claude.com/docs/en/statusline)）。`collector.py` 每次刷新把其中一小部分存成快照。context 百分比由 token 数除以窗口大小算出，不用 JSON 里的 `used_percentage`：设了自动压缩窗口时，Claude Code 的这个值是相对压缩窗口的，与进度条和刻度的比例尺不同 |
 | 运行中的会话、忙碌 / 空闲 | 各账号配置目录下的 `sessions/<pid>.json` |
 | 会话名称 | 会话记录的第一条提问（截取 40 个字符），或用户改过的名称，与侧边栏同一规则 |
 | 还没有快照的会话 | 读会话记录末尾最近的一条读数，取模型、effort 和 token 数；此时没有窗口大小，只显示 token 数 |
@@ -55,8 +55,9 @@
 
 ## 自动压缩
 
-插件不能向会话发送 `/compact`：命令只能从会话自己的终端输入。这里用的是 Claude Code 自带的[自动压缩窗口](https://code.claude.com/docs/en/model-config#set-the-auto-compact-window)，由 Claude Code 在 context 达到该大小时自行压缩。
+插件不能向会话发送 `/compact`：命令只能从会话自己的终端输入。这里用的是 Claude Code 自带的[自动压缩窗口](https://code.claude.com/docs/en/model-config#set-the-auto-compact-window)，由 Claude Code 在 context 接近该大小时自行压缩。
 
+- 实际触发点比窗口低约 33k：Claude Code 先减去给回复预留的空间（模型输出上限，最多 20k），再减去 13k 缓冲。600k 的窗口约在 567k 压缩。进度条上的刻度标的是窗口本身，悬停刻度会显示这个算式。（读自 Claude Code v2.1.336 的程序。）
 - 窗口最小 100k token，这是 Claude Code 的下限。对 200k 窗口的模型，低于 50% 的设置会被抬到 100k，浮窗里会注明。
 - Claude Code 只在会话启动时读取这个窗口。开启之后新开或重开的会话自动生效；已经在运行的会话要在它的终端里输入一次 `/autocompact <数值>`，或者重开。
 - 浮窗会标出哪些会话还没生效（进度条上的橙色刻度），并在「自动压缩」卡片里给出要输入的命令，点一下即可复制。在会话里输入之后，插件会从会话记录里认出来。

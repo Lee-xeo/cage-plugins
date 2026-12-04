@@ -25,7 +25,7 @@ if HERE not in sys.path:
 
 import collector as meter  # noqa: E402  (shared formatting and snapshot location)
 
-VERSION = "0.2.5"
+VERSION = "0.2.6"
 HOME = os.path.expanduser("~")
 SETTINGS_PATH = os.path.join(HOME, ".claude", "settings.json")
 BACKUP_DIR = os.path.join(meter.STATE_DIR, "backups")
@@ -639,15 +639,19 @@ def describe_session(session, config, entry, snap, line_since, now):
         record["effort"] = meter.text(snap.get("effort"), 20)
         record["fast"] = snap.get("fast_mode") is True
         used, size, share = (meter.number(window.get(key)) for key in ("total_input_tokens", "context_window_size", "used_percentage"))
+        window_tokens = int(size) if size is not None and size >= 1 else None
         if used is not None:
             # Before a session's first reply Claude Code reports 0 tokens and no share; that is a reading too.
-            record["context"] = {"used_tokens": int(used), "window_tokens": int(size) if size else None, "used_percent": share}
+            # Its share is of the auto-compact window when one is set, while the size it reports is the
+            # model's: the share shown is taken of that size, the scale the compaction mark is placed on.
+            record["context"] = {"used_tokens": int(used), "window_tokens": window_tokens,
+                                 "used_percent": int(used) * 100 / window_tokens if window_tokens and share is not None else None}
         record["source"] = "status_line"
         record["updated_at"] = max(record["updated_at"] or 0, int(snap.get("captured_at") or 0)) or None
         if outdated(snap, record["context"]["used_tokens"], info, line_since, now):
             # The snapshot is history. The count comes from the transcript, and so do the model and
-            # effort if a reply has been written since; the share of the window, which only the
-            # status line reports, is left out. The size of the window is still the model's, and
+            # effort if a reply has been written since; the share of the window is left out, as it
+            # is for every reading that is not the status line's. The size of the window is still the model's, and
             # is kept: the compaction point is placed by it.
             reply = next((reading for reading in info["readings"]
                           if reading["model"] and written_after(reading, snap, info)), None)
@@ -657,7 +661,7 @@ def describe_session(session, config, entry, snap, line_since, now):
             if reply:
                 record["effort"] = reply["effort"] or (record["effort"] if same else None)
             record["fast"] = record["fast"] and same
-            record["context"] = {"used_tokens": info["tokens"], "window_tokens": int(size) if size and same else None,
+            record["context"] = {"used_tokens": info["tokens"], "window_tokens": window_tokens if same else None,
                                  "used_percent": None}
             record["source"] = "transcript"
             record["updated_at"] = max(record["updated_at"] or 0, info["updated_at"]) or None
@@ -742,7 +746,7 @@ def summary(data):
         for key, label in (("five_hour", "5-hour limit"), ("seven_day", "7-day limit")):
             window = account["limits"].get(key)
             if window:
-                parts.append("%s %d%% used, resets in %s" % (label, round(window["used_percent"]), meter.format_remaining(window["resets_at"] - now)))
+                parts.append("%s %d%% used, resets in %s" % (label, meter.whole(window["used_percent"]), meter.format_remaining(window["resets_at"] - now)))
             else:
                 parts.append("%s: no reading yet" % label)
         lines.append(("Account %s. " % account["label"] if several else "") + "; ".join(parts) + ".")
@@ -755,7 +759,7 @@ def summary(data):
                 usage = "context unknown"
             elif context["window_tokens"] and context["used_percent"] is not None:
                 usage = "context %s of %s (%d%%)" % (meter.format_tokens(context["used_tokens"]),
-                                                    meter.format_tokens(context["window_tokens"]), round(context["used_percent"]))
+                                                    meter.format_tokens(context["window_tokens"]), meter.whole(context["used_percent"]))
             else:
                 usage = "context %s tokens" % meter.format_tokens(context["used_tokens"])
             if context.get("compact_state") == "pending":

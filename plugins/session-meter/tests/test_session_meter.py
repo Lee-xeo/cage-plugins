@@ -357,6 +357,38 @@ class SessionMeterTests(unittest.TestCase):
             self.reply(tokens, stamp=stamp)
             self.assertEqual(self.usage()[0]["context"], {"used_tokens": tokens, "window_tokens": WINDOW, "used_percent": None}, stamp)
 
+    def test_the_share_is_of_the_whole_window(self):
+        """With an auto-compact window set, Claude Code takes its share of that window and still reports
+        the model's as the size. The share shown is of the size: on one scale with the bar's mark."""
+        self.enable()
+        self.reply(100_000)
+        compact_window = 120_000
+        line = self.redraw(100_000, change=lambda figures: figures["context_window"].update(
+            used_percentage=round(100_000 * 100 / compact_window)))
+        self.assertIn("ctx 100k/200k 50%", line)
+        item, sentence, _ = self.usage()
+        self.assertEqual(item["context"], {"used_tokens": 100_000, "window_tokens": WINDOW, "used_percent": 50})
+        self.assertIn("context 100k of 200k (50%)", sentence)
+
+    def test_halves_round_up_and_colours_follow_the_figure_shown(self):
+        """The terminal line, the tool's text and the overlay all round a half up, and a colour goes by the
+        whole number shown: 52.5% is 53% everywhere, and 89.5% is a red 90%."""
+        self.enable()
+        self.reply(105_000)
+        self.assertIn("ctx 105k/200k 53%", self.redraw(105_000))
+        item, sentence, _ = self.usage()
+        self.assertEqual(item["context"]["used_percent"], 52.5)
+        self.assertIn("context 105k of 200k (53%)", sentence)
+        self.reply(179_000)
+        self.assertIn("\x1b[31m90%", self.redraw(179_000))
+
+    def test_a_window_size_under_one(self):
+        """A size that rounds down to nothing gives no window and no share, and costs the report nothing."""
+        self.enable()
+        self.turn(10_000)
+        self.edit_snapshot(lambda snap: snap["context_window"].update(context_window_size=0.5))
+        self.assertEqual(self.usage()[0]["context"], {"used_tokens": 10_000, "window_tokens": None, "used_percent": None})
+
     def test_a_status_line_that_reports_no_share(self):
         """Claude Code reports 0 tokens and no percentage while it has no figure; that is a reading as well."""
         self.enable()
@@ -486,7 +518,8 @@ class SessionMeterTests(unittest.TestCase):
         self.edit_snapshot(lambda snap: snap["context_window"].update(context_window_size=float("inf")))
         with open(self.transcript, "a", encoding="utf-8") as file:
             file.write("[" * 100_000 + "\n")
-        self.assertEqual(self.usage()[0]["context"], {"used_tokens": 10_000, "window_tokens": None, "used_percent": 5})
+        # No size to take a share of, so no share, whatever Claude Code's own was.
+        self.assertEqual(self.usage()[0]["context"], {"used_tokens": 10_000, "window_tokens": None, "used_percent": None})
 
     def test_the_status_line_is_one_line_whatever_it_is_given(self):
         self.enable()
