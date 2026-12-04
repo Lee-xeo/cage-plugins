@@ -1,38 +1,38 @@
 # AutoCAD 插件
 
-调用本机完整版 **AutoCAD（如 AutoCAD 2027）** 内置核心引擎直接读写与绘制原生 `.dwg` / `.dxf` 图纸，**无需辅助功能、自动化或屏幕录制权限**，不抢占桌面焦点，也不向模型暴露宿主机路径或本机系统指纹。
+调用本机完整版 **AutoCAD（如 AutoCAD 2025/2026/2027）** 内置核心引擎直接读写与绘制原生 `.dwg` / `.dxf` 图纸，**无需辅助功能、自动化或屏幕录制权限**，不抢占桌面焦点，也不向模型暴露宿主机路径或系统指纹。
 
-## 安全与防泄露设计
+## 单工具统一入口（`autocad`）
 
-- **严格项目相对路径沙箱**：所有工具只接受并返还当前共享项目目录（`${PROJECT_DIR}`）内的相对路径（如 `drawings/plan.dwg`），拒绝绝对路径、`..` 目录穿越与符号链接。
-- **出口脱敏保护**：面向模型的工具描述、工作流指令、执行结果和报错信息均保持平台中性，并自动过滤宿主机用户名、主机名与绝对路径，防止宿主机环境信息进入模型上下文。
-- **原子写入与快照撤销**：每次写操作前自动保存快照至 `~/.autocad-bridge/history/`，写入临时文件校验成功后再原子替换，支持 `autocad_undo` 随时回滚。
+全部功能收敛为 **1 个统一工具 `autocad`**（通过 `action` 参数路由）+ 1 个绘图工作流指令 `autocad_drafting_guide`，大幅节省模型上下文并降低维护成本：
 
-## 功能与工具列表
-
-本插件提供 10 个 MCP 工具（均带 `autocad_` 前缀）和 1 个绘图工作流指令 `autocad_drafting_guide`：
-
-| 工具名 | 功能说明 |
+| `action` | 功能说明 |
 | --- | --- |
-| `autocad_status` | 检查 CAD 引擎可用性、当前选中的项目相对图纸路径、可撤销步数，以及图纸单位、范围、图元数量和图层列表 |
-| `autocad_open` | 选择并验证项目内的 `.dwg`/`.dxf` 相对路径；支持 `create_if_missing: true` 从公制模板新建 `.dwg`，可选 `open_in_app: true` 在本机 AutoCAD 窗口打开 |
-| `autocad_draw` | 单次原子事务中创建图层并批量绘制直线、多段线、矩形、圆、圆弧、点、单行/多行文字、块参照及线性/对齐标注；超过约 30 个图元请用 `spec_file` 传入项目内 JSON 文件 |
-| `autocad_entities` | 按图层与类型通配符从真实 `.dwg` 回读模型空间图元（TSV 格式），支持 `to_file` 全量导出至项目内文件 |
-| `autocad_modify` | 按句柄批量删除、移动、修改图层或修改 ACI 颜色 |
-| `autocad_lisp` | 在核心引擎中执行纯 AutoLISP 代码（默认只读，设 `save: true` 可原子保存；超 3 KB 脚本请用 `file` 传入项目内 `.lsp` 文件） |
-| `autocad_command` | 执行语言无关的原生 AutoCAD 命令（如 `_.PURGE _A * _N`、`_.CIRCLE 0,0 10`） |
-| `autocad_undo` | 回滚最近一次（或指定步数）的图纸修改快照 |
-| `autocad_export` | 另存为指定版本 `.dwg` 或导出 `.dxf` 到项目内相对路径 |
-| `autocad_preview` | 回读图纸真实几何并生成 `1024×1024` 暗底矢量 PNG 预览图供目视检查；支持 `open_in_app: true` 在本机 AutoCAD 窗口打开该图纸 |
+| `setup` | 自动探测并初始化本机 AutoCAD 应用路径、Bundle Identifier、默认 DWG 保存格式与公制模板（首次调用任意动作时也会自动执行） |
+| `status` | 检查 CAD 引擎可用性、配置来源、当前选中的项目相对图纸路径、可撤销步数及图纸元数据 |
+| `open` | 选择项目内 `.dwg`/`.dxf`（`path`）；支持 `create_if_missing: true` 从公制模板新建 `.dwg`，可选 `open_in_app: true` 在本机 AutoCAD 窗口打开 |
+| `draw` | 单次原子事务创建图层并批量绘制直线、多段线、矩形、圆、圆弧、点、单行/多行文字、块参照与线性/对齐标注（超 30 个图元请用 `spec_file`） |
+| `entities` | 按图层与类型通配符回读模型空间图元（TSV），支持 `to_file` 全量导出至项目内文件 |
+| `modify` | 按句柄批量删除、移动、修改图层或修改 ACI 颜色 |
+| `lisp` | 执行纯 AutoLISP 代码（默认只读，设 `save: true` 原子保存；超 3 KB 脚本用 `file`） |
+| `command` | 执行语言无关的原生 AutoCAD 命令（如 `_.PURGE _A * _N`） |
+| `undo` | 按写前快照回滚最近 N 步修改 |
+| `export` | 另存为指定版本 `.dwg` 或导出 `.dxf` 到项目内相对路径 |
+| `preview` | 回读真实几何生成 `1024×1024` 暗底矢量 PNG 预览图，支持 `open_in_app: true` 在 AutoCAD 窗口打开 |
 
-## 首次使用
+## 首次自动配置与设置覆盖
 
-1. 安装完整版 AutoCAD for Mac（默认 `/Applications/Autodesk/AutoCAD 2027/AutoCAD 2027.app`，可在插件设置中修改 `AUTOCAD_APP_PATH` / `AUTOCAD_BUNDLE_ID`）。
-2. 在工作台中打开一个本机共享项目文件夹（未打开项目时插件不启动）。
-3. 无需配置任何 macOS 系统隐私权限，安装后即可直接使用。
+- **开箱自动探测**：首次使用插件时，会自动扫描本机完整版 AutoCAD（排除 AutoCAD LT）、从 `Info.plist` 读取真实 `CFBundleIdentifier`、定位公制模板 `acadiso.dwt` 并默认采用 `2018` DWG 格式，结果持久化在本机 `~/.autocad-bridge/config.json` 中（仅本机使用，不向模型暴露）。
+- **设置项覆盖与热重启**：可在插件详情页的 **设置** 中手动指定 `AutoCAD application path`（`AUTOCAD_APP_PATH`）、`AutoCAD bundle identifier`（`AUTOCAD_BUNDLE_ID`）和 `Default DWG save format`（`AUTOCAD_DWG_FORMAT`）。保存后 Cage 会把这些环境变量交给本机插件程序并自动重启插件使其立即生效。
 
-## 限制与注意事项
+## 授权与防泄露安全边界
 
-- **不支持 AutoCAD LT for Mac**：AutoCAD LT for Mac 缺少 AutoLISP 引擎，需使用完整版 AutoCAD。
-- **仅支持纯 AutoLISP**：不支持 ActiveX（`vla-*` / `vlax-*`）函数。
-- **桌面端同步提示**：若同一 `.dwg` 正在 AutoCAD 窗口中处于未保存打开状态，请先保存或关闭后再由插件写入；写入后可用 `autocad_preview(open_in_app=true)` 重新在桌面端打开。
+- **逐次弹窗或始终允许**：作为主机插件（`kind: "host"`），Claude 或扩展页面每次调用 `autocad` 前都会弹窗询问（拒绝 / 允许一次 / 始终允许），可随时在插件详情页「授权与权限」中切换或撤销。
+- **严格项目相对路径沙箱**：仅接受并返回 `${PROJECT_DIR}` 内的相对路径，拒绝绝对路径、`..` 穿越与符号链接。
+- **零联网 + 出口脱敏**：插件本身完全不联网；所有返回给模型的文本与报错均自动过滤宿主机路径、用户名、主机名与系统指纹。
+
+## 限制
+
+- **不支持 AutoCAD LT for Mac**（缺少 AutoLISP 引擎），需使用完整版 AutoCAD。
+- **仅支持纯 AutoLISP**（不支持 `vla-*` / `vlax-*` ActiveX 函数）。
+- 若同一 `.dwg` 正在 AutoCAD 桌面窗口中处于未保存打开状态，请先保存或关闭后再由插件写入。

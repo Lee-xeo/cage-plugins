@@ -1,14 +1,20 @@
 #!/usr/bin/env python3
-"""Stdlib-only MCP server for AutoCAD drafting inside the active project folder.
+"""Stdlib-only single-tool MCP server for AutoCAD drafting inside PROJECT_DIR.
 
-All model-facing paths are strictly constrained to relative paths inside
-PROJECT_DIR, and all model-facing outputs are sanitized to avoid leaking
-local filesystem paths, usernames, hostnames, or OS details.
+Exposes one unified `autocad` tool routed by `action`, with automatic first-use
+local environment discovery (application path, bundle identifier, DWG format,
+and metric template) persisted to ~/.autocad-bridge/config.json and overridden
+by plugin settings environment variables whenever configured.
+
+All model-facing paths are strictly constrained to project-relative paths inside
+PROJECT_DIR, and all model-facing outputs are sanitized against local path,
+username, hostname, and OS fingerprint leaks.
 """
 
 from __future__ import annotations
 
 import base64
+import datetime
 import getpass
 import glob
 import hashlib
@@ -16,6 +22,7 @@ import html
 import json
 import math
 import os
+import plistlib
 import re
 import shutil
 import socket
@@ -32,14 +39,17 @@ SERVER_NAME = "autocad"
 SERVER_VERSION = "0.1.0"
 MAX_TEXT_CHARS = 20000
 MAX_UNDO_SNAPSHOTS = 20
+VALID_DWG_FORMATS = ("2018", "2013", "2010", "2007", "2004", "2000")
 
 PROJECT_DIR_RAW = Path(sys.argv[1]) if len(sys.argv) > 1 and sys.argv[1].strip() else Path.cwd()
 PROJECT_DIR = PROJECT_DIR_RAW.resolve()
 WORK = Path.home() / ".autocad-bridge"
+CONFIG_FILE = WORK / "config.json"
 HISTORY_DIR = WORK / "history"
 
 _LOCK = threading.Lock()
 _ACTIVE_DWG: Path | None = None
+_RESOLVED_CFG: dict[str, Any] | None = None
 
 # Standard AutoCAD Color Index (ACI) palette on dark CAD canvas
 _ACI_HEX: dict[int, str] = {
@@ -72,19 +82,243 @@ _ACI_HEX: dict[int, str] = {
 }
 
 
-def _app_path_setting() -> str:
-    return (os.environ.get("AUTOCAD_APP_PATH") or "/Applications/Autodesk/AutoCAD 2027/AutoCAD 2027.app").strip()
+# ---------------------------------------------------------------------------
+# First-use auto-configuration & env-var override (strictly host-local)
+# ---------------------------------------------------------------------------
 
 
-def _bundle_id() -> str:
-    return (os.environ.get("AUTOCAD_BUNDLE_ID") or "com.autodesk.AutoCAD2027").strip()
+def _engine_in_app(app_path: Path) -> Path:
+    return app_path / "Contents" / "Helpers" / "AcCoreConsole.app" / "Contents" / "MacOS" / "AcCoreConsole"
 
 
-def _dwg_format() -> str:
-    fmt = (os.environ.get("AUTOCAD_DWG_FORMAT") or "2018").strip()
-    if fmt not in ("2018", "2013", "2010", "2007", "2004", "2000"):
-        return "2018"
-    return fmt
+def _read_bundle_id_from_app(app_path: Path) -> str:
+    plist_path = app_path / "Contents" / "Info.plist"
+    if not plist_path.is_file():
+        return ""
+    try:
+        with plist_path.open("rb") as fh:
+            info = plistlib.load(fh)
+        bid = str(info.get("CFBundleIdentifier") or "").strip()
+        return bid
+    except Exception:
+        return ""
+
+
+def _discover_app_bundle() -> Path | None:
+    if sys.platform != "darwin":
+        return None
+    candidates: list[tuple[int, str, Path]] = []
+    for raw in glob.glob("/Applications/Autodesk/AutoCAD */AutoCAD *.app"):
+        if "AutoCAD LT" in raw or "Plot Style" in raw or "Remove " in raw:
+            continue
+        p = Path(raw)
+        if _engine_in_app(p).is_file():
+            ym = re.search(r"(\d{4})", p.name)
+            year = int(ym.group(1)) if ym else 0
+            candidates.append((year, p.name, p))
+    if not candidates:
+        return None
+    candidates.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    return candidates[0][2]
+
+
+def _discover_template_dwt(app_path: str, bundle_id: str) -> Path | None:
+    if sys.platform != "darwin":
+        return None
+    ym = re.search(r"(\d{4})", app_path) or re.search(r"(\d{4})", bundle_id)
+    year = ym.group(1) if ym else ""
+    autodesk_dir = Path.home() / "Library" / "Application Support" / "Autodesk"
+    patterns: list[str] = []
+    if year:
+        patterns.extend(
+            [
+                str(autodesk_dir / f"AutoCAD {year}" / "*" / "local" / "@zh_CN@" / "Template" / "acadiso.dwt"),
+                str(autodesk_dir / f"AutoCAD {year}" / "*" / "local" / "@en@" / "Template" / "acadiso.dwt"),
+                str(autodesk_dir / f"AutoCAD {year}" / "**" / "acadiso.dwt"),
+            ]
+        )
+    patterns.append(str(autodesk_dir / "AutoCAD *" / "**" / "acadiso.dwt"))
+    for pat in patterns:
+        matches = sorted(glob.glob(pat, recursive=True), reverse=True)
+        for item in matches:
+            if "AutoCAD LT" in item:
+                continue
+            p = Path(item)
+            if p.is_file():
+                return p
+    return None
+
+
+def _load_saved_config() -> dict[str, Any]:
+    if not CONFIG_FILE.is_file():
+        return {}
+    try:
+        data = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def _write_saved_config(cfg: dict[str, Any]) -> None:
+    WORK.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=".config-", suffix=".json", dir=str(WORK))
+    os.close(fd)
+    tmp_path = Path(tmp_name)
+    try:
+        tmp_path.write_text(json.dumps(cfg, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        os.chmod(tmp_path, 0o600)
+        os.replace(tmp_path, CONFIG_FILE)
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+
+
+def ensure_configured(*, force_redetect: bool = False) -> dict[str, Any]:
+    """Resolve effective local AutoCAD config, auto-detecting and persisting on first use.
+
+    Precedence:
+      1. Explicit plugin settings env vars (AUTOCAD_APP_PATH, AUTOCAD_BUNDLE_ID, AUTOCAD_DWG_FORMAT)
+      2. Persisted auto-detected config (~/.autocad-bridge/config.json) if still valid on disk
+      3. Fresh local discovery (newest full AutoCAD .app, Info.plist bundle ID, acadiso.dwt, DWG 2018)
+    """
+    global _RESOLVED_CFG
+    if _RESOLVED_CFG is not None and not force_redetect:
+        return _RESOLVED_CFG
+
+    env_app = (os.environ.get("AUTOCAD_APP_PATH") or "").strip()
+    env_bundle = (os.environ.get("AUTOCAD_BUNDLE_ID") or "").strip()
+    env_fmt = (os.environ.get("AUTOCAD_DWG_FORMAT") or "").strip()
+
+    saved = {} if force_redetect else _load_saved_config()
+    changed = force_redetect or not CONFIG_FILE.is_file()
+
+    # 1. Application path
+    app_path = ""
+    app_source = "auto"
+    if env_app:
+        app_path = env_app
+        app_source = "env"
+    else:
+        saved_app = str(saved.get("app_path") or "").strip()
+        if saved_app and _engine_in_app(Path(saved_app)).is_file():
+            app_path = saved_app
+            app_source = "saved"
+        else:
+            found = _discover_app_bundle()
+            if found is not None:
+                app_path = str(found)
+                changed = True
+
+    # 2. Bundle identifier
+    bundle_id = ""
+    bundle_source = "auto"
+    if env_bundle:
+        bundle_id = env_bundle
+        bundle_source = "env"
+    elif app_path:
+        detected_bid = _read_bundle_id_from_app(Path(app_path))
+        if detected_bid:
+            bundle_id = detected_bid
+            if saved.get("bundle_id") != bundle_id:
+                changed = True
+        elif saved.get("bundle_id"):
+            bundle_id = str(saved["bundle_id"]).strip()
+            bundle_source = "saved"
+
+    # 3. Default DWG format
+    if env_fmt in VALID_DWG_FORMATS:
+        dwg_format = env_fmt
+        fmt_source = "env"
+    elif str(saved.get("dwg_format") or "") in VALID_DWG_FORMATS:
+        dwg_format = str(saved["dwg_format"])
+        fmt_source = "saved"
+    else:
+        dwg_format = "2018"
+        fmt_source = "auto"
+        changed = True
+
+    # 4. Metric template
+    template_dwt = ""
+    saved_tpl = str(saved.get("template_dwt") or "").strip()
+    if not force_redetect and saved_tpl and Path(saved_tpl).is_file():
+        template_dwt = saved_tpl
+    else:
+        tpl = _discover_template_dwt(app_path, bundle_id)
+        if tpl is not None:
+            template_dwt = str(tpl)
+            if template_dwt != saved_tpl:
+                changed = True
+
+    engine_path = str(_engine_in_app(Path(app_path))) if app_path and _engine_in_app(Path(app_path)).is_file() else ""
+
+    cfg: dict[str, Any] = {
+        "app_path": app_path,
+        "engine_path": engine_path,
+        "bundle_id": bundle_id,
+        "dwg_format": dwg_format,
+        "template_dwt": template_dwt,
+        "sources": {
+            "app_path": app_source,
+            "bundle_id": bundle_source,
+            "dwg_format": fmt_source,
+        },
+        "updated_at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
+    }
+
+    if changed and sys.platform == "darwin":
+        try:
+            _write_saved_config(
+                {
+                    "app_path": app_path,
+                    "bundle_id": bundle_id,
+                    "dwg_format": dwg_format,
+                    "template_dwt": template_dwt,
+                    "updated_at": cfg["updated_at"],
+                }
+            )
+        except Exception as exc:
+            print(f"[autocad] could not persist local config: {exc}", file=sys.stderr)
+
+    _RESOLVED_CFG = cfg
+    return cfg
+
+
+def _require_engine_binary() -> Path:
+    if sys.platform != "darwin":
+        raise RuntimeError("This tool requires a local AutoCAD installation.")
+    cfg = ensure_configured()
+    eng = Path(cfg["engine_path"]) if cfg.get("engine_path") else None
+    if eng is None or not eng.is_file():
+        cfg = ensure_configured(force_redetect=True)
+        eng = Path(cfg["engine_path"]) if cfg.get("engine_path") else None
+    if eng is None or not eng.is_file():
+        raise FileNotFoundError(
+            "Local AutoCAD command engine not found. Install full AutoCAD or set the application path in plugin settings."
+        )
+    return eng
+
+
+def _require_template_dwt() -> Path:
+    cfg = ensure_configured()
+    tpl = Path(cfg["template_dwt"]) if cfg.get("template_dwt") else None
+    if tpl is None or not tpl.is_file():
+        cfg = ensure_configured(force_redetect=True)
+        tpl = Path(cfg["template_dwt"]) if cfg.get("template_dwt") else None
+    if tpl is None or not tpl.is_file():
+        raise FileNotFoundError("Could not locate the metric acadiso.dwt template. Open an existing .dwg file instead.")
+    return tpl
+
+
+def _open_in_cad_app(path: Path) -> None:
+    if sys.platform != "darwin":
+        raise RuntimeError("Opening drawings interactively requires the local AutoCAD application.")
+    cfg = ensure_configured()
+    app = Path(cfg["app_path"]) if cfg.get("app_path") else None
+    if app is not None and app.is_dir():
+        subprocess.run(["open", "-a", str(app), str(path)], check=True, timeout=30)
+    elif cfg.get("bundle_id"):
+        subprocess.run(["open", "-b", cfg["bundle_id"], str(path)], check=True, timeout=30)
+    else:
+        raise FileNotFoundError("Local AutoCAD application not found. Configure application path in plugin settings.")
 
 
 # ---------------------------------------------------------------------------
@@ -136,9 +370,8 @@ def resolve_project_path(raw: str, *, allow_missing: bool = False) -> tuple[Path
     except ValueError as exc:
         raise ValueError("Path escapes the project folder.") from exc
 
-    if not allow_missing:
-        if not cur.is_file():
-            raise FileNotFoundError(f"File not found in project: {rel_posix}")
+    if not allow_missing and not cur.is_file():
+        raise FileNotFoundError(f"File not found in project: {rel_posix}")
     return cur, rel_posix
 
 
@@ -185,10 +418,8 @@ def _init_sanitizer() -> None:
         norm = raw_p.rstrip("/")
         if len(norm) >= 4:
             lits.append((norm, repl))
-            # Also handle escaped backslashes or /private prefix variants
             if norm.startswith("/private/"):
                 lits.append((norm[len("/private"):], repl))
-    # Replace longest paths first so <project> wins over <home>
     seen: set[str] = set()
     ordered: list[tuple[str, str]] = []
     for src, repl in sorted(lits, key=lambda kv: -len(kv[0])):
@@ -269,8 +500,7 @@ def _sanitize_console_log(raw_log: str) -> str:
         if "/Applications/" in s or "AcCoreConsole" in s:
             continue
         kept.append(s)
-    tail = "\n".join(kept[-20:])
-    return _sanitize_text(tail[-1000:])
+    return _sanitize_text("\n".join(kept[-20:])[-1000:])
 
 
 def _truncate_text(text: str) -> str:
@@ -278,73 +508,6 @@ def _truncate_text(text: str) -> str:
         return text
     suffix = "\n... [output truncated at 20000 characters; use to_file or narrow the query to retrieve full output]"
     return text[: MAX_TEXT_CHARS - len(suffix)] + suffix
-
-
-# ---------------------------------------------------------------------------
-# Engine & template discovery (internal only, never returned verbatim to model)
-# ---------------------------------------------------------------------------
-
-
-def _find_engine_binary() -> Path | None:
-    if sys.platform != "darwin":
-        return None
-    configured = Path(_app_path_setting())
-    candidate = configured / "Contents" / "Helpers" / "AcCoreConsole.app" / "Contents" / "MacOS" / "AcCoreConsole"
-    if candidate.is_file():
-        return candidate
-    matches = sorted(
-        glob.glob("/Applications/Autodesk/AutoCAD */AutoCAD *.app/Contents/Helpers/AcCoreConsole.app/Contents/MacOS/AcCoreConsole"),
-        reverse=True,
-    )
-    for item in matches:
-        if "AutoCAD LT" in item:
-            continue
-        p = Path(item)
-        if p.is_file():
-            return p
-    return None
-
-
-def _require_engine_binary() -> Path:
-    if sys.platform != "darwin":
-        raise RuntimeError("This tool requires a local AutoCAD installation.")
-    eng = _find_engine_binary()
-    if eng is None:
-        raise FileNotFoundError(
-            "Local AutoCAD command engine not found. Install full AutoCAD or check the plugin application path setting."
-        )
-    return eng
-
-
-def _open_in_cad_app(path: Path) -> None:
-    if sys.platform != "darwin":
-        raise RuntimeError("Opening drawings interactively requires the local AutoCAD application.")
-    app = Path(_app_path_setting())
-    if app.is_dir():
-        subprocess.run(["open", "-a", str(app), str(path)], check=True, timeout=30)
-    else:
-        subprocess.run(["open", "-b", _bundle_id(), str(path)], check=True, timeout=30)
-
-
-def _find_template_dwt() -> Path:
-    year_match = re.search(r"(\d{4})", _app_path_setting()) or re.search(r"(\d{4})", _bundle_id())
-    year = year_match.group(1) if year_match else "2027"
-    autodesk_dir = Path.home() / "Library" / "Application Support" / "Autodesk"
-    patterns = [
-        str(autodesk_dir / f"AutoCAD {year}" / "*" / "local" / "@zh_CN@" / "Template" / "acadiso.dwt"),
-        str(autodesk_dir / f"AutoCAD {year}" / "*" / "local" / "@en@" / "Template" / "acadiso.dwt"),
-        str(autodesk_dir / f"AutoCAD {year}" / "**" / "acadiso.dwt"),
-        str(autodesk_dir / "AutoCAD *" / "**" / "acadiso.dwt"),
-    ]
-    for pat in patterns:
-        matches = sorted(glob.glob(pat, recursive=True), reverse=True)
-        for item in matches:
-            if "AutoCAD LT" in item:
-                continue
-            p = Path(item)
-            if p.is_file():
-                return p
-    raise FileNotFoundError("Could not locate the metric acadiso.dwt template. Open an existing .dwg file instead.")
 
 
 # ---------------------------------------------------------------------------
@@ -356,7 +519,7 @@ def _resolve_drawing(drawing_arg: str | None) -> tuple[Path, str]:
     if drawing_arg and str(drawing_arg).strip():
         return resolve_project_path(str(drawing_arg).strip(), allow_missing=False)
     if _ACTIVE_DWG is None:
-        raise RuntimeError("No active drawing selected: call autocad_open first (or pass 'drawing').")
+        raise RuntimeError("No active drawing selected: call autocad(action='open', path='...') first (or pass 'drawing').")
     rel = to_project_rel(_ACTIVE_DWG)
     if not _ACTIVE_DWG.is_file():
         raise FileNotFoundError(f"Active drawing no longer exists in project: {rel}")
@@ -468,8 +631,10 @@ def _run_engine(
     zoom_extents: bool = False,
     timeout: float = 60.0,
 ) -> str:
-    """Execute AutoLISP in the local CAD engine on `drawing`."""
     eng = _require_engine_binary()
+    cfg = ensure_configured()
+    dwg_fmt = cfg.get("dwg_format") or "2018"
+
     WORK.mkdir(parents=True, exist_ok=True)
     run_dir = Path(tempfile.mkdtemp(prefix="run-", dir=str(WORK)))
     t_limit = max(10.0, min(float(timeout), 300.0))
@@ -480,7 +645,6 @@ def _run_engine(
         done_file = run_dir / "done"
         scr_file = run_dir / "run.scr"
 
-        # UTF-8 BOM ensures non-ASCII layer names and text strings load cleanly.
         lsp_file.write_text(_wrap_lisp(lisp_code, out_file, done_file), encoding="utf-8-sig")
 
         scr_lines = [
@@ -499,14 +663,14 @@ def _run_engine(
             if ext == ".dxf":
                 scr_lines.extend(["_.SAVEAS", "DXF", "16", staged_out.as_posix()])
             else:
-                scr_lines.extend(["_.SAVEAS", _dwg_format(), staged_out.as_posix()])
+                scr_lines.extend(["_.SAVEAS", dwg_fmt, staged_out.as_posix()])
         elif export_to is not None:
             ext = export_to.suffix.lower()
             staged_out = run_dir / f"export{ext or '.dwg'}"
             if ext == ".dxf" or (export_format or "").upper() == "DXF":
                 scr_lines.extend(["_.SAVEAS", "DXF", "16", staged_out.as_posix()])
             else:
-                fmt = export_format or _dwg_format()
+                fmt = export_format or dwg_fmt
                 scr_lines.extend(["_.SAVEAS", fmt, staged_out.as_posix()])
 
         scr_lines.extend(["_.QUIT", "_Y", ""])
@@ -556,7 +720,7 @@ def _run_engine(
 
 
 # ---------------------------------------------------------------------------
-# Entity drawing LISP builder for autocad_draw
+# Entity drawing LISP builder
 # ---------------------------------------------------------------------------
 
 
@@ -1001,7 +1165,7 @@ def _render_preview_svg(
 
 
 # ---------------------------------------------------------------------------
-# Tool implementations
+# Action implementations (routed through the single `autocad` tool)
 # ---------------------------------------------------------------------------
 
 
@@ -1041,10 +1205,28 @@ def _query_drawing_info(drawing: Path) -> dict[str, Any]:
     return {"drawing_raw": raw}
 
 
-def tool_status(args: dict[str, Any]) -> dict[str, Any]:
+def act_setup(args: dict[str, Any]) -> dict[str, Any]:
+    force = bool(args.get("redetect", True))
+    with _LOCK:
+        cfg = ensure_configured(force_redetect=force)
+    return _ok_json(
+        {
+            "configured": bool(cfg.get("engine_path")),
+            "available": bool(cfg.get("engine_path")),
+            "template_available": bool(cfg.get("template_dwt")),
+            "dwg_format": cfg.get("dwg_format", "2018"),
+            "config_sources": cfg.get("sources", {}),
+        }
+    )
+
+
+def act_status(args: dict[str, Any]) -> dict[str, Any]:
     include_drawing = bool(args.get("include_drawing", True))
-    drawing_arg = str(args.get("drawing") or "").strip()
-    eng = _find_engine_binary()
+    drawing_arg = str(args.get("drawing") or args.get("path") or "").strip()
+    with _LOCK:
+        cfg = ensure_configured()
+    available = bool(cfg.get("engine_path"))
+
     target: Path | None = None
     target_rel = ""
     if drawing_arg:
@@ -1054,20 +1236,23 @@ def tool_status(args: dict[str, Any]) -> dict[str, Any]:
         target_rel = to_project_rel(target)
 
     result: dict[str, Any] = {
-        "available": eng is not None,
+        "available": available,
+        "template_available": bool(cfg.get("template_dwt")),
+        "dwg_format": cfg.get("dwg_format", "2018"),
+        "config_sources": cfg.get("sources", {}),
         "active_drawing": target_rel,
         "undo_steps_available": len(_list_snapshots(target)) if target else 0,
     }
-    if target is not None and include_drawing and eng is not None:
+    if target is not None and include_drawing and available:
         with _LOCK:
             result.update(_query_drawing_info(target))
     return _ok_json(result)
 
 
-def tool_open(args: dict[str, Any]) -> dict[str, Any]:
+def act_open(args: dict[str, Any]) -> dict[str, Any]:
     global _ACTIVE_DWG
     _require_engine_binary()
-    path_arg = str(args.get("path") or "").strip()
+    path_arg = str(args.get("path") or args.get("drawing") or "").strip()
     create_if_missing = bool(args.get("create_if_missing", False))
     open_in_app = bool(args.get("open_in_app", False))
 
@@ -1079,7 +1264,7 @@ def tool_open(args: dict[str, Any]) -> dict[str, Any]:
                 raise FileNotFoundError(f"Drawing file not found in project: {rel}")
             if target.suffix.lower() != ".dwg":
                 raise ValueError(f"create_if_missing requires a .dwg extension, got {target.name!r}")
-            template = _find_template_dwt()
+            template = _require_template_dwt()
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(template, target)
             created = True
@@ -1100,7 +1285,7 @@ def tool_open(args: dict[str, Any]) -> dict[str, Any]:
     return _ok_json(payload)
 
 
-def tool_draw(args: dict[str, Any]) -> dict[str, Any]:
+def act_draw(args: dict[str, Any]) -> dict[str, Any]:
     drawing, drawing_rel = _resolve_drawing(args.get("drawing"))
     spec_file = args.get("spec_file")
     entities = args.get("entities")
@@ -1209,7 +1394,7 @@ _cnt
     )
 
 
-def tool_entities(args: dict[str, Any]) -> dict[str, Any]:
+def act_entities(args: dict[str, Any]) -> dict[str, Any]:
     drawing, drawing_rel = _resolve_drawing(args.get("drawing"))
     layer = str(args.get("layer") or "*")
     types = str(args.get("types") or "*")
@@ -1270,7 +1455,7 @@ def tool_entities(args: dict[str, Any]) -> dict[str, Any]:
             out_path.unlink(missing_ok=True)
 
 
-def tool_modify(args: dict[str, Any]) -> dict[str, Any]:
+def act_modify(args: dict[str, Any]) -> dict[str, Any]:
     drawing, drawing_rel = _resolve_drawing(args.get("drawing"))
     handles = args.get("handles")
     if not isinstance(handles, list) or not handles:
@@ -1320,7 +1505,7 @@ def tool_modify(args: dict[str, Any]) -> dict[str, Any]:
     )
 
 
-def tool_lisp(args: dict[str, Any]) -> dict[str, Any]:
+def act_lisp(args: dict[str, Any]) -> dict[str, Any]:
     drawing, _ = _resolve_drawing(args.get("drawing"))
     code = args.get("code")
     file_arg = args.get("file")
@@ -1338,7 +1523,7 @@ def tool_lisp(args: dict[str, Any]) -> dict[str, Any]:
     return _ok_text(_truncate_text(res))
 
 
-def tool_command(args: dict[str, Any]) -> dict[str, Any]:
+def act_command(args: dict[str, Any]) -> dict[str, Any]:
     drawing, _ = _resolve_drawing(args.get("drawing"))
     raw_args = args.get("args")
     cmd_str = args.get("command")
@@ -1360,7 +1545,7 @@ def tool_command(args: dict[str, Any]) -> dict[str, Any]:
     return _ok_text(_truncate_text(res))
 
 
-def tool_undo(args: dict[str, Any]) -> dict[str, Any]:
+def act_undo(args: dict[str, Any]) -> dict[str, Any]:
     drawing, drawing_rel = _resolve_drawing(args.get("drawing"))
     steps = int(args.get("steps", 1))
     if steps < 1:
@@ -1386,16 +1571,17 @@ def tool_undo(args: dict[str, Any]) -> dict[str, Any]:
     )
 
 
-def tool_export(args: dict[str, Any]) -> dict[str, Any]:
+def act_export(args: dict[str, Any]) -> dict[str, Any]:
     drawing, drawing_rel = _resolve_drawing(args.get("drawing"))
-    action = str(args.get("action") or "").strip().lower()
     path_arg = str(args.get("path") or "").strip()
     fmt = str(args.get("format") or "").strip()
-    if action not in ("saveas", "export_dxf"):
-        raise ValueError("action must be 'saveas' or 'export_dxf'.")
     out_path, out_rel = resolve_project_path(path_arg, allow_missing=True)
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    export_fmt = "DXF" if action == "export_dxf" else (fmt or _dwg_format())
+    cfg = ensure_configured()
+    if out_path.suffix.lower() == ".dxf" or fmt.upper() == "DXF":
+        export_fmt = "DXF"
+    else:
+        export_fmt = fmt if fmt in VALID_DWG_FORMATS else (cfg.get("dwg_format") or "2018")
     with _LOCK:
         _run_engine(drawing, '"OK"', export_to=out_path, export_format=export_fmt, timeout=120.0)
     return _ok_json(
@@ -1408,12 +1594,12 @@ def tool_export(args: dict[str, Any]) -> dict[str, Any]:
     )
 
 
-def tool_preview(args: dict[str, Any]) -> dict[str, Any]:
+def act_preview(args: dict[str, Any]) -> dict[str, Any]:
     drawing, drawing_rel = _resolve_drawing(args.get("drawing"))
     max_size = int(args.get("max_size", 1600))
     if max_size < 200 or max_size > 4096:
         raise ValueError("max_size must be between 200 and 4096.")
-    out_png_arg = str(args.get("out_png") or "").strip()
+    out_png_arg = str(args.get("out_png") or args.get("path") or "").strip()
     out_png_path: Path | None = None
     out_png_rel = ""
     if out_png_arg:
@@ -1592,300 +1778,80 @@ def tool_preview(args: dict[str, Any]) -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
-# Tool & Prompt schemas (platform-neutral, zero reserved words)
+# Unified single-tool schema & Prompt (platform-neutral, zero reserved words)
 # ---------------------------------------------------------------------------
+
+ACTION_DISPATCH = {
+    "setup": act_setup,
+    "status": act_status,
+    "open": act_open,
+    "draw": act_draw,
+    "entities": act_entities,
+    "modify": act_modify,
+    "lisp": act_lisp,
+    "command": act_command,
+    "undo": act_undo,
+    "export": act_export,
+    "preview": act_preview,
+}
 
 TOOLS: list[dict[str, Any]] = [
     {
-        "name": "autocad_status",
-        "description": "Check AutoCAD engine availability, active project-relative drawing path, undo snapshot count, and optionally query the active drawing's units, extents, entity count, and layers.",
+        "name": "autocad",
+        "description": (
+            "Unified AutoCAD tool for .dwg/.dxf files inside the project folder (relative paths only; auto-detects AutoCAD on first use). "
+            "Actions: setup (detect config), status (engine & drawing info), open (select/create .dwg), "
+            "draw (batch layers & line/polyline/rectangle/circle/arc/point/text/mtext/insert/dim_linear/dim_aligned; use spec_file for >30), "
+            "entities (list/export TSV), modify (erase/move/layer/color by handles), lisp (pure AutoLISP via code/file; no ActiveX), "
+            "command (underscore command/args), undo (roll back snapshots), export (.dwg/.dxf copy), preview (PNG preview & optional open_in_app)."
+        ),
         "inputSchema": {
             "type": "object",
-            "properties": {
-                "drawing": {
-                    "type": "string",
-                    "description": "Optional project-relative .dwg/.dxf path to inspect instead of the active drawing.",
-                },
-                "include_drawing": {
-                    "type": "boolean",
-                    "description": "When true (default) and a drawing is selected, read its metadata.",
-                    "default": True,
-                },
-            },
-        },
-    },
-    {
-        "name": "autocad_open",
-        "description": "Select a project-relative .dwg/.dxf drawing as the active working file (or create a new .dwg from the metric template when create_if_missing is true), verify it, and optionally open it in the AutoCAD application.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "path": {
-                    "type": "string",
-                    "description": "Project-relative path to a .dwg or .dxf file (e.g. 'plan.dwg' or 'drawings/plan.dwg').",
-                },
-                "create_if_missing": {
-                    "type": "boolean",
-                    "description": "When true and a .dwg file does not exist, create it from the metric acadiso.dwt template.",
-                    "default": False,
-                },
-                "open_in_app": {
-                    "type": "boolean",
-                    "description": "Also open the drawing in the AutoCAD application window (default false).",
-                    "default": False,
-                },
-            },
-            "required": ["path"],
-        },
-    },
-    {
-        "name": "autocad_draw",
-        "description": "Create layers and draw entities into the .dwg in one atomic CAD transaction (automatically saving an undo snapshot first). Supports line, polyline, rectangle, circle, arc, point, text, mtext, insert, dim_linear, and dim_aligned. For >30 entities or large inputs, write a JSON spec file in the project folder and pass its relative path via 'spec_file'.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "entities": {
-                    "type": "array",
-                    "description": "Entity objects with 'type', optional 'layer' and 'color' (ACI 1-256), plus type fields: line{start,end}, polyline{points,closed?,bulges?}, rectangle{corner1,corner2}, circle{center,radius}, arc{center,radius,start_angle,end_angle}, point{at}, text{at,text,height?,rotation?,style?}, mtext{at,text,height?,width?}, insert{block,at,scale?,rotation?}, dim_linear{p1,p2,dim_at,rotation?}, dim_aligned{p1,p2,dim_at}.",
-                    "items": {"type": "object"},
-                },
-                "spec_file": {
-                    "type": "string",
-                    "description": "Project-relative path to a JSON spec file ({insunits?, layers?, entities: [...]}). Use this for >30 entities.",
-                },
-                "layers": {
-                    "type": "array",
-                    "description": "Optional layer definitions [{name, color?, linetype?}] created if missing.",
-                    "items": {"type": "object"},
-                },
-                "insunits": {
-                    "type": "integer",
-                    "description": "Optional INSUNITS value to set before drawing (e.g. 4=mm, 5=cm, 6=m).",
-                },
-                "drawing": {
-                    "type": "string",
-                    "description": "Optional project-relative .dwg/.dxf path overriding the active drawing.",
-                },
-                "zoom_extents": {
-                    "type": "boolean",
-                    "description": "Run _.ZOOM _E before saving (default true).",
-                    "default": True,
-                },
-            },
-        },
-    },
-    {
-        "name": "autocad_entities",
-        "description": "Read model-space entities from the .dwg as tab-separated lines (handle, type, layer, coordinates/radius/angles/text). For large drawings, pass a project-relative 'to_file' path to write all matching entities to a TSV file.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "layer": {
-                    "type": "string",
-                    "description": "Layer name or AutoCAD wildcard filter (default '*').",
-                    "default": "*",
-                },
-                "types": {
-                    "type": "string",
-                    "description": "DXF entity type(s) or wildcard filter, e.g. 'LINE,LWPOLYLINE' (default '*').",
-                    "default": "*",
-                },
-                "limit": {
-                    "type": "integer",
-                    "description": "Maximum entities to return inline (default 200; ignored when 'to_file' is set).",
-                    "default": 200,
-                },
-                "to_file": {
-                    "type": "string",
-                    "description": "Optional project-relative TSV file path to export all matching entities.",
-                },
-                "drawing": {
-                    "type": "string",
-                    "description": "Optional project-relative .dwg/.dxf path overriding the active drawing.",
-                },
-            },
-        },
-    },
-    {
-        "name": "autocad_modify",
-        "description": "Bulk-modify model-space entities by handle (from autocad_draw or autocad_entities) in one atomic transaction with an automatic undo snapshot: erase, move by [dx, dy], change layer, or set ACI color (1-256).",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "handles": {
-                    "type": "array",
-                    "items": {"type": "string"},
-                    "description": "Entity handles to modify.",
-                },
-                "erase": {
-                    "type": "boolean",
-                    "description": "When true, delete the specified entities.",
-                    "default": False,
-                },
-                "move": {
-                    "type": "array",
-                    "items": {"type": "number"},
-                    "minItems": 2,
-                    "maxItems": 2,
-                    "description": "Translation vector [dx, dy] in drawing units.",
-                },
-                "layer": {
-                    "type": "string",
-                    "description": "Target layer name.",
-                },
-                "color": {
-                    "type": "integer",
-                    "description": "ACI color index (1-255, or 256 for ByLayer).",
-                },
-                "drawing": {
-                    "type": "string",
-                    "description": "Optional project-relative .dwg/.dxf path overriding the active drawing.",
-                },
-            },
-            "required": ["handles"],
-        },
-    },
-    {
-        "name": "autocad_lisp",
-        "description": "Execute pure AutoLISP against the drawing and return the value of the last expression. ActiveX functions (vla-*/vlax-*) are not supported. Defaults to read-only; set save=true to persist changes atomically. For scripts over ~3 KB, save a .lsp file in the project folder and pass its relative path via 'file'.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "code": {
-                    "type": "string",
-                    "description": "Inline AutoLISP code (keep under ~3 KB; use 'file' for larger scripts).",
-                },
-                "file": {
-                    "type": "string",
-                    "description": "Project-relative path to a .lsp file to execute.",
-                },
-                "save": {
-                    "type": "boolean",
-                    "description": "Persist drawing modifications back to disk with an undo snapshot (default false).",
-                    "default": False,
-                },
-                "drawing": {
-                    "type": "string",
-                    "description": "Optional project-relative .dwg/.dxf path overriding the active drawing.",
-                },
-                "timeout": {
-                    "type": "number",
-                    "description": "Maximum seconds to wait (10..300, default 60).",
-                    "default": 60,
-                },
-            },
-        },
-    },
-    {
-        "name": "autocad_command",
-        "description": "Run a native language-independent AutoCAD command sequence (e.g. '_.PURGE _A * _N' or '_.CIRCLE 0,0 10'). Pass 'args' when tokens contain spaces or empty Enter strings.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "command": {
-                    "type": "string",
-                    "description": "Whitespace-separated command tokens (used when 'args' is omitted).",
-                },
-                "args": {
-                    "type": "array",
-                    "items": {"type": "string"},
-                    "description": "Explicit list of command tokens passed to AutoLISP (command ...). Takes precedence over 'command'.",
-                },
-                "save": {
-                    "type": "boolean",
-                    "description": "Persist changes back to the drawing with an undo snapshot (default true).",
-                    "default": True,
-                },
-                "drawing": {
-                    "type": "string",
-                    "description": "Optional project-relative .dwg/.dxf path overriding the active drawing.",
-                },
-                "timeout": {
-                    "type": "number",
-                    "description": "Maximum seconds to wait (10..300, default 60).",
-                    "default": 60,
-                },
-            },
-        },
-    },
-    {
-        "name": "autocad_undo",
-        "description": "Roll back the drawing by restoring the pre-write snapshot from the last write operation (or N steps back).",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "steps": {
-                    "type": "integer",
-                    "description": "Number of write operations to roll back (default 1).",
-                    "default": 1,
-                },
-                "drawing": {
-                    "type": "string",
-                    "description": "Optional project-relative .dwg/.dxf path overriding the active drawing.",
-                },
-            },
-        },
-    },
-    {
-        "name": "autocad_export",
-        "description": "Save a copy of the drawing to a new project-relative .dwg file (saveas) or export to .dxf (export_dxf) via native AutoCAD _.SAVEAS.",
-        "inputSchema": {
-            "type": "object",
+            "required": ["action"],
             "properties": {
                 "action": {
                     "type": "string",
-                    "enum": ["saveas", "export_dxf"],
-                    "description": "Export operation to perform.",
+                    "enum": ["setup", "status", "open", "draw", "entities", "modify", "lisp", "command", "undo", "export", "preview"],
+                    "description": "Operation to run.",
                 },
-                "path": {
-                    "type": "string",
-                    "description": "Project-relative output file path.",
-                },
-                "format": {
-                    "type": "string",
-                    "description": "Optional DWG version for saveas (e.g. '2018', '2013', '2010').",
-                },
-                "drawing": {
-                    "type": "string",
-                    "description": "Optional project-relative source .dwg/.dxf path overriding the active drawing.",
-                },
-            },
-            "required": ["action", "path"],
-        },
-    },
-    {
-        "name": "autocad_preview",
-        "description": "Render a dark-canvas PNG preview of the drawing's actual geometry read back from the CAD engine for visual inspection. Optionally opens the .dwg in the AutoCAD application when open_in_app is true.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "drawing": {
-                    "type": "string",
-                    "description": "Optional project-relative .dwg/.dxf path overriding the active drawing.",
-                },
-                "max_size": {
-                    "type": "integer",
-                    "description": "Maximum pixel dimension of the returned PNG (200..4096, default 1600).",
-                    "default": 1600,
-                },
-                "out_png": {
-                    "type": "string",
-                    "description": "Optional project-relative path to also save the rendered PNG.",
-                },
-                "open_in_app": {
-                    "type": "boolean",
-                    "description": "When true, also open the drawing in the AutoCAD application for interactive review (default false).",
-                    "default": False,
-                },
+                "drawing": {"type": "string", "description": "Optional relative .dwg/.dxf overriding active drawing."},
+                "path": {"type": "string", "description": "Relative path (open, export, or preview PNG)."},
+                "create_if_missing": {"type": "boolean", "description": "open: create .dwg from acadiso.dwt if missing."},
+                "open_in_app": {"type": "boolean", "description": "open/preview: open drawing in AutoCAD."},
+                "include_drawing": {"type": "boolean", "description": "status: include active drawing metadata (default true)."},
+                "redetect": {"type": "boolean", "description": "setup: force re-detection (default true)."},
+                "layers": {"type": "array", "items": {"type": "object"}, "description": "draw: [{name, color?, linetype?}]."},
+                "entities": {"type": "array", "items": {"type": "object"}, "description": "draw: entity objects (use spec_file for >30)."},
+                "spec_file": {"type": "string", "description": "draw: relative JSON spec file."},
+                "insunits": {"type": "integer", "description": "draw: INSUNITS (4=mm, 5=cm, 6=m)."},
+                "zoom_extents": {"type": "boolean", "description": "draw: zoom extents before save (default true)."},
+                "layer": {"type": "string", "description": "entities filter or modify target layer."},
+                "types": {"type": "string", "description": "entities: DXF type filter (default '*')."},
+                "limit": {"type": "integer", "description": "entities: max inline rows (default 200)."},
+                "to_file": {"type": "string", "description": "entities: relative TSV output path."},
+                "handles": {"type": "array", "items": {"type": "string"}, "description": "modify: entity handles."},
+                "erase": {"type": "boolean", "description": "modify: delete entities."},
+                "move": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2, "description": "modify: [dx, dy]."},
+                "color": {"type": "integer", "description": "modify: ACI color (1-256)."},
+                "code": {"type": "string", "description": "lisp: inline AutoLISP (<=3 KB)."},
+                "file": {"type": "string", "description": "lisp: relative .lsp file."},
+                "command": {"type": "string", "description": "command: whitespace-separated command."},
+                "args": {"type": "array", "items": {"type": "string"}, "description": "command: explicit token list."},
+                "save": {"type": "boolean", "description": "lisp (default false) / command (default true): save changes."},
+                "steps": {"type": "integer", "description": "undo: snapshot steps (default 1)."},
+                "format": {"type": "string", "description": "export: DWG version or 'DXF'."},
+                "out_png": {"type": "string", "description": "preview: relative PNG output path."},
+                "max_size": {"type": "integer", "description": "preview: max pixel size (200..4096)."},
+                "timeout": {"type": "number", "description": "lisp/command timeout seconds (10..300)."},
             },
         },
-    },
+    }
 ]
 
 PROMPTS: list[dict[str, Any]] = [
     {
         "name": "autocad_drafting_guide",
-        "description": "Step-by-step workflow for drafting accurately in AutoCAD.",
+        "description": "Step-by-step workflow for drafting accurately with the unified autocad tool.",
         "arguments": [
             {
                 "name": "request",
@@ -1896,16 +1862,20 @@ PROMPTS: list[dict[str, Any]] = [
     }
 ]
 
-DRAFTING_GUIDE_TEXT = """Follow this measured workflow when drafting in AutoCAD, and reply to the user in the user's language:
+DRAFTING_GUIDE_TEXT = """Follow this measured workflow using the single `autocad` tool, and reply in the user's language:
 
-1. Check status and select drawing: call `autocad_status`. Then call `autocad_open` with a project-relative `.dwg` path (pass `create_if_missing: true` when starting a new drawing). Always use project-relative paths.
-2. Confirm units and dimensions: check `insunits` and list every required dimension from the user's specification. Never invent missing dimensions, tolerances, or coordinates—ask the user to clarify any missing values before drawing.
-3. Plan layers and batch geometry: define clean layers (with colors and linetypes) and draw in batches using `autocad_draw`. Whenever a batch exceeds ~30 entities (or arguments approach ~3 KB), write a JSON spec file in the project folder and pass its relative path via `spec_file`.
-4. Read back and verify geometry: call `autocad_entities` and `autocad_status` to read actual coordinates, radii, layers, and entity counts back from the saved `.dwg` and verify them against the requirements rather than assuming inputs succeeded.
-5. Add annotations and dimensions: place `dim_linear`, `dim_aligned`, `text`, or `mtext` on dedicated annotation layers referencing verified feature coordinates.
-6. Visual check and handoff: call `autocad_preview` to inspect layout, overlaps, text readability, and completeness. When finished, pass `open_in_app: true` (or ask the user) to open the verified `.dwg` in AutoCAD.
-7. Recovery: every write saves an automatic snapshot—call `autocad_undo` to roll back cleanly if a batch looks wrong.
-8. AutoLISP constraints: when using `autocad_lisp`, write pure AutoLISP only (`entmake`, `entget`, `entmod`, `ssget`, `tblsearch`, `getvar`, `setvar`, `command`); ActiveX (`vla-*` / `vlax-*`) functions are not supported. For scripts over ~3 KB, save a `.lsp` file in the project folder and pass its relative path via `file`."""
+1. Status & drawing selection: call `autocad(action="status")` (auto-configures on first use), then `autocad(action="open", path="<relative>.dwg", create_if_missing=true)`. Always use project-relative paths.
+2. Confirm units & dimensions: verify `insunits` and list all required dimensions. Never invent missing dimensions or tolerances—ask the user first.
+3. Plan layers & batch draw: call `autocad(action="draw", layers=[...], entities=[...])`. Entity types:
+   - `line{start,end}`, `polyline{points,closed?,bulges?}`, `rectangle{corner1,corner2}`
+   - `circle{center,radius}`, `arc{center,radius,start_angle,end_angle}`, `point{at}`
+   - `text{at,text,height?,rotation?,style?}`, `mtext{at,text,height?,width?}`, `insert{block,at,scale?,rotation?}`
+   - `dim_linear{p1,p2,dim_at,rotation?}`, `dim_aligned{p1,p2,dim_at}`
+   For >30 entities (or arguments approaching ~3 KB), write a JSON spec file in the project folder and pass `spec_file`.
+4. Read back & verify geometry: call `autocad(action="entities")` and `autocad(action="status")` to verify actual coordinates, radii, layers, and counts from the saved `.dwg`.
+5. Visual check & open: call `autocad(action="preview")` to inspect the rendered PNG. Pass `open_in_app=true` when ready to open the verified `.dwg` in AutoCAD.
+6. Export & recovery: use `autocad(action="export", path="...", format="2018"|"DXF")` to save copies, or `autocad(action="undo", steps=1)` to roll back any write batch.
+7. AutoLISP rules: `autocad(action="lisp")` supports pure AutoLISP only (`entmake`, `entget`, `entmod`, `ssget`, `command`; no `vla-*`/`vlax-*`). For scripts >3 KB, save a `.lsp` file in the project folder and pass `file`."""
 
 
 # ---------------------------------------------------------------------------
@@ -1925,26 +1895,17 @@ def _err_result(message: str) -> dict[str, Any]:
     return {"isError": True, "content": [{"type": "text", "text": _sanitize_text(message)}]}
 
 
-TOOL_DISPATCH = {
-    "autocad_status": tool_status,
-    "autocad_open": tool_open,
-    "autocad_draw": tool_draw,
-    "autocad_entities": tool_entities,
-    "autocad_modify": tool_modify,
-    "autocad_lisp": tool_lisp,
-    "autocad_command": tool_command,
-    "autocad_undo": tool_undo,
-    "autocad_export": tool_export,
-    "autocad_preview": tool_preview,
-}
-
-
 def handle_tool_call(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
-    fn = TOOL_DISPATCH.get(name)
-    if fn is None:
+    if name != "autocad":
         return _err_result(f"Unknown tool: {name}")
+    args = arguments or {}
+    action = str(args.get("action") or "").strip().lower()
+    fn = ACTION_DISPATCH.get(action)
+    if fn is None:
+        valid = ", ".join(ACTION_DISPATCH.keys())
+        return _err_result(f"Unknown or missing action {action!r}; choose one of: {valid}.")
     try:
-        return fn(arguments or {})
+        return fn(args)
     except Exception as exc:
         return _err_result(str(exc) or exc.__class__.__name__)
 
@@ -1957,7 +1918,7 @@ def handle_prompt_get(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
     if req:
         text = f"{text}\n\nUser request:\n{req}"
     return {
-        "description": "Step-by-step workflow for drafting accurately in AutoCAD.",
+        "description": "Step-by-step workflow for drafting accurately with the unified autocad tool.",
         "messages": [
             {
                 "role": "user",

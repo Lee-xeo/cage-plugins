@@ -345,23 +345,21 @@
           {
             "id": "app-path",
             "title": "AutoCAD application path",
-            "description": "Local AutoCAD .app bundle path, e.g. /Applications/Autodesk/AutoCAD 2027/AutoCAD 2027.app.",
+            "description": "Optional override for the local AutoCAD .app path. Leave blank to auto-detect on first use; saving restarts the plugin.",
             "type": "string",
-            "env": "AUTOCAD_APP_PATH",
-            "default": "/Applications/Autodesk/AutoCAD 2027/AutoCAD 2027.app"
+            "env": "AUTOCAD_APP_PATH"
           },
           {
             "id": "bundle-id",
             "title": "AutoCAD bundle identifier",
-            "description": "Bundle identifier used when opening drawings in AutoCAD, e.g. com.autodesk.AutoCAD2027.",
+            "description": "Optional override for the AutoCAD bundle identifier. Leave blank to auto-detect from Info.plist on first use; saving restarts the plugin.",
             "type": "string",
-            "env": "AUTOCAD_BUNDLE_ID",
-            "default": "com.autodesk.AutoCAD2027"
+            "env": "AUTOCAD_BUNDLE_ID"
           },
           {
             "id": "dwg-format",
             "title": "Default DWG save format",
-            "description": "DWG version used when saving drawings.",
+            "description": "DWG version used when saving drawings; saving restarts the plugin.",
             "type": "choice",
             "env": "AUTOCAD_DWG_FORMAT",
             "choices": [
@@ -379,8 +377,8 @@
       "runtime": "python3",
       "icon": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/plugins/autocad/icon.svg",
       "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/autocad-0.1.0.tar.gz",
-      "sha256": "5541e4117963c0d055809663e0d4ba5b22d4f6355808519b2c1e198064db7136",
-      "bytes": 26740
+      "sha256": "8badbc5429b641e47679322b37c6d345f1969ac8c93e1b05e1d76dc2e19bce47",
+      "bytes": 27292
     },
     {
       "name": "blender",

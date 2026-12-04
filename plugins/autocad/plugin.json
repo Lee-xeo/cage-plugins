@@ -36,23 +36,21 @@
       {
         "id": "app-path",
         "title": "AutoCAD application path",
-        "description": "Local AutoCAD .app bundle path, e.g. /Applications/Autodesk/AutoCAD 2027/AutoCAD 2027.app.",
+        "description": "Optional override for the local AutoCAD .app path. Leave blank to auto-detect on first use; saving restarts the plugin.",
         "type": "string",
-        "env": "AUTOCAD_APP_PATH",
-        "default": "/Applications/Autodesk/AutoCAD 2027/AutoCAD 2027.app"
+        "env": "AUTOCAD_APP_PATH"
       },
       {
         "id": "bundle-id",
         "title": "AutoCAD bundle identifier",
-        "description": "Bundle identifier used when opening drawings in AutoCAD, e.g. com.autodesk.AutoCAD2027.",
+        "description": "Optional override for the AutoCAD bundle identifier. Leave blank to auto-detect from Info.plist on first use; saving restarts the plugin.",
         "type": "string",
-        "env": "AUTOCAD_BUNDLE_ID",
-        "default": "com.autodesk.AutoCAD2027"
+        "env": "AUTOCAD_BUNDLE_ID"
       },
       {
         "id": "dwg-format",
         "title": "Default DWG save format",
-        "description": "DWG version used when saving drawings.",
+        "description": "DWG version used when saving drawings; saving restarts the plugin.",
         "type": "choice",
         "env": "AUTOCAD_DWG_FORMAT",
         "choices": [
