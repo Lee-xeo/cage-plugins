@@ -685,8 +685,8 @@
         "url": "https://github.com/ApprenTice-Von/AI-Fanworks/tree/cc5ace4aea5130d3d3ddcc1ebe087e3c7175aadc/ApprenTice/AI-Girls-and-Chibis"
       },
       "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/claude-companion-0.1.0.tar.gz",
-      "sha256": "e16e6578f75560f5c2ce330a61a52587c951923740299f0fc88be8be4ea836fd",
-      "bytes": 2387893
+      "sha256": "1f02f6c4e08afcebc5df66ac92f56ee446aacd07af1e8067ca9094fe5118708c",
+      "bytes": 2382705
     },
     {
       "name": "clock",

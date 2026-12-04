@@ -13,6 +13,7 @@ import sqlite3
 import stat
 import threading
 import unicodedata
+from guest_paths import DESKTOP, OLD_DESKTOP
 
 
 SESSION_ID = re.compile(r"[0-9a-f]{32}")
@@ -21,6 +22,8 @@ TOKEN_KEYS = ("tokens", "inputTokens", "outputTokens", "cacheReadTokens", "cache
 RETAIN = 2000
 DATABASE = "turn-history.sqlite3"
 HOST_ID = re.compile(r"local_" + EVENT_ID.pattern)
+LEGACY_RUNTIME = str(OLD_DESKTOP)
+DEFAULT_RUNTIMES = (str(DESKTOP), LEGACY_RUNTIME)
 
 
 def fingerprint(value):
@@ -31,12 +34,13 @@ def notice_origin(raw):
     if not isinstance(raw, dict) or raw.get("desktop") != "default":
         return None
     stamp, host, cli = (raw.get(k) for k in ("accountMtimeMs", "hostId", "cliId"))
-    if type(stamp) is not int or not 0 < stamp < 2**53:
+    runtime = raw.get("accountRuntime", LEGACY_RUNTIME)
+    if runtime not in DEFAULT_RUNTIMES or type(stamp) is not int or not 0 < stamp < 2**53:
         return None
     if (isinstance(host, str) and HOST_ID.fullmatch(host) and
             isinstance(cli, str) and EVENT_ID.fullmatch(cli)):
-        return stamp, fingerprint(host), fingerprint(cli)
-    return stamp, None, None
+        return runtime, stamp, fingerprint(host), fingerprint(cli)
+    return runtime, stamp, None, None
 
 
 # Read only the three top-level metadata fields. Nested objects and unknown
@@ -309,6 +313,14 @@ def lifetime_usage(state):
         return read_usage_total(db)
 
 
+def prepare_notice_runtime(db):
+    """Upgrade existing notices inside the caller's write transaction. The old bridge used only the legacy desktop."""
+    columns = {row[1] for row in db.execute("PRAGMA table_info(desktop_notices)")}
+    if columns and "account_runtime" not in columns:
+        db.execute("ALTER TABLE desktop_notices ADD COLUMN account_runtime TEXT")
+    return bool(columns)
+
+
 def archive_once(state):
     private_dir(state)
     inbox = state / "inbox"
@@ -332,14 +344,15 @@ def archive_once(state):
         db.execute("CREATE INDEX IF NOT EXISTS turns_by_time ON turns(ended_at DESC, event_id DESC)")
         db.execute("""CREATE TABLE IF NOT EXISTS desktop_notices (
             event_id TEXT PRIMARY KEY, account_stamp INTEGER NOT NULL, host_key TEXT, cli_key TEXT,
-            sounded INTEGER NOT NULL DEFAULT 0)""")
+            sounded INTEGER NOT NULL DEFAULT 0, account_runtime TEXT)""")
+        prepare_notice_runtime(db)
         enable_usage_totals(db)
         for _, sid, event, notice, _ in pending:
             inserted = db.execute("INSERT OR IGNORE INTO turns VALUES(?,?,?,?)", (
                 event["id"], sid, instant(event["at"]).timestamp(),
                 json.dumps(event, separators=(",", ":"), allow_nan=False)))
             if inserted.rowcount and notice:
-                db.execute("INSERT INTO desktop_notices(event_id,account_stamp,host_key,cli_key) VALUES(?,?,?,?)",
+                db.execute("INSERT INTO desktop_notices(event_id,account_runtime,account_stamp,host_key,cli_key) VALUES(?,?,?,?,?)",
                            (event["id"], *notice))
         fold_usage(db)
         db.execute("""DELETE FROM turns WHERE event_id IN (
@@ -359,18 +372,19 @@ def archive_once(state):
     return len(pending)
 
 
-def claim_desktop_notice(state, stamp, since, now, session=None, *, for_sound=False):
+def claim_desktop_notice(state, stamp, since, now, session=None, *, for_sound=False, account_runtime=LEGACY_RUNTIME):
     """Claim the sound or bubble separately for the next current-login completion."""
-    if not stamp or not (state / DATABASE).is_file():
+    if not stamp or account_runtime not in DEFAULT_RUNTIMES or not (state / DATABASE).is_file():
         return None
     with closing(writable_database(state)) as db, db:
         db.execute("BEGIN IMMEDIATE")
-        if not db.execute("SELECT 1 FROM sqlite_master WHERE name='desktop_notices'").fetchone():
+        if not prepare_notice_runtime(db):
             return None
         query = """SELECT t.event_id,t.session_id,t.data,n.host_key,n.cli_key
             FROM turns t JOIN desktop_notices n USING(event_id)
-            WHERE n.account_stamp=? AND n.sounded=? AND t.ended_at>=? AND t.ended_at<=?"""
-        args = [stamp, 0 if for_sound else 1, since, now]
+            WHERE n.account_stamp=? AND COALESCE(n.account_runtime,?)=?
+              AND n.sounded=? AND t.ended_at>=? AND t.ended_at<=?"""
+        args = [stamp, LEGACY_RUNTIME, account_runtime, 0 if for_sound else 1, since, now]
         if session:
             query += " AND t.session_id=?"
             args.append(session)
@@ -399,29 +413,6 @@ def read_database(state):
         db.execute("BEGIN")
         exists = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='turns'").fetchone()
         yield db if exists else None
-
-
-def read_recent(db, limit, session=None):
-    if db is None:
-        return []
-    where, parameters = (" WHERE session_id = ?", (session, limit)) if session else ("", (limit,))
-    rows = db.execute("SELECT session_id,data FROM turns" + where +
-                      " ORDER BY ended_at DESC,event_id DESC LIMIT ?", parameters)
-    result = []
-    for sid, data in rows:
-        event = public_event(json.loads(data))
-        if event and isinstance(sid, str) and SESSION_ID.fullmatch(sid):
-            result.append({"sessionId": sid, "event": event})
-    return result
-
-
-def recent_turns(state, limit=12, session=None):
-    if type(limit) is not int or not 1 <= limit <= 100:
-        raise ValueError("记录条数须为 1 至 100 的整数。")
-    if session is not None and (not isinstance(session, str) or not SESSION_ID.fullmatch(session)):
-        raise ValueError("会话编号无效。")
-    with read_database(state) as db:
-        return read_recent(db, limit, session)
 
 
 class TurnRecorder:

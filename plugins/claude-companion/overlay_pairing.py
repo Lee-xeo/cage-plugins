@@ -1,7 +1,7 @@
 """Identify the Claude Desktop window that can display the companion."""
 from Xlib import X, Xatom, error
 
-CLAUDE_CLASSES = {"com.anthropic.claude", "claude-desktop"}
+CLAUDE_CLASSES = {"com.anthropic.claude", "claude-desktop", "claude"}
 
 
 def foreground_client(connection, root, active_atom):

@@ -2,7 +2,7 @@
 
 function touchAudio(character, canPlay) {
   const clips = ["press", "release"].map(name => {
-    const clip = new Audio("./audio/" + name + ".wav");
+    const clip = new Audio("../audio/" + name + ".wav");
     clip.preload = "auto";
     clip.volume = 0.35;
     return clip;

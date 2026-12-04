@@ -71,7 +71,7 @@ function createPetPortrait(image, canvas) {
     if (ready) paint(now);
     stop();
     face = name;
-    image.src = "./art/" + name + ".png";
+    image.src = "../art/" + name + ".png";
     if (!ready) return;
     if (immediate || motion.matches) { drawPose(name); return; }
     // A new expression may interrupt a blink or another transition. Freeze
@@ -94,7 +94,7 @@ function createPetPortrait(image, canvas) {
       const asset = new Image();
       asset.onload = resolve;
       asset.onerror = reject;
-      asset.src = "./art/" + name + ".png";
+      asset.src = "../art/" + name + ".png";
       poses[name] = asset;
     }));
     Promise.all(loads).then(() => {

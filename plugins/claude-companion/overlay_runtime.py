@@ -10,18 +10,29 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
+
+from guest_paths import desktop_runtime
 
 
 BASE = Path(__file__).resolve().parent
 STATE = Path.home() / ".local/state/cage-xiaoke"
-# Cage's default Claude Desktop has its own display, separate from the browser.
-RUNTIME = Path("/run/cage-desktop")
+
+
+def save_json(path, value):
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as file:
+            temporary = Path(file.name)
+            json.dump(value, file)
+        os.replace(temporary, path)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
 
 
 def save_visibility(enabled):
-    with tempfile.NamedTemporaryFile(mode="w", dir=STATE, delete=False) as handle:
-        json.dump(enabled, handle)
-    os.replace(handle.name, STATE / "overlay-enabled.json")
+    save_json(STATE / "overlay-enabled.json", enabled)
 
 
 class OverlayRuntime:
@@ -29,6 +40,7 @@ class OverlayRuntime:
         STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.preference = STATE / "overlay-enabled.json"
         self.changed = threading.Event()
+        self.retry = threading.Event()
         self.stopping = False
         self.phase = "starting"
         self.thread = threading.Thread(target=self.watch, daemon=True)
@@ -42,6 +54,8 @@ class OverlayRuntime:
 
     def set_enabled(self, enabled):
         save_visibility(enabled)
+        if enabled:
+            self.retry.set()
         self.changed.set()
 
     def status(self):
@@ -49,6 +63,9 @@ class OverlayRuntime:
 
     def watch(self):
         child = None
+        active_runtime = None
+        started = 0
+        failures = 0
         try:
             with (STATE / "overlay.lock").open("a") as lock:
                 while not self.stopping:
@@ -61,26 +78,45 @@ class OverlayRuntime:
                         self.changed.clear()
                 while not self.stopping:
                     delay = 1
+                    runtime = desktop_runtime()
+                    ready = runtime is not None and (runtime / "vnc.sock").is_socket()
                     if child and child.poll() is not None:
                         # A completed process must not overwrite a newer Show request.
                         child = None
-                        delay = 3
-                    if not self.desired():
+                        failures = failures + 1 if time.monotonic() - started < 5 else 0
+                    if self.retry.is_set():
+                        failures = 0
+                        self.retry.clear()
+                    enabled = self.desired()
+                    if not enabled or not ready or runtime != active_runtime:
                         if child:
                             self.stop_child(child)
                             child = None
+                        failures = 0
+                    active_runtime = runtime
+                    if not enabled:
                         self.phase = "hidden"
-                    elif not (RUNTIME / "vnc.sock").is_socket():
+                    elif not ready:
                         self.phase = "waiting-desktop"
+                    elif failures >= 3:
+                        # Explicit Show or a new desktop session starts a fresh attempt.
+                        self.phase = "error"
                     elif child is None:
-                        environment = dict(os.environ, DISPLAY=":78", XAUTHORITY=str(RUNTIME / "Xauthority"),
-                                           XDG_RUNTIME_DIR=str(RUNTIME), PULSE_SERVER="unix:/run/cage-audio/native",
+                        environment = dict(os.environ, DISPLAY=":78", XAUTHORITY=str(runtime / "Xauthority"),
+                                           XDG_RUNTIME_DIR=str(runtime),
                                            PYTHONDONTWRITEBYTECODE="1", PYTHONUNBUFFERED="1")
                         # Inherit stderr so Cage's normal plugin log receives diagnostics.
-                        child = subprocess.Popen(
-                            [sys.executable, "-B", str(BASE / "overlay_runtime.py"), str(os.getpid())],
-                            env=environment, cwd=BASE, stdin=subprocess.DEVNULL, stdout=sys.stderr)
-                        self.phase = "starting"
+                        try:
+                            child = subprocess.Popen(
+                                [sys.executable, "-B", str(BASE / "overlay_runtime.py"), str(os.getpid())],
+                                env=environment, cwd=BASE, stdin=subprocess.DEVNULL, stdout=sys.stderr)
+                            started = time.monotonic()
+                            self.phase = "starting"
+                        except OSError as error:
+                            failures += 1
+                            self.phase = "error"
+                            print(f"Could not launch Cage portrait: {error}", file=sys.stderr, flush=True)
+                        delay = 2 if failures else 1
                     else:
                         self.phase = "running"
                     self.changed.wait(delay)

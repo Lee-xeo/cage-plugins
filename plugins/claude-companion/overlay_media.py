@@ -11,6 +11,7 @@ import threading
 import time
 
 from PIL import Image
+from guest_paths import audio_server_args
 
 
 def _smooth(value):
@@ -117,8 +118,8 @@ def _pcm(kind):
 def _play(kind):
     try:
         subprocess.run(
-            ["pacat", "--playback", "--raw", "--server=unix:/run/cage-audio/native",
-             "--device=cage_output", "--format=s16le", "--channels=1", "--rate=24000",
+            ["pacat", "--playback", "--raw", *audio_server_args(),
+             "--format=s16le", "--channels=1", "--rate=24000",
              "--client-name=Cage Xiaoke", "--stream-name=Xiaoke"],
             input=_pcm(kind), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2,
             check=False,
@@ -145,7 +146,7 @@ class TouchSounds:
             # Match the web preview's 0.35 linear gain on Pulse's cubic scale.
             volume = round(65536 * 0.35 ** (1 / 3))
             player = subprocess.Popen(
-                ["paplay", "--server=unix:/run/cage-audio/native", "--device=cage_output",
+                ["paplay", *audio_server_args(),
                  "--latency-msec=20", "--client-name=Cage Xiaoke", "--stream-name=Xiaoke " + kind,
                  "--volume=" + str(volume), str(path)],
                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

@@ -2,7 +2,6 @@
 
 import argparse
 import json
-import os
 from pathlib import Path
 import random
 import re
@@ -10,7 +9,6 @@ import select
 import signal
 import sqlite3
 import sys
-import tempfile
 import time
 
 from PIL import Image, ImageDraw, ImageFont
@@ -18,9 +16,9 @@ from Xlib import X, display, error
 from Xlib.ext import composite, shape
 
 from overlay_media import Portrait, chime
-from desktop_quota import DesktopQuota, _identity_mtime
+from desktop_quota import DesktopQuota, identity_generation
 from overlay_pairing import foreground_client
-from overlay_runtime import save_visibility
+from overlay_runtime import save_json, save_visibility
 from turn_records import claim_desktop_notice, event_api_usd, lifetime_usage
 import server
 
@@ -127,9 +125,7 @@ def read_preferences(path):
 def save_preferences(path, value):
     try:
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as file:
-            json.dump(value, file)
-        os.replace(file.name, path)
+        save_json(path, value)
     except OSError:
         log("preferences-unavailable")
 
@@ -162,7 +158,7 @@ class Companion:
         self.portrait = Portrait(HERE / "view" / "art", self.face_width)
         self.measure()
         self.notice_since = time.time()
-        self.notice_stamp = _identity_mtime()
+        self.notice_generation = identity_generation()
         self.session_filter = args.session
         self.muted = pref.get("muted") is True
         pos = pref.get("position")
@@ -432,28 +428,30 @@ class Companion:
     def poll(self, now):
         self.next_poll = now + 0.7
         wall = time.time()
-        stamp = _identity_mtime()
-        if stamp != self.notice_stamp:
-            self.notice_stamp = stamp
+        generation = identity_generation()
+        if generation != self.notice_generation:
+            self.notice_generation = generation
             if self.page == "event":
                 self.close_page(immediate=True)
                 self.portrait.set_face("idle", now)
                 self.reset_face = 0
         # The journal keeps other completions waiting while the user reads a
         # bubble or visits another app. Reopening the plugin starts a new epoch.
-        if not stamp:
+        if not generation:
             return
+        runtime, stamp = generation
         try:
             audible = claim_desktop_notice(server.STATE_DIR, stamp, self.notice_since, wall,
-                                          self.session_filter, for_sound=True)
-            if audible and audible["event"] and not self.muted and _identity_mtime() == stamp:
+                                          self.session_filter, for_sound=True, account_runtime=runtime)
+            if audible and audible["event"] and not self.muted and identity_generation() == generation:
                 chime(audible["event"]["kind"])
             if not self.visible or self.page:
                 return
-            row = claim_desktop_notice(server.STATE_DIR, stamp, self.notice_since, wall, self.session_filter)
+            row = claim_desktop_notice(server.STATE_DIR, stamp, self.notice_since, wall, self.session_filter,
+                                       account_runtime=runtime)
         except (OSError, ValueError, sqlite3.Error):
             return
-        if not row or not row["event"] or _identity_mtime() != stamp:
+        if not row or not row["event"] or identity_generation() != generation:
             return
         event = row["event"]
         success = event["kind"] == "success"
@@ -559,7 +557,8 @@ class Companion:
             tag = self.ring_label.font_variant(size=31)
             value = self.ring_value
             room = 138 if len(rows) == 2 else 174
-            while any(tag.getlength(label) + 5 + value.getlength(number) > room for label, number, _ in rows):
+            while value.size > 1 and any(tag.getlength(label) + 5 + value.getlength(number) > room
+                                         for label, number, _ in rows):
                 value = value.font_variant(size=value.size - 1)
             for (label, number, pct), y in zip(rows, (87, 129) if len(rows) == 2 else (108,)):
                 tag_width = tag.getlength(label)

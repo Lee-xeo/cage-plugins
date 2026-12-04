@@ -11,13 +11,10 @@ import subprocess
 import tempfile
 import threading
 import time
+from guest_paths import OLD_DESKTOP, account_helper, account_profiles, desktop_runtime
 from turn_records import instant, private_dir
 
 
-SCOPE = "/run/cage-desktop/account-scope"
-IDENTITY = "/run/cage-desktop/account.json"
-PROFILES = Path.home() / ".local/share/cage/claude-accounts"
-HELPER = "/usr/local/bin/cage-claude-account"
 METER = Path.home() / ".local/state/cage-xiaoke/default-account-meter.json"
 INTERVAL = 60
 
@@ -37,7 +34,10 @@ def _read_runtime(path, limit):
 def _scope():
     # Read only the official ephemeral desktop identity summary, never login
     # storage. Match Cage's subject() calculation, without returning the email.
-    data = _read_runtime(SCOPE, 1024)
+    runtime = desktop_runtime()
+    if runtime is None:
+        return None
+    data = _read_runtime(runtime / "account-scope", 1024)
     binding = None
     try:
         fields = data.splitlines()[0].split()
@@ -47,7 +47,9 @@ def _scope():
                 binding = code, subject
     except (IndexError, UnicodeError):
         pass
-    data = _read_runtime(IDENTITY, 16384)
+    data = _read_runtime(runtime / "account.json", 16384)
+    if desktop_runtime() != runtime:
+        return None
     if not data:
         return binding
     try:
@@ -69,7 +71,7 @@ def _scope():
 
 def _invoke(*arguments):
     try:
-        proc = subprocess.run([HELPER, *arguments], stdin=subprocess.DEVNULL,
+        proc = subprocess.run([account_helper(), *arguments], stdin=subprocess.DEVNULL,
                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                               timeout=17 if arguments[0] == "usage" else 4)
         if proc.returncode == 0 and len(proc.stdout) <= 131072:
@@ -85,20 +87,29 @@ def _iso(seconds):
     return datetime.fromtimestamp(seconds, timezone.utc).isoformat().replace("+00:00", "Z")
 
 
-def _identity_mtime():
+def identity_generation():
+    """Identify a login generation without exposing the account's identity."""
+    runtime = desktop_runtime()
+    if runtime is None:
+        return None
     try:
-        info = os.stat(IDENTITY, follow_symlinks=False)
-        if stat.S_ISREG(info.st_mode) and info.st_size:
-            return info.st_mtime_ns // 1_000_000
+        info = os.stat(runtime / "account.json", follow_symlinks=False)
+        if stat.S_ISREG(info.st_mode) and info.st_size and desktop_runtime() == runtime:
+            return str(runtime), info.st_mtime_ns // 1_000_000
     except OSError:
         pass
     return None
 
 
-def _publish_meter(scope, before, summary):
+def _identity_mtime():
+    generation = identity_generation()
+    return generation[1] if generation else None
+
+
+def _publish_meter(runtime, scope, before, summary):
     if before is None or summary is None:
         return
-    snapshot = {"accountMtimeMs": before, "subject": scope[1],
+    snapshot = {"accountRuntime": str(runtime), "accountMtimeMs": before, "subject": scope[1],
                 "fiveHour": summary["fiveHour"], "sevenDay": summary["sevenDay"]}
     tmp = None
     try:
@@ -106,7 +117,7 @@ def _publish_meter(scope, before, summary):
         with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=METER.parent, delete=False) as file:
             tmp = Path(file.name)
             json.dump(snapshot, file, separators=(",", ":"))
-        if _scope() == scope and before == _identity_mtime():
+        if _scope() == scope and before == _identity_mtime() and desktop_runtime() == runtime:
             os.replace(tmp, METER)
     except OSError:
         pass
@@ -120,14 +131,15 @@ def _publish_meter(scope, before, summary):
 
 def read_cached_account_quota():
     """Return display fields from the active account's meter without starting a refresh."""
-    scope, stamp = _scope(), _identity_mtime()
-    if scope is None or stamp is None:
+    runtime, scope, stamp = desktop_runtime(), _scope(), _identity_mtime()
+    if runtime is None or scope is None or stamp is None:
         return None
     try:
         snapshot = json.loads(_read_runtime(METER, 8192))
     except (ValueError, RecursionError):
         return None
     if (not isinstance(snapshot, dict) or snapshot.get("subject") != scope[1]
+            or snapshot.get("accountRuntime", str(OLD_DESKTOP)) != str(runtime)
             or snapshot.get("accountMtimeMs") != stamp):
         return None
     # Reuse the native meter's percentage, timestamp and reset validation.
@@ -144,7 +156,7 @@ def read_cached_account_quota():
             continue
         raw[field] = {"used_percentage": 100 - remaining, "observed_at": int(observed.timestamp()),
                       "resets_at": int(reset.timestamp()) if reset else 0}
-    if _identity_mtime() != stamp or _scope() != scope:
+    if _identity_mtime() != stamp or _scope() != scope or desktop_runtime() != runtime:
         return None
     return _summary(raw, scope[1])
 
@@ -188,6 +200,7 @@ class DesktopQuota:
             r"default|[0-9a-f]{24}", profile_hint) else None
         self._lock = threading.Lock()
         self._scope = None
+        self._runtime = None
         self._generation = 0
         self._worker = False
         self._want_live = False
@@ -200,15 +213,16 @@ class DesktopQuota:
 
     def _update(self, request_live):
         with self._lock:
-            scope = _scope()
-            if scope != self._scope:
+            runtime, scope = desktop_runtime(), _scope()
+            if scope != self._scope or runtime != self._runtime:
                 self._scope = scope
+                self._runtime = runtime
                 self._generation += 1
                 self._raw = self._live_since = None
                 self._verified_code = None
                 self._worker = self._want_live = self._mismatch = False
                 self._next_live = self._next_cache = 0
-            if scope is None:
+            if runtime is None or scope is None:
                 return None
             now = time.monotonic()
             if request_live and now >= self._next_live:
@@ -217,7 +231,7 @@ class DesktopQuota:
             if not self._worker and (self._want_live or now >= self._next_cache):
                 self._worker = True
                 self._next_cache = now + INTERVAL
-                threading.Thread(target=self._load, args=(scope, self._generation, self._verified_code),
+                threading.Thread(target=self._load, args=(runtime, scope, self._generation, self._verified_code),
                                  daemon=True).start()
             return _summary(self._raw, scope[1], self._live_since)
 
@@ -227,14 +241,14 @@ class DesktopQuota:
     def refresh(self):
         return self._update(True)
 
-    def _load(self, scope, generation, previously_verified):
+    def _load(self, runtime, scope, generation, previously_verified):
         code, subject = scope
         before = _identity_mtime()
         if code is None:
             # 'quotas' returns summaries for the requested profiles. Directory
             # names alone never establish which account the Desktop is using.
             try:
-                names = sorted(p.name for p in PROFILES.iterdir() if re.fullmatch(r"[a-f0-9]{24}", p.name))
+                names = sorted(p.name for p in account_profiles().iterdir() if re.fullmatch(r"[a-f0-9]{24}", p.name))
             except OSError:
                 names = []
             caches = _invoke("quotas", "default", *names)
@@ -246,7 +260,7 @@ class DesktopQuota:
         else:
             cached = _invoke("quotas", code).get(code)
         with self._lock:
-            if generation != self._generation or scope != _scope():
+            if generation != self._generation or scope != _scope() or desktop_runtime() != runtime:
                 if generation == self._generation:
                     self._worker = False
                 return
@@ -254,7 +268,7 @@ class DesktopQuota:
             if not self._mismatch and summary:
                 self._raw = cached
                 self._verified_code = code
-                _publish_meter(scope, before, summary)
+                _publish_meter(runtime, scope, before, summary)
             if not self._want_live or not code:
                 self._want_live = False
                 self._worker = False
@@ -267,14 +281,14 @@ class DesktopQuota:
             if generation != self._generation:
                 return
             self._worker = False
-            if scope != _scope():
+            if scope != _scope() or desktop_runtime() != runtime:
                 return
             status = reading.get("usage_status")
             if status in ("identity_changed", "not_applicable"):
                 self._mismatch = True
                 self._raw = self._live_since = None
                 self._verified_code = None
-                _publish_meter(scope, before, {"fiveHour": None, "sevenDay": None})
+                _publish_meter(runtime, scope, before, {"fiveHour": None, "sevenDay": None})
                 return
             quota = reading.get("quota")
             summary = _summary(quota, subject)
@@ -283,4 +297,4 @@ class DesktopQuota:
                 self._raw = quota
                 self._verified_code = code
                 self._live_since = started if status in ("reported", "partial") else None
-                _publish_meter(scope, before, summary)
+                _publish_meter(runtime, scope, before, summary)

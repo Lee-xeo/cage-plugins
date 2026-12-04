@@ -20,23 +20,50 @@ function quota(windows, kind) {
   }
 }
 
-// Cage rewrites its filtered Desktop identity summary on a login change.
-// Read only file metadata. A default Desktop notice carries the timestamp in
-// the private notification queue for login matching; public snapshots omit it.
+const DEFAULT_RUNTIME = '/run/desktop-session'
+const LEGACY_RUNTIME = '/run/cage-desktop'
+
+async function defaultRuntime($, requested) {
+  const current = await $.fs.stat(DEFAULT_RUNTIME, { resolve: true }).catch(error => {
+    if (/\bENOENT\b/.test(String(error))) return null
+    throw error
+  })
+  if (current && !current.isLink) {
+    // Two real directories can coexist. A still-running legacy process must
+    // not attribute an old login to the new default Desktop.
+    return current.kind === 'dir' && requested !== LEGACY_RUNTIME ? DEFAULT_RUNTIME : null
+  }
+  if (current && (current.kind !== 'dir' || current.realPath !== LEGACY_RUNTIME)) return null
+  if (!current && requested === DEFAULT_RUNTIME) return null
+  // During a live upgrade Cage may point the neutral name at the old service.
+  const legacy = await $.fs.stat(LEGACY_RUNTIME)
+  return legacy?.kind === 'dir' && !legacy.isLink ? LEGACY_RUNTIME : null
+}
+
+function defaultAccount(stamp) {
+  const parts = stamp?.match(/^(\/run\/(?:desktop-session|cage-desktop))\/([1-9]\d*)$/)
+  if (!parts) return null
+  const mtime = Number(parts[2])
+  return Number.isSafeInteger(mtime) ? { runtime: parts[1], mtime } : null
+}
+
+// Bind readings to the runtime as well as the login timestamp. Only metadata
+// from Cage's identity summary is needed; snapshots omit these private fields.
 async function accountStamp($) {
   let runtime = await $.env.get('XDG_RUNTIME_DIR')
-  if (!/^\/run\/(?:cage-desktop|desktop-[A-Za-z0-9_-]+)$/.test(runtime || '')) {
+  if (runtime === DEFAULT_RUNTIME || runtime === LEGACY_RUNTIME) {
+    runtime = await defaultRuntime($, runtime)
+  } else if (!/^\/run\/desktop-[A-Za-z0-9_-]+$/.test(runtime || '')) {
+    if (runtime && !/^\/run\/user\/\d+$/.test(runtime)) return null
+    const home = await $.env.get('HOME')
+    if (typeof home !== 'string' || home.replace(/\/+$/, '') + '/.local/state/cage-xiaoke' !== bridgeDirectory(home)) return null
     const display = await $.env.get('DISPLAY')
     if (!/^:78(?:\.0)?$/.test(display || '')) {
-      // Some Desktop launchers suppress both display environment variables.
-      // Only an attached Desktop with Cage's default (unwrapped) HOME can
-      // use the default guest Desktop's private, per-login timestamp.
       if (display || !(await $.session.surfaces()).includes('desktop')) return null
-      const home = await $.env.get('HOME')
-      if (typeof home !== 'string' || home.replace(/\/+$/, '') + '/.local/state/cage-xiaoke' !== bridgeDirectory(home)) return null
     }
-    runtime = '/run/cage-desktop'
+    runtime = await defaultRuntime($)
   }
+  if (!runtime) return null
   const info = await $.fs.stat(runtime + '/account.json').catch(() => null)
   return info && info.kind === 'file' && !info.isLink && info.size > 0 && Number.isFinite(info.mtimeMs)
     ? runtime + '/' + Math.floor(info.mtimeMs) : null
@@ -59,10 +86,12 @@ async function startMeasurement($, state) {
   for (const key of ['fiveHour', 'sevenDay']) {
     if (!start[key]?.resetsAt || Date.parse(start[key].resetsAt) <= now) start[key] = null
   }
-  if ((start.fiveHour && start.sevenDay) || !start.account?.startsWith('/run/cage-desktop/')) return start
+  const account = defaultAccount(start.account)
+  if ((start.fiveHour && start.sevenDay) || !account) return start
   try {
     const file = JSON.parse(await $.fs.read(state.directory + '/default-account-meter.json'))
-    if (Number.isSafeInteger(file.accountMtimeMs) && start.account === '/run/cage-desktop/' + file.accountMtimeMs
+    const meterRuntime = file.accountRuntime === undefined ? LEGACY_RUNTIME : file.accountRuntime
+    if (file.accountMtimeMs === account.mtime && meterRuntime === account.runtime
         && start.account === await accountStamp($)) {
       if (!start.fiveHour) start.fiveHour = cachedBaseline(file.fiveHour, now)
       if (!start.sevenDay) start.sevenDay = cachedBaseline(file.sevenDay, now)
@@ -153,7 +182,8 @@ function turnUsage(usage, start, end, endedAt) {
 
 // A Desktop-created SDK process can start before its renderer attaches.
 async function desktopOrigin($, state, account) {
-  if (!account?.startsWith('/run/cage-desktop/') || state.launchAccount !== account) return null
+  const login = defaultAccount(account)
+  if (!login || state.launchAccount !== account) return null
   if (state.launchSurface && state.launchSurface !== 'desktop') return null
   const home = (await $.env.get('HOME'))?.replace(/\/+$/, '')
   const display = await $.env.get('DISPLAY')
@@ -167,9 +197,7 @@ async function desktopOrigin($, state, account) {
   const hostId = /^local_[0-9a-f-]{36}$/i.test(host || '') ? host : null
   if (state.launchSurface !== 'desktop' && surfaces[0] !== 'desktop'
       && !(entry === 'claude-desktop' && hostId && display)) return null
-  const stamp = Number(account.slice('/run/cage-desktop/'.length))
-  if (!Number.isSafeInteger(stamp) || stamp <= 0) return null
-  return { desktop: 'default', accountMtimeMs: stamp, hostId, cliId: state.nativeId }
+  return { desktop: 'default', accountRuntime: login.runtime, accountMtimeMs: login.mtime, hostId, cliId: state.nativeId }
 }
 
 async function current($, sessions) {
