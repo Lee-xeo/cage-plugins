@@ -67,11 +67,16 @@ class QuotaCacheFallbackTest(unittest.TestCase):
         path.chmod(0o600)
         return path
 
-    def refresh(self, helper=None):
-        meter = quota.DesktopQuota()
+    def refresh(self, helper=None, *, meter=None, cache_only=False):
+        meter = meter or quota.DesktopQuota()
         mock_helper = patch.object(quota, "_invoke", side_effect=helper) if helper else nullcontext()
         with mock_helper:
-            meter.refresh()
+            if cache_only:
+                meter._next_cache = 0
+                meter.peek()
+            else:
+                meter._next_live = 0
+                meter.refresh()
             deadline = time.monotonic() + 3
             while meter._worker and time.monotonic() < deadline:
                 time.sleep(0.005)
@@ -163,6 +168,83 @@ class QuotaCacheFallbackTest(unittest.TestCase):
                     self.assertIsNone(report({}, "unavailable"))
                     self.assertEqual(bool(copied.call_count), misplaced)
                 dependency.unlink()
+
+    def check_partial_with_retained_window(self, fresh_window):
+        # Cage 0.2.5 returns the merged quota file even when the live query
+        # only reported one window. Both percentages may legitimately be zero.
+        windows = {"five_hour": "fiveHour", "seven_day": "sevenDay"}
+        old = {"identity": self.subject, "observed_at": self.now - 30}
+        for key in windows:
+            old[key] = {"used_percentage": 0, "resets_at": self.now + 600,
+                        "observed_at": self.now - 30}
+        merged = {**old, "observed_at": self.now,
+                  fresh_window: {**old[fresh_window], "observed_at": self.now}}
+        current = {"usage_status": "partial", "usage_checked_at": self.now, "quota": merged}
+        cached = old
+
+        def helper(command, *args):
+            nonlocal cached
+            if command == "quotas":
+                return {"default": dict(cached)}
+            cached = current["quota"]
+            return dict(current)
+
+        def assert_one(reading):
+            self.assertIsNotNone(reading)
+            for key, field in windows.items():
+                if key == fresh_window:
+                    self.assertEqual(reading[field]["remainingPercent"], 100)
+                else:
+                    self.assertIsNone(reading[field])
+
+        with patch.object(quota.time, "time", return_value=self.now):
+            meter = quota.DesktopQuota()
+            assert_one(self.refresh(helper, meter=meter))
+            assert_one(quota.read_cached_account_quota())
+            assert_one(self.refresh(helper, meter=meter, cache_only=True))
+            restarted = quota.DesktopQuota()
+            assert_one(self.refresh(helper, meter=restarted, cache_only=True))
+            assert_one(quota.read_cached_account_quota())
+        with patch.object(quota.time, "time", return_value=self.now + 1):
+            both = {key: {**old[key], "observed_at": self.now + 1} for key in windows}
+            current = {"usage_status": "reported", "usage_checked_at": self.now + 1,
+                       "quota": {**merged, **both, "observed_at": self.now + 1}}
+            reading = self.refresh(helper, meter=restarted)
+            self.assertEqual([reading[field]["remainingPercent"] for field in windows.values()], [100, 100])
+
+    def test_weekly_only_partial_drops_a_retained_five_hour_window(self):
+        self.check_partial_with_retained_window("seven_day")
+
+    def test_five_hour_only_partial_drops_a_retained_weekly_window(self):
+        self.check_partial_with_retained_window("five_hour")
+
+    def test_same_second_partial_does_not_guess_a_window(self):
+        # Both cache entries can predate the query but have the same whole
+        # second and values as the returned entries. Neither is identifiable.
+        row = {"used_percentage": 0, "resets_at": self.now + 600, "observed_at": self.now}
+        raw = {"identity": self.subject, "observed_at": self.now,
+               "five_hour": dict(row), "seven_day": dict(row)}
+
+        def helper(command, *args):
+            if command == "quotas":
+                return {"default": raw}
+            return {"usage_status": "partial", "usage_checked_at": self.now, "quota": raw}
+
+        with patch.object(quota.time, "time", return_value=self.now):
+            meter = quota.DesktopQuota()
+            self.assertIsNone(self.refresh(helper, meter=meter))
+            self.assertIsNone(quota.read_cached_account_quota())
+            self.assertIsNone(self.refresh(helper, meter=meter, cache_only=True))
+            self.assertIsNone(self.refresh(helper, cache_only=True))
+            # A different login at the same time can legitimately have both.
+            email = "other@example.invalid"
+            subject = hashlib.sha256((email + "\n").encode()).hexdigest()
+            (self.scope_file.parent / "account.json").write_text(json.dumps({"logged_in": True, "email": email}))
+            self.scope_file.write_text("v1 active default " + subject)
+            raw = {**raw, "identity": subject}
+            switched = self.refresh(helper, meter=meter, cache_only=True)
+            self.assertEqual(switched["fiveHour"]["remainingPercent"], 100)
+            self.assertEqual(switched["sevenDay"]["remainingPercent"], 100)
 
     def test_only_current_namespace_and_regular_private_cache_are_used(self):
         previous = self.write_cache(self.raw, self.root / ".local/share/cage/claude-accounts/default/quota.json")

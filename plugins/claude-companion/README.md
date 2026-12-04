@@ -36,7 +36,7 @@ claude plugin update cage-xiaoke-bridge@cage-xiaoke-local --scope user
 
 - 最低支持 Cage 0.2.4。插件跟随默认 Debian X11 桌面，使用 Python Xlib、Pillow 和 PulseAudio。在 0.2.5 上优先使用新版桌面和账号助手。升级过程中，若新版目录仍指向运行中的旧桌面，挂件会继续跟随该桌面。音效使用 PulseAudio 选定的输出。已在 Windows x64 上的 Cage 0.2.4 和 0.2.5 默认桌面确认挂件可见。[Cage 0.2.5 桌面启动脚本](https://github.com/Lee-xeo/Claude-Cage/blob/v0.2.5/internal/cage/claude-desktop-session.sh) · [升级清理脚本](https://github.com/Lee-xeo/Claude-Cage/blob/v0.2.5/internal/cage/guest-legacy-cleanup.sh)
 - 侧栏设置页通过两个仅供插件界面调用的 MCP 工具读取状态、显示或隐藏挂件。设置页跟随工作台的语言和主题，提供简体中文、繁体中文和英文回退。原生角色菜单、气泡和对白使用简体中文。下载插件源码后，可打开其中的 `view/.preview/index.html` 离线体验表情和台词。
-- 单击角色通过 Cage 的账号助手刷新当前默认桌面的额度。助手报告五小时已用 0% 时，挂件显示五小时 100%。重置时间只在助手返回时展示。已过期的窗口等下次查询再显示，只有周额度时显示单圈。系统仅提供缓存或两个窗口的采集时间不同时，气泡标明较早的采集时间。五小时与本周额度由使用同一账号的设备和会话共享。
+- 单击角色通过 Cage 的账号助手刷新当前默认桌面的额度。显示哪些窗口取决于该账号的实际读数。五小时已用 0% 时显示 100%，只有周额度时只画周环。助手可能在部分更新时一并返回旧窗口，小克会核对各窗口的采集时间。无法分辨本次更新了哪项时，等待下一次读数。重置时间由助手提供，过期窗口会自动隐藏。使用缓存时，气泡显示采集时间。五小时与本周额度由使用同一账号的设备和会话共享。
 - 部分 Cage 0.2.5 客机把账号助手和它导入的 `client_runtime.py` 放在不同目录。遇到该依赖缺失错误时，小克把这两个由系统管理员拥有的原文件临时放在同一私有目录，再运行 Cage 自己的查询。查询失败时只采用当前账号目录中身份匹配、仍有效的额度缓存。[Cage 账号助手源码](https://github.com/Lee-xeo/Claude-Cage/blob/v0.2.5/internal/cage/claude-account.py)
 - Token 合计包含普通输入、输出、缓存写入和缓存读取。「累计用量」从本机仍可恢复的回合记录起算，以后每有新回合就继续累计。明细最多保留 2,000 个主回合，累计值单独保存。金额优先采用会话账本的 API 等价金额差值。缺少差值时，只对已登记单价的型号按标准全球按需 Token 价格估算。区域、加速模式和工具附加费由实际账单确定。[Anthropic API 定价](https://platform.claude.com/docs/en/about-claude/pricing)
 - 清单声明环境内插件 `guest` 及三项权限。`files` 用于读写客体内的额度摘要、回合统计、偏好和会话桥安装源。`commands` 用于启动挂件、播放声音和调用 Cage 账号工具。挂件通过 X11 窗口属性定位 Claude 窗口。`network` 对应 Cage 账号工具刷新当前账号额度的请求。[Cage 插件规范](https://github.com/Lee-xeo/Claude-Cage/blob/v0.2.5/docs/plugins.md)

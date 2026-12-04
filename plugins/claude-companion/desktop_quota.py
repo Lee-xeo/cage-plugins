@@ -20,6 +20,7 @@ from turn_records import instant, private_dir
 METER = Path.home() / ".local/state/cage-xiaoke/default-account-meter.json"
 INTERVAL = 60
 PROFILE_ID = re.compile(r"default|[0-9a-f]{24}")
+WINDOWS = (("five_hour", "fiveHour", 5 * 3600), ("seven_day", "sevenDay", 7 * 86400))
 
 
 def _read_runtime(path, limit):
@@ -193,11 +194,12 @@ def _identity_mtime():
     return generation[1] if generation else None
 
 
-def _publish_meter(runtime, scope, before, summary):
-    if before is None or summary is None:
+def _publish_meter(runtime, scope, before, summary, excluded_through=None):
+    if before is None:
         return
     snapshot = {"accountRuntime": str(runtime), "accountMtimeMs": before, "subject": scope[1],
-                "fiveHour": summary["fiveHour"], "sevenDay": summary["sevenDay"]}
+                "excludedThrough": excluded_through or {},
+                "fiveHour": summary and summary["fiveHour"], "sevenDay": summary and summary["sevenDay"]}
     tmp = None
     try:
         private_dir(METER.parent)
@@ -216,22 +218,27 @@ def _publish_meter(runtime, scope, before, summary):
                 pass
 
 
+def _meter_snapshot(runtime, scope, stamp):
+    try:
+        snapshot = json.loads(_read_runtime(METER, 8192))
+    except (ValueError, RecursionError):
+        return {}
+    if (not isinstance(snapshot, dict) or snapshot.get("subject") != scope[1]
+            or snapshot.get("accountRuntime", str(OLD_DESKTOP)) != str(runtime)
+            or snapshot.get("accountMtimeMs") != stamp):
+        return {}
+    return snapshot
+
+
 def read_cached_account_quota():
     """Return display fields from the active account's meter without starting a refresh."""
     runtime, scope, stamp = desktop_runtime(), _scope(), _identity_mtime()
     if runtime is None or scope is None or stamp is None:
         return None
-    try:
-        snapshot = json.loads(_read_runtime(METER, 8192))
-    except (ValueError, RecursionError):
-        return None
-    if (not isinstance(snapshot, dict) or snapshot.get("subject") != scope[1]
-            or snapshot.get("accountRuntime", str(OLD_DESKTOP)) != str(runtime)
-            or snapshot.get("accountMtimeMs") != stamp):
-        return None
+    snapshot = _meter_snapshot(runtime, scope, stamp)
     # Reuse the native meter's percentage, timestamp and reset validation.
     raw = {"identity": scope[1]}
-    for field, key in (("five_hour", "fiveHour"), ("seven_day", "sevenDay")):
+    for field, key, _ in WINDOWS:
         meter = snapshot.get(key)
         if not isinstance(meter, dict):
             continue
@@ -254,7 +261,7 @@ def _summary(raw, subject, live_since=None):
     now = time.time()
     result = {"fiveHour": None, "sevenDay": None}
     timestamps = []
-    for field, name, duration in (("five_hour", "fiveHour", 5 * 3600), ("seven_day", "sevenDay", 7 * 86400)):
+    for field, name, duration in WINDOWS:
         meter = raw.get(field)
         if not isinstance(meter, dict):
             continue
@@ -280,6 +287,34 @@ def _summary(raw, subject, live_since=None):
     return result
 
 
+def _eligible_quota(raw, excluded_through):
+    if not isinstance(raw, dict) or not excluded_through:
+        return raw
+    result = raw.copy()
+    for field, cutoff in excluded_through.items():
+        meter = raw.get(field)
+        if isinstance(meter, dict):
+            seen = meter.get("observed_at", raw.get("observed_at"))
+            if type(seen) is not int or seen <= cutoff:
+                result.pop(field)
+    return result
+
+
+def _partial_exclusions(raw, summary, started, checked):
+    # Cage reports the count of fresh windows, but returns its merged quota
+    # cache. An unchanged opposite window can still be valid for hours.
+    candidates = []
+    for field, name, _ in WINDOWS:
+        if summary and summary[name]:
+            seen = raw[field].get("observed_at", raw.get("observed_at"))
+            if started <= seen <= checked:
+                candidates.append(field)
+    # If two observations share the query interval, its single live window
+    # is ambiguous. Wait for new evidence instead of choosing a plan or ring.
+    return {field: checked for field, _, _ in WINDOWS
+            if len(candidates) != 1 or field != candidates[0]}
+
+
 class DesktopQuota:
     """peek() returns safe display fields; refresh() queues a throttled official check."""
 
@@ -288,6 +323,8 @@ class DesktopQuota:
         self._lock = threading.Lock()
         self._scope = None
         self._runtime = None
+        self._stamp = None
+        self._excluded_through = None
         self._generation = 0
         self._worker = False
         self._want_live = False
@@ -300,10 +337,12 @@ class DesktopQuota:
 
     def _update(self, request_live):
         with self._lock:
-            runtime, scope = desktop_runtime(), _scope()
-            if scope != self._scope or runtime != self._runtime:
+            runtime, scope, stamp = desktop_runtime(), _scope(), _identity_mtime()
+            if scope != self._scope or runtime != self._runtime or stamp != self._stamp:
                 self._scope = scope
                 self._runtime = runtime
+                self._stamp = stamp
+                self._excluded_through = None
                 self._generation += 1
                 self._raw = self._live_since = None
                 self._verified_code = None
@@ -318,7 +357,7 @@ class DesktopQuota:
             if not self._worker and (self._want_live or now >= self._next_cache):
                 self._worker = True
                 self._next_cache = now + INTERVAL
-                threading.Thread(target=self._load, args=(runtime, scope, self._generation, self._verified_code),
+                threading.Thread(target=self._load, args=(runtime, scope, stamp, self._generation, self._verified_code),
                                  daemon=True).start()
             return _summary(self._raw, scope[1], self._live_since)
 
@@ -328,9 +367,8 @@ class DesktopQuota:
     def refresh(self):
         return self._update(True)
 
-    def _load(self, runtime, scope, generation, previously_verified):
+    def _load(self, runtime, scope, before, generation, previously_verified):
         code, subject = scope
-        before = _identity_mtime()
         caches = _account_quotas(code, subject)
         if code is None:
             # 'quotas' returns summaries for the requested profiles. Directory
@@ -346,12 +384,18 @@ class DesktopQuota:
                 if generation == self._generation:
                     self._worker = False
                 return
+            if self._excluded_through is None:
+                saved = _meter_snapshot(runtime, scope, before).get("excludedThrough")
+                self._excluded_through = {field: saved[field] for field, _, _ in WINDOWS
+                                          if isinstance(saved, dict) and type(saved.get(field)) is int
+                                          and 0 < saved[field] <= time.time()}
+            cached = _eligible_quota(cached, self._excluded_through)
             summary = _summary(cached, subject)
             if not self._mismatch and summary:
                 self._raw = cached
                 self._live_since = None
                 self._verified_code = code
-                _publish_meter(runtime, scope, before, summary)
+                _publish_meter(runtime, scope, before, summary, self._excluded_through)
             if not self._want_live:
                 self._worker = False
                 return
@@ -375,17 +419,28 @@ class DesktopQuota:
             if scope != _scope() or desktop_runtime() != runtime or _identity_mtime() != before:
                 return
             status = reading.get("usage_status")
+            checked = reading.get("usage_checked_at")
+            if type(checked) is not int or not started <= checked <= time.time():
+                checked = int(time.time())
             if status in ("identity_changed", "not_applicable"):
                 self._mismatch = True
                 self._raw = self._live_since = None
                 self._verified_code = None
-                _publish_meter(runtime, scope, before, {"fiveHour": None, "sevenDay": None})
+                self._excluded_through = {field: checked for field, _, _ in WINDOWS}
+                _publish_meter(runtime, scope, before, None, self._excluded_through)
                 return
             quota = reading.get("quota")
+            if not isinstance(quota, dict) or quota.get("identity") != subject:
+                return
+            if status == "partial":
+                self._excluded_through = _partial_exclusions(quota, _summary(quota, subject), started, checked)
+            elif status == "reported":
+                self._excluded_through = {}
+            quota = _eligible_quota(quota, self._excluded_through)
             summary = _summary(quota, subject)
-            if status in ("reported", "partial", "cached") and summary:
+            if status == "partial" or (status in ("reported", "cached") and summary):
                 self._mismatch = False
                 self._raw = quota
                 self._verified_code = code
                 self._live_since = started if status in ("reported", "partial") else None
-                _publish_meter(runtime, scope, before, summary)
+                _publish_meter(runtime, scope, before, summary, self._excluded_through)
