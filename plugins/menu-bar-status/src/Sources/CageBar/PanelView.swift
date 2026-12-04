@@ -15,10 +15,9 @@ struct PanelView: View {
             }
         }
         .frame(width: 340)
-        // An opaque backing like a system menu's. The panel window's own
-        // material lets whatever is behind it tint the whole panel, which
-        // turns muddy over a dark window.
-        .background(Color(nsColor: .windowBackgroundColor))
+        // The material system menus are made of. The panel window's own
+        // material is far more see-through, and turns muddy over a dark window.
+        .background(MenuMaterial())
         .onAppear { store.panelOpened() }
     }
 
@@ -341,23 +340,25 @@ private struct SessionRow: View {
         Button(action: action) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Circle()
-                    .fill(Self.color(state))
+                    .fill(hovering.wrappedValue ? Color.white : Self.color(state))
                     .frame(width: 6, height: 6)
                     .alignmentGuide(.firstTextBaseline) { $0[.bottom] + 3 }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(session.displayTitle)
                         .font(.system(size: 12.5))
+                        .foregroundStyle(hovering.wrappedValue ? Color.white : Color.primary)
                         .lineLimit(1)
                     Text(subtitle)
                         .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(hovering.wrappedValue ? Color.white.opacity(0.85) : Color.secondary)
                         .lineLimit(1)
                 }
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 6)
-            .background(hovering.wrappedValue ? Color.primary.opacity(0.08) : .clear, in: RoundedRectangle(cornerRadius: 6))
+            // Highlighted the way a system menu highlights the item under the pointer.
+            .background(hovering.wrappedValue ? Color.accentColor : .clear, in: RoundedRectangle(cornerRadius: 7))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -407,5 +408,47 @@ private struct SessionRow: View {
         if let accountName { parts.append(accountName) }
         if let date = session.updatedDate { parts.append(ago(date, now: now)) }
         return parts.joined(separator: " · ")
+    }
+}
+
+// MARK: - Background
+
+/// The frosted material of a system menu, blurring what is behind the panel.
+private struct MenuMaterial: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = WindowFittingEffectView()
+        view.material = .menu
+        view.blendingMode = .behindWindow
+        view.state = .active
+        return view
+    }
+
+    func updateNSView(_ view: NSVisualEffectView, context: Context) {}
+}
+
+/// Keeps the panel window as tall as its content. The window grows with the
+/// content by itself but never shrinks back, so a shorter list (say, a state
+/// group going away) would float inside a too-tall window: off its rounded
+/// edges, square-cornered, and away from the menu bar. This view backs the
+/// whole content, so its height is the height the window should have.
+private final class WindowFittingEffectView: NSVisualEffectView {
+    override func layout() {
+        super.layout()
+        fitWindow()
+    }
+
+    private func fitWindow() {
+        guard let window, let content = window.contentView else { return }
+        guard abs(content.bounds.height - bounds.height) > 0.5 else { return }
+        // After this layout pass: resizing the window during it is not allowed.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let window = self.window, let content = window.contentView else { return }
+            let surplus = content.bounds.height - self.bounds.height
+            guard abs(surplus) > 0.5, self.bounds.height > 1 else { return }
+            var frame = window.frame
+            frame.origin.y += surplus // the top edge stays under the menu bar
+            frame.size.height -= surplus
+            window.setFrame(frame, display: true)
+        }
     }
 }
