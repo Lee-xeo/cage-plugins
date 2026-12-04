@@ -118,7 +118,7 @@ def answer(message):
         return {
             "protocolVersion": params.get("protocolVersion", "2024-11-05"),
             "capabilities": {"tools": {}},
-            "serverInfo": {"name": "menu-bar-status", "version": "0.1.0"},
+            "serverInfo": {"name": "menu-bar-status", "version": "0.1.1"},
         }
     if method == "tools/list":
         return {"tools": TOOLS}

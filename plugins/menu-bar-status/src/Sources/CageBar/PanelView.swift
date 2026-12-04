@@ -108,8 +108,19 @@ struct PanelView: View {
                 .padding(.bottom, 12)
             }
             Divider()
-            sectionTitle(L("会话", "Sessions") + "  \(store.sessions.count)")
-            sessionList(now: now)
+            FoldHeader(
+                title: L("会话", "Sessions") + "  \(store.sessions.count)",
+                collapsed: store.isCollapsed("sessions"),
+                action: { store.toggleCollapsed("sessions") }
+            )
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 14)
+            .padding(.top, 10)
+            .padding(.bottom, 6)
+            if !store.isCollapsed("sessions") {
+                sessionList(now: now)
+            }
         }
     }
 
@@ -120,29 +131,37 @@ struct PanelView: View {
         } else {
             // Already sorted by state, so each state's sessions are adjacent.
             let groups = Dictionary(grouping: store.sessions) { $0.state.rank }
+            let shown = store.sessions.filter { !store.isCollapsed("group.\($0.state.rank)") }.count
             let rows = VStack(alignment: .leading, spacing: 0) {
                 ForEach(groups.keys.sorted(), id: \.self) { rank in
                     let items = groups[rank] ?? []
-                    Text(SessionRow.groupTitle(items[0].state) + "  \(items.count)")
-                        .font(.system(size: 10.5, weight: .medium))
-                        .foregroundStyle(SessionRow.color(items[0].state))
-                        .padding(.horizontal, 8)
-                        .padding(.top, 4)
-                        .padding(.bottom, 1)
-                    ForEach(items) { item in
-                        SessionRow(
-                            session: item.session,
-                            state: item.state,
-                            accountName: store.accounts.count > 1 ? store.accountName(for: item.session) : nil,
-                            now: now,
-                            action: store.openCage
-                        )
+                    let key = "group.\(rank)"
+                    FoldHeader(
+                        title: SessionRow.groupTitle(items[0].state) + "  \(items.count)",
+                        collapsed: store.isCollapsed(key),
+                        action: { store.toggleCollapsed(key) }
+                    )
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(SessionRow.color(items[0].state))
+                    .padding(.horizontal, 8)
+                    .padding(.top, 4)
+                    .padding(.bottom, 2)
+                    if !store.isCollapsed(key) {
+                        ForEach(items) { item in
+                            SessionRow(
+                                session: item.session,
+                                state: item.state,
+                                accountName: store.accounts.count > 1 ? store.accountName(for: item.session) : nil,
+                                now: now,
+                                action: store.openCage
+                            )
+                        }
                     }
                 }
             }
             .padding(.horizontal, 6)
             .padding(.bottom, 6)
-            if store.sessions.count > 6 {
+            if shown > 6 {
                 ScrollView { rows }.frame(height: 300)
             } else {
                 rows
@@ -320,6 +339,30 @@ private struct QuotaRow: View {
         case ..<90: return .orange
         default: return .red
         }
+    }
+}
+
+// MARK: - Fold header
+
+/// A heading that folds what is under it; the whole line is the click target.
+private struct FoldHeader: View {
+    let title: String
+    let collapsed: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Image(systemName: collapsed ? "chevron.right" : "chevron.down")
+                    .font(.system(size: 8, weight: .semibold))
+                    .frame(width: 9)
+                Text(title)
+                Spacer(minLength: 0)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(collapsed ? L("展开", "Expand") : L("折叠", "Collapse"))
     }
 }
 

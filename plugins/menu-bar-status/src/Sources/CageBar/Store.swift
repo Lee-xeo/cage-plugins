@@ -20,6 +20,9 @@ final class Store: ObservableObject {
     @Published private(set) var isCheckingQuota = false
     @Published var launchAtLogin = SMAppService.mainApp.status == .enabled
     @Published var launchAtLoginError: String?
+    /// The parts of the session list the user has folded away, kept between
+    /// launches: "sessions" for the whole list, "group.<rank>" for one state.
+    @Published private(set) var collapsed = Set(UserDefaults.standard.stringArray(forKey: "collapsed") ?? [])
 
     /// Sessions change often and quota rarely, so quota is read on every
     /// twelfth pass (once a minute) and whenever the panel is opened. Five
@@ -190,6 +193,15 @@ final class Store: ObservableObject {
     func accountName(for session: CLISession) -> String? {
         if let match = accounts.first(where: { $0.id == session.accountId }) { return match.displayName }
         return session.accountLabel
+    }
+
+    // MARK: - Folding
+
+    func isCollapsed(_ key: String) -> Bool { collapsed.contains(key) }
+
+    func toggleCollapsed(_ key: String) {
+        if collapsed.contains(key) { collapsed.remove(key) } else { collapsed.insert(key) }
+        UserDefaults.standard.set(collapsed.sorted(), forKey: "collapsed")
     }
 
     // MARK: - Actions

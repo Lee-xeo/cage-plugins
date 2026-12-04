@@ -1,8 +1,8 @@
 # Menu Bar Status
 
-**English** — Adds an icon to the macOS menu bar. Clicking it opens a panel with each Claude account's five-hour and seven-day quota (percentage used, time until reset, plan, sign-in state) and the open sessions in three groups: needs you (Claude has stopped for an answer or an approval, with the reason), working, and idle. An orange dot appears on the icon while a session needs you. Clicking a session brings the main window forward. The panel follows the system language, Chinese or English. macOS 13 or later, Apple silicon and Intel. Python standard library for the tools, plus a small Swift menu bar app whose source is included.
+**English** — Adds an icon to the macOS menu bar. Clicking it opens a panel with each Claude account's five-hour and seven-day quota (percentage used, time until reset, plan, sign-in state) and the open sessions in three groups: needs you (Claude has stopped for an answer or an approval, with the reason), working, and idle. An orange dot appears on the icon while a session needs you. The session list and each state group fold when their heading is clicked, and stay that way. Clicking a session brings the main window forward. The panel follows the system language, Chinese or English. macOS 13 or later, Apple silicon and Intel. Python standard library for the tools, plus a small Swift menu bar app whose source is included.
 
-**中文**：在 macOS 顶部菜单栏加一个图标。点开是一个面板，显示每个 Claude 账号的 5 小时和 7 天额度（已用百分比、距重置时间、套餐、登录状态），以及打开的会话，按状态分为三组：需要你操作（Claude 停下来等你回答或批准，并注明原因）、运行中、空闲。有会话在等你操作时，图标右上角出现橙点。点击会话会把主窗口带到前台。面板语言跟随系统，中文或英文。需要 macOS 13 或更高版本，支持 Apple 芯片和 Intel。
+**中文**：在 macOS 顶部菜单栏加一个图标。点开是一个面板，显示每个 Claude 账号的 5 小时和 7 天额度（已用百分比、距重置时间、套餐、登录状态），以及打开的会话，按状态分为三组：需要你操作（Claude 停下来等你回答或批准，并注明原因）、运行中、空闲。有会话在等你操作时，图标右上角出现橙点。整个会话列表和每个状态分组都可以点标题折叠，折叠状态会记住。点击会话会把主窗口带到前台。面板语言跟随系统，中文或英文。需要 macOS 13 或更高版本，支持 Apple 芯片和 Intel。
 
 ## 工具
 
