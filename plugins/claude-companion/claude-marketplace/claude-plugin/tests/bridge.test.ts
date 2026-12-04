@@ -238,7 +238,7 @@ test('separates response tokens, account window changes, and the session cost le
   expect(snapshots).toHaveLength(0)
   const first = queue[0].event
   expect(first.usage).toEqual({ tokens: 1019, inputTokens: 2, outputTokens: 4,
-    cacheReadTokens: 1003, cacheWriteTokens: 10, sessionCostDeltaUsd: 0.125, referenceApiUsd: null,
+    cacheReadTokens: 1003, cacheWriteTokens: 10, sessionCostDeltaUsd: 0.125,
     quotaBaselineAgeSeconds: { fiveHour: null, sevenDay: null },
     quotaReadings: { fiveHour: { beforeRemainingPercent: 76.5, afterRemainingPercent: 75.9, baselineSource: 'session' },
       sevenDay: { beforeRemainingPercent: 50, afterRemainingPercent: 50, baselineSource: 'session' } },
@@ -270,14 +270,14 @@ test('separates response tokens, account window changes, and the session cost le
   usd = null
   await $.turn.complete({ ...finish, turnId: 'no-start-or-response', reason: 'error' })
   expect(queue[4].event.usage).toEqual({ tokens: null, inputTokens: null, outputTokens: null,
-    cacheReadTokens: null, cacheWriteTokens: null, sessionCostDeltaUsd: null, referenceApiUsd: null,
+    cacheReadTokens: null, cacheWriteTokens: null, sessionCostDeltaUsd: null,
     quotaBaselineAgeSeconds: { fiveHour: null, sevenDay: null },
     quotaReadings: { fiveHour: null, sevenDay: null },
     quotaDelta: { fiveHour: null, sevenDay: null } })
   expect(JSON.stringify(queue).includes('private')).toBe(false)
 })
 
-test('the first request uses a fresh matching meter and its actual API model prices', async ($, on) => {
+test('the first request uses its matching meter and the reported session ledger', async ($, on) => {
   mock.env(on, { HOME: '/home/guest', XDG_RUNTIME_DIR: '/run/user/1000', DISPLAY: ':78' })
   const now = 1800000000000
   mock.clock(on, { now })
@@ -287,7 +287,7 @@ test('the first request uses a fresh matching meter and its actual API model pri
   let lateFiveUsed = 58
   let stampVisible = true
   let meterRuntime: string | undefined = currentRuntime
-  let ledger = 2
+  let ledger: number | null = 2
   const reset = '2030-03-01T00:00:00.000Z'
   const events: any[] = []
   on('session.id', () => ({ value: 'private-session-key' }))
@@ -298,7 +298,7 @@ test('the first request uses a fresh matching meter and its actual API model pri
       fiveHour: { remainingPercent: earlyFiveHour, observedAt: new Date(now - meterAge).toISOString(), resetsAt: reset },
       sevenDay: { remainingPercent: 34, observedAt: new Date(now - meterAge).toISOString(), resetsAt: reset } }) }
   })
-  on('session.usage', () => ({ value: { context: { window: 100 }, cost: { usd: ledger },
+  on('session.usage', () => ({ value: { context: { window: 100 }, ...(ledger === null ? {} : { cost: { usd: ledger } }),
     rateLimits: available ? [{ kind: 'five_hour', percentUsed: lateFiveUsed, resetsAt: reset },
       { kind: 'seven_day', percentUsed: 66, resetsAt: reset }] : [] } }))
   on('fs.write', (_, e) => {
@@ -327,15 +327,14 @@ test('the first request uses a fresh matching meter and its actual API model pri
   expect(events[0].usage.quotaDelta).toEqual({ fiveHour: 1, sevenDay: 0 })
   expect(events[0].usage.quotaBaselineAgeSeconds).toEqual({ fiveHour: 30, sevenDay: 30 })
   expect(events[0].usage.sessionCostDeltaUsd).toBe(0.125)
-  expect(Math.round(events[0].usage.referenceApiUsd.min * 10000000)).toBe(2103981)
-  expect(Math.round(events[0].usage.referenceApiUsd.max * 10000000)).toBe(3295266)
+  expect(events[0].usage.tokens).toBe(128310)
   available = false
   meterAge = 90001
   await $.turn.start({ turnId: 'two', text: '' })
   available = true
   await $.turn.complete({ ...finish, turnId: 'two', usage: { model: 'claude-opus-5-5', ...counts } })
   expect(events[1].usage.quotaDelta).toEqual({ fiveHour: null, sevenDay: null })
-  expect(events[1].usage.referenceApiUsd).toBe(null)
+  expect(events[1].usage.sessionCostDeltaUsd).toBe(0)
   stampVisible = false
   await $.turn.start({ turnId: 'three', text: '' })
   ledger += 0.25
@@ -355,6 +354,16 @@ test('the first request uses a fresh matching meter and its actual API model pri
     beforeRemainingPercent: 56, afterRemainingPercent: 57, baselineSource: 'desktop-cache'
   })
   expect(events[3].usage.quotaBaselineAgeSeconds.fiveHour).toBe(39)
+  ledger = null
+  await $.turn.start({ turnId: 'unpriced', text: '' })
+  const unpriced = $.turn.step({ turnId: 'unpriced', index: 0, model: 'claude-opus-5-5', messageCount: 1 })
+  for await (const chunk of unpriced) expect(chunk.kind).toBe('text')
+  await $.turn.complete({ ...finish, turnId: 'unpriced', usage: { model: 'claude-opus-5-5',
+    input_tokens: 2, output_tokens: 18, cache_read_input_tokens: 37662, cache_creation_input_tokens: 26473 } })
+  const unreported = events[4].usage
+  expect(unreported.tokens).toBe(64155)
+  expect(unreported.sessionCostDeltaUsd).toBe(null)
+  expect('referenceApiUsd' in unreported).toBe(false)
   for (const oldRuntime of [legacyRuntime, undefined]) {
     const turnId = 'foreign-meter-' + oldRuntime
     meterRuntime = oldRuntime

@@ -146,7 +146,7 @@
 
   const labels = { fiveHour: "5 小时", sevenDay: "本周" };
   function levelClass(percent) {
-    return percent <= 10 ? "critical" : percent <= 30 ? "low" : "normal";
+    return percent <= 10 ? "critical" : percent <= 50 ? "low" : "normal";
   }
   function drawMeter(element, keys, compact) {
     element.replaceChildren();

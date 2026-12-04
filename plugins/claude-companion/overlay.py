@@ -37,12 +37,12 @@ def log(event):
     print("xiaoke-overlay " + event, file=sys.stderr, flush=True)
 
 
-def quota_color(percent):
+def quota_color(percent, *, text=False):
     if percent <= 10:
-        return "#c53731"
-    if percent <= 30:
-        return "#d09a12"
-    return QUOTA_BLUE
+        return "#a12c27" if text else "#c53731"
+    if percent <= 50:
+        return "#83600b" if text else "#d09a12"
+    return "#185ba1" if text else QUOTA_BLUE
 
 
 def setting_size(value, default, lower, upper):
@@ -564,8 +564,7 @@ class Companion:
                 tag_width = tag.getlength(label)
                 x = (216 - tag_width - 5 - value.getlength(number)) / 2
                 for word, font, left, color in ((label, tag, x, INK),
-                        (number, value, x + tag_width + 5,
-                         "#a12c27" if pct <= 10 else "#83600b" if pct <= 30 else "#185ba1")):
+                        (number, value, x + tag_width + 5, quota_color(pct, text=True))):
                     _, top, _, bottom = font.getbbox(word)
                     draw.text((left, y - (top + bottom) / 2), word, font=font, fill=color)
         if len(self.rings) >= 12:

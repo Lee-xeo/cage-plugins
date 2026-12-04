@@ -86,7 +86,6 @@ function cachedBaseline(window, now) {
 async function startMeasurement($, state) {
   const now = await $.clock.now()
   const start = await measurement($)
-  start.steps = new Map()
   if (state.launchAccount === undefined) state.launchAccount = start.account
   start.desktop = await desktopOrigin($, state, start.account).catch(() => null)
   for (const key of ['fiveHour', 'sevenDay']) {
@@ -132,37 +131,9 @@ function count(value) {
   return Number.isSafeInteger(value) && value >= 0 ? value : null
 }
 
-// Standard global, on-demand API USD per million tokens, checked 2026-12-03.
-// https://platform.claude.com/docs/en/about-claude/pricing
-// Order: uncached input, output, cache hit, 5-minute write, 1-hour write.
-const RATES = {
-  'claude-opus-5-5': [4, 20, 0.20, 5, 8],
-  'claude-sonnet-5-5': [2, 10, 0.10, 2.5, 4],
-  'claude-fable-5-2': [8, 40, 0.20, 10, 16],
-  'claude-haiku-5-5': [0.10, 0.50, 0.01, 0.125, 0.20]
-}
-
 function tokenCounts(usage) {
   return [count(usage?.input_tokens), count(usage?.output_tokens),
     count(usage?.cache_read_input_tokens), count(usage?.cache_creation_input_tokens)]
-}
-
-function referencePrice(steps, counts) {
-  if (!steps?.size || counts.some(n => n === null)) return null
-  const sums = [0, 0, 0, 0]
-  let min = 0, max = 0
-  for (const step of steps.values()) {
-    if (!step || step.counts.some(n => n === null) || !Object.hasOwn(RATES, step.model)) return null
-    const [input, output, reads, writes] = step.counts
-    const longHaiku = step.model === 'claude-haiku-5-5' && input + reads + writes > 100000
-    const [inRate, outRate, readRate, shortRate, longRate] = longHaiku
-      ? [0.50, 2.50, 0.05, 0.625, 1] : RATES[step.model]
-    const fixed = input * inRate + output * outRate + reads * readRate
-    min += fixed + writes * shortRate
-    max += fixed + writes * longRate
-    for (let i = 0; i < sums.length; i++) sums[i] += step.counts[i]
-  }
-  return sums.every((sum, i) => sum === counts[i]) ? { min: min / 1000000, max: max / 1000000 } : null
 }
 
 function turnUsage(usage, start, end, endedAt) {
@@ -178,7 +149,6 @@ function turnUsage(usage, start, end, endedAt) {
     inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens,
     sessionCostDeltaUsd: sameLedger && start.usd !== null && end.usd !== null && end.usd >= start.usd
       ? end.usd - start.usd : null,
-    referenceApiUsd: referencePrice(start?.steps, counts),
     quotaReadings: { fiveHour, sevenDay },
     quotaDelta: { fiveHour: windowDelta(fiveHour), sevenDay: windowDelta(sevenDay) },
     quotaBaselineAgeSeconds: { fiveHour: fiveHour !== null ? start.fiveHour.age ?? null : null,
@@ -309,19 +279,13 @@ export function register(on) {
   })
 
   on('turn.step', async function* ($, e, next) {
-    let start
-    if (!e.agentId) {
-      start = await serialize(async () => {
+    if (!e.agentId && e.index === 0) {
+      await serialize(async () => {
         const state = await current($, sessions)
-        if (e.index === 0 && !state.starts.has(e.turnId)) state.starts.set(e.turnId, await startMeasurement($, state))
-        return state.starts.get(e.turnId)
-      }).catch(() => null)
+        if (!state.starts.has(e.turnId)) state.starts.set(e.turnId, await startMeasurement($, state))
+      }).catch(() => {})
     }
-    const result = yield* next(e)
-    if (start && result.usage) {
-      start.steps.set(e.index, { model: result.usage.model, counts: tokenCounts(result.usage) })
-    }
-    return result
+    return yield* next(e)
   })
 
   on('turn.complete', async ($, e, next) => {
