@@ -377,8 +377,8 @@
       "runtime": "python3",
       "icon": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/plugins/autocad/icon.svg",
       "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/autocad-0.1.0.tar.gz",
-      "sha256": "8badbc5429b641e47679322b37c6d345f1969ac8c93e1b05e1d76dc2e19bce47",
-      "bytes": 27292
+      "sha256": "eddba94ba163fdb34e0e6b2eaafd3e328dc90227818d03bcde9dc49547f0ed6d",
+      "bytes": 35566
     },
     {
       "name": "blender",

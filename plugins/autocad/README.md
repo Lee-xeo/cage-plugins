@@ -9,16 +9,16 @@
 | `action` | 功能说明 |
 | --- | --- |
 | `setup` | 自动探测并初始化本机 AutoCAD 应用路径、Bundle Identifier、默认 DWG 保存格式与公制模板（首次调用任意动作时也会自动执行） |
-| `status` | 检查 CAD 引擎可用性、配置来源、当前选中的项目相对图纸路径、可撤销步数及图纸元数据 |
+| `status` | 检查 CAD 引擎可用性、配置来源、当前项目相对图纸清单（`project_drawings`）、选中图纸、可撤销步数及图纸元数据 |
 | `open` | 选择项目内 `.dwg`/`.dxf`（`path`）；支持 `create_if_missing: true` 从公制模板新建 `.dwg`，可选 `open_in_app: true` 在本机 AutoCAD 窗口打开 |
-| `draw` | 单次原子事务创建图层并批量绘制直线、多段线、矩形、圆、圆弧、点、单行/多行文字、块参照与线性/对齐标注（超 30 个图元请用 `spec_file`） |
+| `draw` | 单次原子事务创建/更新图层（颜色、线型、线宽 `lineweight`、打印开关 `plot`）并批量绘制直线、多段线、矩形、正多边形、圆、圆弧、椭圆、样条曲线、图案/纯色填充（`hatch`）、实心面（`solid`）、点、单行/多行文字（支持对齐/旋转）、块参照与线性/对齐/半径/直径/角度标注（超 30 个图元用 `spec_file`） |
 | `entities` | 按图层与类型通配符回读模型空间图元（TSV），支持 `to_file` 全量导出至项目内文件 |
-| `modify` | 按句柄批量删除、移动、修改图层或修改 ACI 颜色 |
+| `modify` | 按句柄批量删除、移动、复制（`copy`）、旋转（`rotate`）、缩放（`scale`）、镜像（`mirror`）、修改图层或修改 ACI 颜色 |
 | `lisp` | 执行纯 AutoLISP 代码（默认只读，设 `save: true` 原子保存；超 3 KB 脚本用 `file`） |
-| `command` | 执行语言无关的原生 AutoCAD 命令（如 `_.PURGE _A * _N`） |
+| `command` | 执行语言无关的原生 AutoCAD 命令（如 `_.PURGE`、`_.AUDIT`、`_.FILLET`、`_.OFFSET`、`_.TRIM`、3D 建模等） |
 | `undo` | 按写前快照回滚最近 N 步修改 |
 | `export` | 另存为指定版本 `.dwg` 或导出 `.dxf` 到项目内相对路径 |
-| `preview` | 回读真实几何生成 `1024×1024` 暗底矢量 PNG 预览图，支持 `open_in_app: true` 在 AutoCAD 窗口打开 |
+| `preview` | 回读真实几何（含直线、多段线、圆/圆弧、椭圆、NURBS 样条、填充、实心面、文字、标注及块展开）生成 `1024×1024` 暗底矢量 PNG 预览图，支持 `open_in_app: true` 在 AutoCAD 窗口打开 |
 
 ## 首次自动配置与设置覆盖
 

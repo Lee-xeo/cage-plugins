@@ -375,6 +375,32 @@ def resolve_project_path(raw: str, *, allow_missing: bool = False) -> tuple[Path
     return cur, rel_posix
 
 
+def _list_project_drawings(max_items: int = 50) -> list[str]:
+    """Return sorted project-relative .dwg/.dxf paths without exposing host paths."""
+    skip_dirs = _EXCLUDED_SEGMENTS | {"node_modules", ".venv", "venv", "__pycache__", ".idea", ".vscode"}
+    found: list[str] = []
+    if not PROJECT_DIR.is_dir():
+        return found
+    for root, dirs, files in os.walk(PROJECT_DIR, followlinks=False):
+        dirs[:] = sorted(
+            d for d in dirs
+            if d not in skip_dirs and not d.startswith(".") and not _is_symlink(Path(root) / d)
+        )
+        for fname in sorted(files):
+            low = fname.lower()
+            if not (low.endswith(".dwg") or low.endswith(".dxf")):
+                continue
+            fp = Path(root) / fname
+            if _is_symlink(fp):
+                continue
+            rel = to_project_rel(fp)
+            if rel and not rel.startswith("/"):
+                found.append(rel)
+                if len(found) >= max_items:
+                    return found
+    return found
+
+
 def to_project_rel(path: Path) -> str:
     try:
         return path.resolve(strict=False).relative_to(PROJECT_DIR.resolve()).as_posix()
@@ -735,24 +761,31 @@ def _color_pair(ent: dict[str, Any]) -> str:
 
 def _layer_setup_lisp(layers: list[dict[str, Any]], entity_layers: set[str]) -> str:
     defined: dict[str, dict[str, Any]] = {}
+    explicit: set[str] = set()
     for lay in layers:
         if not isinstance(lay, dict) or not lay.get("name"):
             raise ValueError("Each layer definition must be an object with a non-empty 'name'.")
-        defined[str(lay["name"])] = lay
+        lname = str(lay["name"])
+        defined[lname] = lay
+        explicit.add(lname)
     for lname in sorted(entity_layers):
         if lname and lname not in defined:
             defined[lname] = {"name": lname, "color": 7}
 
     parts: list[str] = []
     for lname, spec in defined.items():
-        if lname == "0":
+        if lname == "0" and lname not in explicit:
             continue
-        color = int(spec.get("color", 7))
+        has_color = "color" in spec and spec["color"] is not None
+        color = int(spec.get("color", 7)) if has_color else 7
         if not (1 <= color <= 256):
             raise ValueError(f"Layer {lname!r} color must be 1..256, got {color}")
         lt = spec.get("linetype")
+        lw_raw = spec.get("lineweight")
+        plot_raw = spec.get("plot")
         l_esc = lsp_str(lname)
         lt_pair = ""
+        lt_esc = ""
         if lt:
             lt_s = str(lt).strip()
             if lt_s:
@@ -762,12 +795,97 @@ def _layer_setup_lisp(layers: list[dict[str, Any]], entity_layers: set[str]) -> 
                     f'(vl-catch-all-apply \'command (list "_.-LINETYPE" "_L" {lt_esc} "acadiso.lin" "")))'
                 )
                 lt_pair = f" (cons 6 {lt_esc})"
-        parts.append(
-            f'(if (not (tblsearch "LAYER" {l_esc})) '
+        lw_pair = ""
+        lw_val: int | None = None
+        if lw_raw is not None:
+            lw_val = int(lw_raw)
+            if lw_val not in (-3, -2, -1) and not (0 <= lw_val <= 211):
+                raise ValueError(f"Layer {lname!r} lineweight must be -3 or 0..211 (hundredths of mm), got {lw_val}")
+            lw_pair = f" (cons 370 {lw_val})"
+        plot_pair = ""
+        plot_flag: int | None = None
+        if plot_raw is not None:
+            plot_flag = 1 if bool(plot_raw) else 0
+            plot_pair = f" (cons 290 {plot_flag})"
+
+        create_expr = (
             f'(entmake (list (cons 0 "LAYER") (cons 100 "AcDbSymbolTableRecord") '
-            f'(cons 100 "AcDbLayerTableRecord") (cons 2 {l_esc}) (cons 70 0) (cons 62 {color}){lt_pair})))'
+            f'(cons 100 "AcDbLayerTableRecord") (cons 2 {l_esc}) (cons 70 0) '
+            f'(cons 62 {color}){lt_pair}{lw_pair}{plot_pair}))'
         )
+        if lname in explicit:
+            mod_ops: list[str] = []
+            if has_color:
+                mod_ops.append(f"(setq _le (subst (cons 62 {color}) (assoc 62 _le) _le))")
+            if lt_esc:
+                mod_ops.append(
+                    f"(setq _le (if (assoc 6 _le) (subst (cons 6 {lt_esc}) (assoc 6 _le) _le) (append _le (list (cons 6 {lt_esc})))))"
+                )
+            if lw_val is not None:
+                mod_ops.append(
+                    f"(setq _le (if (assoc 370 _le) (subst (cons 370 {lw_val}) (assoc 370 _le) _le) (append _le (list (cons 370 {lw_val})))))"
+                )
+            if plot_flag is not None:
+                mod_ops.append(
+                    f"(setq _le (if (assoc 290 _le) (subst (cons 290 {plot_flag}) (assoc 290 _le) _le) (append _le (list (cons 290 {plot_flag})))))"
+                )
+            if mod_ops:
+                update_expr = (
+                    f'(progn (setq _le (entget (tblobjname "LAYER" {l_esc}))) '
+                    f'{" ".join(mod_ops)} (entmod _le))'
+                )
+                parts.append(f'(if (not (tblsearch "LAYER" {l_esc})) {create_expr} {update_expr})')
+            else:
+                parts.append(f'(if (not (tblsearch "LAYER" {l_esc})) {create_expr})')
+        else:
+            parts.append(f'(if (not (tblsearch "LAYER" {l_esc})) {create_expr})')
     return "\n".join(parts)
+
+
+def _post_cmd_props(lay_name: str, lay: str, ent: dict[str, Any]) -> str:
+    post_ops: list[str] = []
+    if lay_name != "0":
+        post_ops.append(f"(setq _ed (entget _nl)) (entmod (subst (cons 8 {lay}) (assoc 8 _ed) _ed))")
+    if "color" in ent and ent["color"] is not None:
+        c = int(ent["color"])
+        if not (1 <= c <= 256):
+            raise ValueError(f"color must be an ACI integer 1..256, got {c}")
+        post_ops.append(
+            f"(setq _ed (entget _nl)) "
+            f"(entmod (if (assoc 62 _ed) (subst (cons 62 {c}) (assoc 62 _ed) _ed) (append _ed (list (cons 62 {c})))))"
+        )
+    if not post_ops:
+        return ""
+    return f"(setq _nl (entlast)) (if (and _nl (not (equal _nl _l))) (progn {' '.join(post_ops)}))"
+
+
+_TEXT_ALIGN_MAP: dict[str, tuple[int, int]] = {
+    "left": (0, 0),
+    "center": (1, 0),
+    "right": (2, 0),
+    "middle": (4, 0),
+    "bottom_left": (0, 1),
+    "bottom_center": (1, 1),
+    "bottom_right": (2, 1),
+    "middle_left": (0, 2),
+    "middle_center": (1, 2),
+    "middle_right": (2, 2),
+    "top_left": (0, 3),
+    "top_center": (1, 3),
+    "top_right": (2, 3),
+}
+
+_MTEXT_ATTACH_MAP: dict[str, int] = {
+    "tl": 1, "top_left": 1,
+    "tc": 2, "top_center": 2,
+    "tr": 3, "top_right": 3,
+    "ml": 4, "middle_left": 4,
+    "mc": 5, "middle_center": 5,
+    "mr": 6, "middle_right": 6,
+    "bl": 7, "bottom_left": 7,
+    "bc": 8, "bottom_center": 8,
+    "br": 9, "bottom_right": 9,
+}
 
 
 def _entity_to_lisp(idx: int, ent: dict[str, Any]) -> str:
@@ -815,6 +933,26 @@ def _entity_to_lisp(idx: int, ent: dict[str, Any]) -> str:
             f'(cons 100 "AcDbPolyline") (cons 90 4) (cons 70 1) {verts})))'
         )
 
+    if etype == "polygon":
+        c = ent["center"]
+        cx, cy = float(c[0]), float(c[1])
+        r = float(ent["radius"])
+        sides = int(ent.get("sides", 6))
+        if sides < 3 or r <= 0:
+            raise ValueError(f"polygon at index {idx} requires sides >= 3 and radius > 0")
+        rot = math.radians(float(ent.get("rotation", 0.0)))
+        if ent.get("inscribed", True) is False:
+            r = r / math.cos(math.pi / sides)
+        verts = " ".join(
+            f"(cons 10 (list {fmt_num(cx + r * math.cos(rot + 2.0 * math.pi * k / sides))} "
+            f"{fmt_num(cy + r * math.sin(rot + 2.0 * math.pi * k / sides))}))"
+            for k in range(sides)
+        )
+        return (
+            f'(_mk {idx} (entmake (list (cons 0 "LWPOLYLINE") (cons 100 "AcDbEntity") (cons 8 {lay}){col} '
+            f'(cons 100 "AcDbPolyline") (cons 90 {sides}) (cons 70 1) {verts})))'
+        )
+
     if etype == "circle":
         ctr = fmt_pt_list(ent["center"], 0.0)
         r = fmt_num(ent["radius"])
@@ -834,6 +972,94 @@ def _entity_to_lisp(idx: int, ent: dict[str, Any]) -> str:
             f'(cons 100 "AcDbArc") (cons 50 {sa}) (cons 51 {ea}))))'
         )
 
+    if etype == "ellipse":
+        ctr = fmt_pt_list(ent["center"], 0.0)
+        if "major_axis" in ent and ent["major_axis"] is not None:
+            ma = ent["major_axis"]
+            mx, my = float(ma[0]), float(ma[1])
+            ratio = float(ent.get("ratio", 0.5))
+        else:
+            rx = float(ent["rx"])
+            ry = float(ent["ry"])
+            if rx <= 0 or ry <= 0:
+                raise ValueError(f"ellipse at index {idx} requires positive rx and ry")
+            rot = math.radians(float(ent.get("rotation", 0.0)))
+            if rx >= ry:
+                mx, my = rx * math.cos(rot), rx * math.sin(rot)
+                ratio = ry / rx
+            else:
+                mx, my = ry * math.cos(rot + math.pi / 2.0), ry * math.sin(rot + math.pi / 2.0)
+                ratio = rx / ry
+        if not (0.0 < ratio <= 1.0):
+            raise ValueError(f"ellipse ratio at index {idx} must be in (0, 1], got {ratio}")
+        sp = fmt_num(float(ent.get("start_param", 0.0)))
+        ep = fmt_num(float(ent.get("end_param", 2.0 * math.pi)))
+        maj = f"(list {fmt_num(mx)} {fmt_num(my)} 0.0)"
+        return (
+            f'(_mk {idx} (entmake (list (cons 0 "ELLIPSE") (cons 100 "AcDbEntity") (cons 8 {lay}){col} '
+            f'(cons 100 "AcDbEllipse") (cons 10 {ctr}) (cons 11 {maj}) (cons 40 {fmt_num(ratio)}) '
+            f'(cons 41 {sp}) (cons 42 {ep}))))'
+        )
+
+    if etype == "spline":
+        pts = ent.get("points")
+        closed = bool(ent.get("closed", False))
+        min_pts = 3 if closed else 2
+        if not isinstance(pts, list) or len(pts) < min_pts:
+            raise ValueError(f"spline at index {idx} requires at least {min_pts} points")
+        pt_tokens = " ".join(f'"_non" {lsp_str(fmt_pt_cmd(p))}' for p in pts)
+        tail = '"_C" ""' if closed else '"" "" ""'
+        cmd_expr = f'(command "_.SPLINE" {pt_tokens} {tail})'
+        return f"(setq _l (entlast)) {cmd_expr} {_post_cmd_props(lay_name, lay, ent)} (_mkc {idx} _l)"
+
+    if etype == "hatch":
+        pattern = str(ent.get("pattern") or "SOLID").strip() or "SOLID"
+        scale = float(ent.get("scale", 1.0))
+        angle = float(ent.get("angle", 0.0))
+        boundary = ent.get("boundary")
+        b_handles = ent.get("boundary_handles")
+        keep_boundary = bool(ent.get("keep_boundary", False))
+        if not boundary and not b_handles:
+            raise ValueError(f"hatch at index {idx} requires 'boundary' points or 'boundary_handles'.")
+        setup_parts: list[str] = ["(setq _hb nil _hs (ssadd))"]
+        cleanup_part = ""
+        if b_handles:
+            for bh in b_handles:
+                setup_parts.append(f"(if (setq _he (handent {lsp_str(str(bh))})) (ssadd _he _hs))")
+        if boundary:
+            if not isinstance(boundary, list) or len(boundary) < 3:
+                raise ValueError(f"hatch boundary at index {idx} requires at least 3 points")
+            verts = " ".join(f"(cons 10 {fmt_pt_list(pt, None)})" for pt in boundary)
+            setup_parts.append(
+                f'(if (entmake (list (cons 0 "LWPOLYLINE") (cons 100 "AcDbEntity") (cons 8 {lay}) '
+                f'(cons 100 "AcDbPolyline") (cons 90 {len(boundary)}) (cons 70 1) {verts})) '
+                f'(progn (setq _hb (entlast)) (ssadd _hb _hs)))'
+            )
+            if not keep_boundary:
+                cleanup_part = "(if _hb (entdel _hb))"
+        if pattern.upper() == "SOLID":
+            h_cmd = '(command "_.-HATCH" "_P" "SOLID" "_S" _hs "" "")'
+        else:
+            h_cmd = f'(command "_.-HATCH" "_P" {lsp_str(pattern)} {fmt_num(scale)} {fmt_num(angle)} "_S" _hs "" "")'
+        return (
+            f'{" ".join(setup_parts)} (setq _l (entlast)) '
+            f'(if (> (sslength _hs) 0) {h_cmd}) '
+            f'{_post_cmd_props(lay_name, lay, ent)} {cleanup_part} (_mkc {idx} _l)'
+        )
+
+    if etype == "solid":
+        pts = ent.get("points")
+        if not isinstance(pts, list) or len(pts) not in (3, 4):
+            raise ValueError(f"solid at index {idx} requires 3 or 4 points")
+        p0 = fmt_pt_list(pts[0], 0.0)
+        p1 = fmt_pt_list(pts[1], 0.0)
+        p2 = fmt_pt_list(pts[3] if len(pts) == 4 else pts[2], 0.0)
+        p3 = fmt_pt_list(pts[2], 0.0)
+        return (
+            f'(_mk {idx} (entmake (list (cons 0 "SOLID") (cons 100 "AcDbEntity") (cons 8 {lay}){col} '
+            f'(cons 100 "AcDbTrace") (cons 10 {p0}) (cons 11 {p1}) (cons 12 {p2}) (cons 13 {p3}))))'
+        )
+
     if etype == "point":
         at = fmt_pt_list(ent["at"], 0.0)
         return (
@@ -847,10 +1073,16 @@ def _entity_to_lisp(idx: int, ent: dict[str, Any]) -> str:
         h = fmt_num(ent.get("height", 2.5))
         rot = fmt_num(math.radians(float(ent.get("rotation", 0.0))))
         style_pair = f' (cons 7 {lsp_str(str(ent["style"]))})' if ent.get("style") else ""
+        align_key = str(ent.get("align") or "left").strip().lower()
+        if align_key not in _TEXT_ALIGN_MAP:
+            raise ValueError(f"Unsupported text align at index {idx}: {align_key!r}")
+        h_al, v_al = _TEXT_ALIGN_MAP[align_key]
+        align_pairs = f" (cons 72 {h_al}) (cons 11 {at})" if (h_al or v_al) else ""
+        valign_pair = f" (cons 73 {v_al})" if v_al else ""
         return (
             f'(_mk {idx} (entmake (list (cons 0 "TEXT") (cons 100 "AcDbEntity") (cons 8 {lay}){col} '
-            f'(cons 100 "AcDbText") (cons 10 {at}) (cons 40 {h}) (cons 1 {txt}) (cons 50 {rot}){style_pair} '
-            f'(cons 100 "AcDbText"))))'
+            f'(cons 100 "AcDbText") (cons 10 {at}) (cons 40 {h}) (cons 1 {txt}) (cons 50 {rot}){style_pair}{align_pairs} '
+            f'(cons 100 "AcDbText"){valign_pair})))'
         )
 
     if etype == "mtext":
@@ -858,9 +1090,21 @@ def _entity_to_lisp(idx: int, ent: dict[str, Any]) -> str:
         txt = lsp_str(str(ent["text"]))
         h = fmt_num(ent.get("height", 2.5))
         w = fmt_num(ent.get("width", 0.0))
+        rot = fmt_num(math.radians(float(ent.get("rotation", 0.0))))
+        att_raw = ent.get("attachment", 1)
+        if isinstance(att_raw, str):
+            att_key = att_raw.strip().lower()
+            if att_key not in _MTEXT_ATTACH_MAP:
+                raise ValueError(f"Unsupported mtext attachment at index {idx}: {att_raw!r}")
+            att = _MTEXT_ATTACH_MAP[att_key]
+        else:
+            att = int(att_raw)
+            if not (1 <= att <= 9):
+                raise ValueError(f"mtext attachment at index {idx} must be 1..9, got {att}")
         return (
             f'(_mk {idx} (entmake (list (cons 0 "MTEXT") (cons 100 "AcDbEntity") (cons 8 {lay}){col} '
-            f'(cons 100 "AcDbMText") (cons 10 {at}) (cons 40 {h}) (cons 41 {w}) (cons 71 1) (cons 1 {txt}))))'
+            f'(cons 100 "AcDbMText") (cons 10 {at}) (cons 40 {h}) (cons 41 {w}) (cons 71 {att}) '
+            f'(cons 50 {rot}) (cons 1 {txt}))))'
         )
 
     if etype == "insert":
@@ -886,21 +1130,49 @@ def _entity_to_lisp(idx: int, ent: dict[str, Any]) -> str:
                 cmd_expr = f'(command "_.DIMLINEAR" "_non" {p1} "_non" {p2} "_non" {dim_at})'
         else:
             cmd_expr = f'(command "_.DIMALIGNED" "_non" {p1} "_non" {p2} "_non" {dim_at})'
-        post_ops = []
-        if lay_name != "0":
-            post_ops.append(f"(setq _ed (entget _nl)) (entmod (subst (cons 8 {lay}) (assoc 8 _ed) _ed))")
-        if "color" in ent and ent["color"] is not None:
-            c = int(ent["color"])
-            post_ops.append(
-                f"(setq _ed (entget _nl)) "
-                f"(entmod (if (assoc 62 _ed) (subst (cons 62 {c}) (assoc 62 _ed) _ed) (append _ed (list (cons 62 {c})))))"
+        return f"(setq _l (entlast)) {cmd_expr} {_post_cmd_props(lay_name, lay, ent)} (_mkc {idx} _l)"
+
+    if etype in ("dim_radius", "dim_diameter"):
+        cmd_name = "_.DIMRADIUS" if etype == "dim_radius" else "_.DIMDIAMETER"
+        dim_at = lsp_str(fmt_pt_cmd(ent["dim_at"]))
+        ang = math.radians(float(ent.get("angle", 45.0)))
+        if ent.get("handle"):
+            h_s = lsp_str(str(ent["handle"]))
+            if ent.get("pick_point"):
+                pk = fmt_pt_list(ent["pick_point"], 0.0)
+                find_expr = f"(setq _dt (handent {h_s}) _dp {pk})"
+            else:
+                find_expr = (
+                    f"(setq _dt (handent {h_s}) _de (if _dt (entget _dt)) "
+                    f"_dc (cdr (assoc 10 _de)) _dr (if (assoc 40 _de) (cdr (assoc 40 _de)) 1.0) "
+                    f"_dp (if _dc (list (+ (car _dc) (* _dr {fmt_num(math.cos(ang))})) (+ (cadr _dc) (* _dr {fmt_num(math.sin(ang))})) 0.0)))"
+                )
+        else:
+            c = ent["center"]
+            cx, cy = float(c[0]), float(c[1])
+            r = float(ent["radius"])
+            px, py = cx + r * math.cos(ang), cy + r * math.sin(ang)
+            find_expr = (
+                f'(setq _dt nil _dp (list {fmt_num(px)} {fmt_num(py)} 0.0) '
+                f'_dss (ssget "_X" (list (cons 0 "CIRCLE,ARC") (cons 410 "Model"))) _di 0) '
+                f'(if _dss (while (and (not _dt) (< _di (sslength _dss))) '
+                f'(setq _cand (ssname _dss _di) _ce2 (entget _cand) _cc (cdr (assoc 10 _ce2)) _cr (cdr (assoc 40 _ce2))) '
+                f'(if (and _cc _cr (< (abs (- (car _cc) {fmt_num(cx)})) 1e-3) (< (abs (- (cadr _cc) {fmt_num(cy)})) 1e-3) '
+                f'(< (abs (- _cr {fmt_num(r)})) 1e-3)) (setq _dt _cand)) (setq _di (1+ _di))))'
             )
-        post_block = (
-            f"(setq _nl (entlast)) (if (and _nl (not (equal _nl _l))) (progn {' '.join(post_ops)}))"
-            if post_ops
-            else ""
+        return (
+            f"{find_expr} (setq _l (entlast)) "
+            f'(if (and _dt _dp) (command "{cmd_name}" (list _dt _dp) "_non" {dim_at})) '
+            f"{_post_cmd_props(lay_name, lay, ent)} (_mkc {idx} _l)"
         )
-        return f"(setq _l (entlast)) {cmd_expr} {post_block} (_mkc {idx} _l)"
+
+    if etype == "dim_angular":
+        vx = lsp_str(fmt_pt_cmd(ent["vertex"]))
+        p1 = lsp_str(fmt_pt_cmd(ent["p1"]))
+        p2 = lsp_str(fmt_pt_cmd(ent["p2"]))
+        dim_at = lsp_str(fmt_pt_cmd(ent["dim_at"]))
+        cmd_expr = f'(command "_.DIMANGULAR" "" "_non" {vx} "_non" {p1} "_non" {p2} "_non" {dim_at})'
+        return f"(setq _l (entlast)) {cmd_expr} {_post_cmd_props(lay_name, lay, ent)} (_mkc {idx} _l)"
 
     raise ValueError(f"Unsupported entity type at index {idx}: {etype!r}")
 
@@ -929,6 +1201,60 @@ def _bulge_arc_svg(
     sweep = 0 if bulge > 0 else 1
     r_px = r * scale
     return f"A {r_px:.2f} {r_px:.2f} 0 {large_arc} {sweep} {sx(x2):.2f} {sy(y2):.2f}"
+
+
+def _sample_ellipse_pts(
+    cx: float, cy: float, mx: float, my: float, ratio: float, sp: float, ep: float, steps: int = 48
+) -> list[tuple[float, float]]:
+    nx, ny = -my * ratio, mx * ratio
+    span = ep - sp
+    if span <= 1e-9:
+        span += 2.0 * math.pi
+    pts: list[tuple[float, float]] = []
+    for i in range(steps + 1):
+        t = sp + span * (i / steps)
+        ct, st = math.cos(t), math.sin(t)
+        pts.append((cx + mx * ct + nx * st, cy + my * ct + ny * st))
+    return pts
+
+
+def _eval_bspline(
+    degree: int, knots: list[float], ctrl: list[tuple[float, float]], samples: int = 48
+) -> list[tuple[float, float]]:
+    n = len(ctrl)
+    if n < 2:
+        return list(ctrl)
+    p = max(1, min(degree, n - 1))
+    if len(knots) < n + p + 1:
+        return list(ctrl)
+    t_min = knots[p]
+    t_max = knots[n]
+    if not (math.isfinite(t_min) and math.isfinite(t_max)) or t_max <= t_min:
+        return list(ctrl)
+
+    def de_boor(t: float) -> tuple[float, float]:
+        if t >= t_max:
+            return ctrl[-1]
+        k = p
+        for idx in range(p, n):
+            if knots[idx] <= t < knots[idx + 1]:
+                k = idx
+                break
+        d = [ctrl[j] for j in range(k - p, k + 1)]
+        for r in range(1, p + 1):
+            for j in range(p, r - 1, -1):
+                denom = knots[j + 1 + k - r] - knots[j + k - p]
+                alpha = (t - knots[j + k - p]) / denom if abs(denom) > 1e-12 else 0.0
+                x0, y0 = d[j - 1]
+                x1, y1 = d[j]
+                d[j] = ((1.0 - alpha) * x0 + alpha * x1, (1.0 - alpha) * y0 + alpha * y1)
+        return d[p]
+
+    out: list[tuple[float, float]] = []
+    for i in range(samples + 1):
+        t = t_min + (t_max - t_min) * (i / samples)
+        out.append(de_boor(t))
+    return out
 
 
 def _render_preview_svg(
@@ -966,6 +1292,28 @@ def _render_preview_svg(
             for i in range(17):
                 a = sa + (ea - sa) * i / 16.0
                 add_pt(cx + r * math.cos(a), cy + r * math.sin(a))
+        elif t == "ELLIPSE":
+            pts = _sample_ellipse_pts(
+                rec["cx"], rec["cy"], rec["mx"], rec["my"], rec["ratio"], rec["sp"], rec["ep"]
+            )
+            rec["_pts"] = pts
+            for px, py in pts:
+                add_pt(px, py)
+        elif t == "SPLINE":
+            if rec.get("ctrl") and rec.get("knots"):
+                pts = _eval_bspline(rec.get("deg", 3), rec["knots"], rec["ctrl"])
+            else:
+                pts = rec.get("fit") or rec.get("ctrl") or []
+            rec["_pts"] = pts
+            for px, py in pts:
+                add_pt(px, py)
+        elif t in ("SOLID", "3DFACE"):
+            for px, py in rec["pts"]:
+                add_pt(px, py)
+        elif t == "HATCH":
+            for loop in rec.get("loops", []):
+                for px, py in loop:
+                    add_pt(px, py)
         elif t in ("POINT", "INSERT"):
             add_pt(rec["x"], rec["y"])
         elif t in ("TEXT", "MTEXT"):
@@ -1089,6 +1437,41 @@ def _render_preview_svg(
                 f'  <path d="M {sx(x1):.2f} {sy(y1):.2f} A {r_px:.2f} {r_px:.2f} 0 {large} 0 '
                 f'{sx(x2):.2f} {sy(y2):.2f}" fill="none" stroke="{col}" stroke-width="2" stroke-linecap="round"/>'
             )
+        elif t in ("ELLIPSE", "SPLINE"):
+            pts = rec.get("_pts") or []
+            if len(pts) >= 2:
+                d_str = " ".join(
+                    (f"M {sx(px):.2f} {sy(py):.2f}" if i == 0 else f"L {sx(px):.2f} {sy(py):.2f}")
+                    for i, (px, py) in enumerate(pts)
+                )
+                parts.append(
+                    f'  <path d="{d_str}" fill="none" stroke="{col}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>'
+                )
+        elif t in ("SOLID", "3DFACE"):
+            pts = rec.get("pts") or []
+            if len(pts) >= 3:
+                p_str = " ".join(f"{sx(px):.2f},{sy(py):.2f}" for px, py in pts)
+                fill_op = "0.45" if t == "SOLID" else "0.18"
+                parts.append(
+                    f'  <polygon points="{p_str}" fill="{col}" fill-opacity="{fill_op}" stroke="{col}" stroke-width="1.5"/>'
+                )
+        elif t == "HATCH":
+            loops = rec.get("loops") or []
+            is_solid = bool(rec.get("solid", False))
+            path_segs: list[str] = []
+            for loop in loops:
+                if len(loop) >= 2:
+                    path_segs.append(f"M {sx(loop[0][0]):.2f} {sy(loop[0][1]):.2f}")
+                    for px, py in loop[1:]:
+                        path_segs.append(f"L {sx(px):.2f} {sy(py):.2f}")
+                    path_segs.append("Z")
+            if path_segs:
+                fill_op = "0.35" if is_solid else "0.16"
+                dash = "" if is_solid else ' stroke-dasharray="4 3"'
+                parts.append(
+                    f'  <path d="{" ".join(path_segs)}" fill="{col}" fill-opacity="{fill_op}" fill-rule="evenodd" '
+                    f'stroke="{col}" stroke-width="1.2"{dash}/>'
+                )
         elif t == "POINT":
             parts.append(f'  <circle cx="{sx(rec["x"]):.2f}" cy="{sy(rec["y"]):.2f}" r="3" fill="{col}"/>')
         elif t == "INSERT":
@@ -1241,6 +1624,7 @@ def act_status(args: dict[str, Any]) -> dict[str, Any]:
         "dwg_format": cfg.get("dwg_format", "2018"),
         "config_sources": cfg.get("sources", {}),
         "active_drawing": target_rel,
+        "project_drawings": _list_project_drawings(),
         "undo_steps_available": len(_list_snapshots(target)) if target else 0,
     }
     if target is not None and include_drawing and available:
@@ -1428,10 +1812,17 @@ def act_entities(args: dict[str, Any]) -> dict[str, Any]:
           (princ (strcat "\\t" (_s (cadr _g)) "," (_s (caddr _g))) _f))
         ((= (car _g) 42)
           (if (/= 0.0 (cdr _g)) (princ (strcat ";" (_s (cdr _g))) _f)))))
-    (if (member _t '("CIRCLE" "ARC"))
+    (if (member _t '("CIRCLE" "ARC" "ELLIPSE"))
       (princ (strcat "\\t" (_s (cdr (assoc 40 _e)))) _f))
     (if (= _t "ARC")
       (princ (strcat "\\t" (_s (cdr (assoc 50 _e))) "\\t" (_s (cdr (assoc 51 _e)))) _f))
+    (if (= _t "ELLIPSE")
+      (princ (strcat "\\t" (_s (cdr (assoc 41 _e))) "\\t" (_s (cdr (assoc 42 _e)))) _f))
+    (if (= _t "LWPOLYLINE")
+      (princ (strcat "\\tclosed=" (if (= (logand (if (assoc 70 _e) (cdr (assoc 70 _e)) 0) 1) 1) "1" "0")) _f))
+    (if (= _t "INSERT")
+      (princ (strcat "\\tsc=" (_s (if (assoc 41 _e) (cdr (assoc 41 _e)) 1.0)) "," (_s (if (assoc 42 _e) (cdr (assoc 42 _e)) 1.0))
+                     "\\trot=" (_s (if (assoc 50 _e) (cdr (assoc 50 _e)) 0.0))) _f))
     (if (member _t '("TEXT" "MTEXT"))
       (if (assoc 1 _e) (princ (strcat "\\t" (cdr (assoc 1 _e))) _f)))
     (princ "\\n" _f)
@@ -1462,18 +1853,67 @@ def act_modify(args: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("'handles' must be a non-empty array of entity handle strings.")
     erase = bool(args.get("erase", False))
     move = args.get("move")
+    copy = args.get("copy")
+    rotate = args.get("rotate")
+    scale = args.get("scale")
+    mirror = args.get("mirror")
     layer = str(args.get("layer") or "").strip()
     color = args.get("color")
 
     ops: list[str] = []
+    creates_new = False
     if erase:
         ops.append("(entdel _en)")
     else:
+        if copy is not None:
+            if not isinstance(copy, list) or len(copy) < 2:
+                raise ValueError("'copy' must be [dx, dy].")
+            dx, dy = fmt_num(copy[0]), fmt_num(copy[1])
+            creates_new = True
+            ops.append(
+                f'(setq _prev (entlast)) (command "_.COPY" _en "" "_non" "0,0" "_non" "{dx},{dy}") '
+                f'(setq _ne (entlast)) (if (and _ne (not (equal _ne _prev))) (setq _created (cons (cdr (assoc 5 (entget _ne))) _created)))'
+            )
         if move is not None:
             if not isinstance(move, list) or len(move) < 2:
                 raise ValueError("'move' must be [dx, dy].")
             dx, dy = fmt_num(move[0]), fmt_num(move[1])
             ops.append(f'(command "_.MOVE" _en "" "_non" "0,0" "_non" "{dx},{dy}")')
+        if rotate is not None:
+            if isinstance(rotate, (int, float)):
+                r_ang = fmt_num(rotate)
+                r_base = "0,0"
+            elif isinstance(rotate, dict) and rotate.get("angle") is not None:
+                r_ang = fmt_num(rotate["angle"])
+                r_base = fmt_pt_cmd(rotate.get("base", [0, 0]))
+            else:
+                raise ValueError("'rotate' must be an angle number or {angle, base?: [x,y]}.")
+            ops.append(f'(command "_.ROTATE" _en "" "_non" {lsp_str(r_base)} {r_ang})')
+        if scale is not None:
+            if isinstance(scale, (int, float)):
+                s_fac = fmt_num(scale)
+                s_base = "0,0"
+            elif isinstance(scale, dict) and scale.get("factor") is not None:
+                s_fac = fmt_num(scale["factor"])
+                s_base = fmt_pt_cmd(scale.get("base", [0, 0]))
+            else:
+                raise ValueError("'scale' must be a factor number or {factor, base?: [x,y]}.")
+            ops.append(f'(command "_.SCALE" _en "" "_non" {lsp_str(s_base)} {s_fac})')
+        if mirror is not None:
+            if not isinstance(mirror, dict) or "p1" not in mirror or "p2" not in mirror:
+                raise ValueError("'mirror' must be {p1: [x,y], p2: [x,y], delete_source?: bool}.")
+            mp1 = lsp_str(fmt_pt_cmd(mirror["p1"]))
+            mp2 = lsp_str(fmt_pt_cmd(mirror["p2"]))
+            del_src = bool(mirror.get("delete_source", False))
+            del_tok = '"_Y"' if del_src else '"_N"'
+            if not del_src:
+                creates_new = True
+                ops.append(
+                    f'(setq _prev (entlast)) (command "_.MIRROR" _en "" "_non" {mp1} "_non" {mp2} {del_tok}) '
+                    f'(setq _ne (entlast)) (if (and _ne (not (equal _ne _prev))) (setq _created (cons (cdr (assoc 5 (entget _ne))) _created)))'
+                )
+            else:
+                ops.append(f'(command "_.MIRROR" _en "" "_non" {mp1} "_non" {mp2} {del_tok})')
         if layer:
             ops.append(f"(setq _e (entget _en)) (entmod (subst (cons 8 {lsp_str(layer)}) (assoc 8 _e) _e))")
         if color is not None and int(color) >= 0:
@@ -1485,24 +1925,35 @@ def act_modify(args: dict[str, Any]) -> dict[str, Any]:
                 f"(entmod (if (assoc 62 _e) (subst (cons 62 {c}) (assoc 62 _e) _e) (append _e (list (cons 62 {c})))))"
             )
     if not ops:
-        raise ValueError("Specify at least one operation: erase, move, layer, or color.")
+        raise ValueError("Specify at least one operation: erase, move, copy, rotate, scale, mirror, layer, or color.")
 
     hs = " ".join(lsp_str(str(h)) for h in handles)
     lisp_code = (
-        f'(setq _n 0 _ce (getvar "CMDECHO")) (setvar "CMDECHO" 0) '
-        f'(defun _mcp_cleanup () (setvar "CMDECHO" _ce)) '
+        f'(setq _n 0 _created nil _os (getvar "OSMODE") _ce (getvar "CMDECHO")) '
+        f'(setvar "OSMODE" 0) (setvar "CMDECHO" 0) '
+        f'(defun _mcp_cleanup () (setvar "OSMODE" _os) (setvar "CMDECHO" _ce)) '
         f"(foreach _h (list {hs}) (setq _en (handent _h)) "
-        f'(if _en (progn {" ".join(ops)} (setq _n (1+ _n))))) _n'
+        f'(if _en (progn {" ".join(ops)} (setq _n (1+ _n))))) '
+        f'(cons _n (reverse _created))'
     )
     with _LOCK:
         res = _run_engine(drawing, lisp_code, save_in_place=True, timeout=120.0)
-    return _ok_json(
-        {
-            "drawing": drawing_rel,
-            "modified": int(res.strip()) if res.strip().isdigit() else res.strip(),
-            "undo_steps_available": len(_list_snapshots(drawing)),
-        }
-    )
+    raw = res.strip()
+    mod_count: Any = raw
+    created_handles: list[str] = []
+    if raw.startswith("(") and raw.endswith(")"):
+        toks = [t.strip('"') for t in raw[1:-1].split() if t != "."]
+        if toks and toks[0].isdigit():
+            mod_count = int(toks[0])
+            created_handles = [t for t in toks[1:] if t and t.upper() != "NIL"]
+    payload: dict[str, Any] = {
+        "drawing": drawing_rel,
+        "modified": mod_count,
+        "undo_steps_available": len(_list_snapshots(drawing)),
+    }
+    if creates_new:
+        payload["created_handles"] = created_handles
+    return _ok_json(payload)
 
 
 def act_lisp(args: dict[str, Any]) -> dict[str, Any]:
@@ -1614,63 +2065,178 @@ def act_preview(args: dict[str, Any]) -> dict[str, Any]:
 (defun _clean (s)
   (if (not s) ""
     (vl-string-translate "\\t\\r\\n" "   " s)))
+(defun _pt2 (pt) (if pt (strcat (_fnum (car pt)) "," (_fnum (cadr pt))) ""))
+(defun _xform (pt tx ty sx sy cr sr / lx ly)
+  (setq lx (* (car pt) sx) ly (* (cadr pt) sy))
+  (list (+ tx (- (* lx cr) (* ly sr))) (+ ty (+ (* lx sr) (* ly cr)))))
+(defun _xvec (pt sx sy cr sr / lx ly)
+  (setq lx (* (car pt) sx) ly (* (cadr pt) sy))
+  (list (- (* lx cr) (* ly sr)) (+ (* lx sr) (* ly cr))))
 (setq _f (open {lsp_str(geom_file.as_posix())} "w"))
 (defun _mcp_cleanup () (if _f (progn (close _f) (setq _f nil))))
 (setq _t (tblnext "LAYER" T))
 (while _t
   (princ (strcat "LAY\\t" (_clean (cdr (assoc 2 _t))) "\\t" (itoa (if (cdr (assoc 62 _t)) (abs (cdr (assoc 62 _t))) 7)) "\\n") _f)
   (setq _t (tblnext "LAYER")))
+(defun _emit_hatch (_e _ly _cl tx ty sx sy cr sr / _sf _tail _in_loop _is_pl _et _p1 _ac _ar _asa _aea _accw _lp_started _g _k _v _tp _tp2 _sc _ang)
+  (setq _sf (if (assoc 70 _e) (itoa (cdr (assoc 70 _e))) "0")
+        _tail (member (assoc 91 _e) _e)
+        _sc (* 0.5 (+ (abs sx) (abs sy)))
+        _ang (atan sr cr))
+  (if _tail
+    (progn
+      (princ (strcat "HATCH\\t" _ly "\\t" _cl "\\t" _sf) _f)
+      (setq _in_loop nil _is_pl nil _et 0 _p1 nil _ac nil _ar 0.0 _asa 0.0 _aea 0.0 _accw 1)
+      (foreach _g (cdr _tail)
+        (setq _k (car _g) _v (cdr _g))
+        (cond
+          ((or (= _k 97) (= _k 75)) (setq _in_loop nil))
+          ((= _k 92)
+            (setq _in_loop T _is_pl (= (logand _v 2) 2) _et 0 _p1 nil _ac nil)
+            (princ (if _is_pl "\\tLP" "\\tLE") _f))
+          ((and _in_loop _is_pl (= _k 10))
+            (setq _tp (_xform _v tx ty sx sy cr sr))
+            (princ (strcat "\\tV," (_fnum (car _tp)) "," (_fnum (cadr _tp))) _f))
+          ((and _in_loop _is_pl (= _k 42))
+            (princ (strcat "," (_fnum (if (< (* sx sy) 0.0) (- _v) _v))) _f))
+          ((and _in_loop (not _is_pl) (= _k 72))
+            (setq _et _v _p1 nil _ac nil))
+          ((and _in_loop (not _is_pl) (= _et 1) (= _k 10))
+            (setq _p1 (_xform _v tx ty sx sy cr sr)))
+          ((and _in_loop (not _is_pl) (= _et 1) (= _k 11))
+            (if _p1
+              (progn
+                (setq _tp2 (_xform _v tx ty sx sy cr sr))
+                (princ (strcat "\\tE1," (_fnum (car _p1)) "," (_fnum (cadr _p1)) "," (_fnum (car _tp2)) "," (_fnum (cadr _tp2))) _f)
+                (setq _p1 nil))))
+          ((and _in_loop (not _is_pl) (= _et 2) (= _k 10))
+            (setq _ac (_xform _v tx ty sx sy cr sr)))
+          ((and _in_loop (not _is_pl) (= _et 2) (= _k 40)) (setq _ar (* _v _sc)))
+          ((and _in_loop (not _is_pl) (= _et 2) (= _k 50)) (setq _asa _v))
+          ((and _in_loop (not _is_pl) (= _et 2) (= _k 51)) (setq _aea _v))
+          ((and _in_loop (not _is_pl) (= _et 2) (= _k 73))
+            (setq _accw _v)
+            (if _ac
+              (progn
+                (princ (strcat "\\tE2," (_fnum (car _ac)) "," (_fnum (cadr _ac)) "," (_fnum _ar) "," (_fnum (+ _asa _ang)) "," (_fnum (+ _aea _ang)) "," (itoa _accw)) _f)
+                (setq _ac nil))))))
+      (princ "\\n" _f))))
+(defun _emit_ent (_e tx ty sx sy rot cr sr ovlay ovcol depth / _ty _rawly _ly _rawcl _cl _p1 _p2 _p _r _fl _clflag _vs _cur _g _v _b _ma _sp _ep _deg _ks _cps _fps _h _rr _tx _p10 _p11 _p13 _p14 _mv _bn _bdef _ben _ip _bsx _bsy _brot _ntx _nty _nsx _nsy _nrot _ncr _nsr _emitted _p12 _tp0 _tp1 _tp2 _tp3)
+  (setq _ty (cdr (assoc 0 _e))
+        _rawly (_clean (cdr (assoc 8 _e)))
+        _ly (if (and (= _rawly "0") (/= ovlay "")) ovlay _rawly)
+        _rawcl (if (assoc 62 _e) (cdr (assoc 62 _e)) 256)
+        _cl (itoa (if (and (= _rawcl 0) (/= ovcol 0)) ovcol _rawcl)))
+  (cond
+    ((= _ty "LINE")
+      (setq _p1 (_xform (cdr (assoc 10 _e)) tx ty sx sy cr sr)
+            _p2 (_xform (cdr (assoc 11 _e)) tx ty sx sy cr sr))
+      (princ (strcat "LINE\\t" _ly "\\t" _cl "\\t" (_fnum (car _p1)) "\\t" (_fnum (cadr _p1)) "\\t" (_fnum (car _p2)) "\\t" (_fnum (cadr _p2)) "\\n") _f) 1)
+    ((= _ty "LWPOLYLINE")
+      (setq _fl (if (assoc 70 _e) (cdr (assoc 70 _e)) 0)
+            _clflag (if (= (logand _fl 1) 1) "1" "0"))
+      (princ (strcat "LWPOLYLINE\\t" _ly "\\t" _cl "\\t" _clflag) _f)
+      (setq _vs nil _cur nil)
+      (foreach _g _e
+        (cond
+          ((= (car _g) 10)
+            (if _cur (setq _vs (cons _cur _vs)))
+            (setq _p (_xform (cdr _g) tx ty sx sy cr sr)
+                  _cur (list (car _p) (cadr _p) 0.0)))
+          ((= (car _g) 42)
+            (if _cur (setq _b (if (< (* sx sy) 0.0) (- (cdr _g)) (cdr _g))
+                           _cur (list (car _cur) (cadr _cur) _b))))))
+      (if _cur (setq _vs (cons _cur _vs)))
+      (foreach _v (reverse _vs)
+        (princ (strcat "\\t" (_fnum (car _v)) "," (_fnum (cadr _v)) "," (_fnum (caddr _v))) _f))
+      (princ "\\n" _f) 1)
+    ((= _ty "CIRCLE")
+      (setq _p (_xform (cdr (assoc 10 _e)) tx ty sx sy cr sr)
+            _r (cdr (assoc 40 _e)))
+      (if (< (abs (- (abs sx) (abs sy))) 1e-4)
+        (princ (strcat "CIRCLE\\t" _ly "\\t" _cl "\\t" (_fnum (car _p)) "\\t" (_fnum (cadr _p)) "\\t" (_fnum (* _r (abs sx))) "\\n") _f)
+        (progn
+          (setq _ma (_xvec (list _r 0.0) sx sy cr sr))
+          (princ (strcat "ELLIPSE\\t" _ly "\\t" _cl "\\t" (_fnum (car _p)) "\\t" (_fnum (cadr _p)) "\\t" (_fnum (car _ma)) "\\t" (_fnum (cadr _ma)) "\\t" (_fnum (/ (abs sy) (max (abs sx) 1e-6))) "\\t0\\t6.28318530718\\n") _f)))
+      1)
+    ((= _ty "ARC")
+      (setq _p (_xform (cdr (assoc 10 _e)) tx ty sx sy cr sr)
+            _r (* (cdr (assoc 40 _e)) (* 0.5 (+ (abs sx) (abs sy)))))
+      (princ (strcat "ARC\\t" _ly "\\t" _cl "\\t" (_fnum (car _p)) "\\t" (_fnum (cadr _p)) "\\t" (_fnum _r) "\\t" (_fnum (+ (cdr (assoc 50 _e)) rot)) "\\t" (_fnum (+ (cdr (assoc 51 _e)) rot)) "\\n") _f) 1)
+    ((= _ty "ELLIPSE")
+      (setq _p (_xform (cdr (assoc 10 _e)) tx ty sx sy cr sr)
+            _ma (_xvec (cdr (assoc 11 _e)) sx sy cr sr)
+            _r (if (assoc 40 _e) (cdr (assoc 40 _e)) 1.0)
+            _sp (if (assoc 41 _e) (cdr (assoc 41 _e)) 0.0)
+            _ep (if (assoc 42 _e) (cdr (assoc 42 _e)) 6.28318530718))
+      (princ (strcat "ELLIPSE\\t" _ly "\\t" _cl "\\t" (_fnum (car _p)) "\\t" (_fnum (cadr _p)) "\\t" (_fnum (car _ma)) "\\t" (_fnum (cadr _ma)) "\\t" (_fnum _r) "\\t" (_fnum _sp) "\\t" (_fnum _ep) "\\n") _f) 1)
+    ((= _ty "SPLINE")
+      (setq _deg (if (assoc 71 _e) (itoa (cdr (assoc 71 _e))) "3")
+            _ks nil _cps nil _fps nil)
+      (foreach _g _e
+        (cond
+          ((= (car _g) 40) (setq _ks (cons (_fnum (cdr _g)) _ks)))
+          ((= (car _g) 10) (setq _p (_xform (cdr _g) tx ty sx sy cr sr) _cps (cons (_pt2 _p) _cps)))
+          ((= (car _g) 11) (setq _p (_xform (cdr _g) tx ty sx sy cr sr) _fps (cons (_pt2 _p) _fps)))))
+      (princ (strcat "SPLINE\\t" _ly "\\t" _cl "\\t" _deg "\\t") _f)
+      (setq _ks (reverse _ks) _cps (reverse _cps) _fps (reverse _fps))
+      (foreach _v _ks (princ (strcat _v ";") _f))
+      (princ "\\t" _f)
+      (foreach _v _cps (princ (strcat _v ";") _f))
+      (princ "\\t" _f)
+      (foreach _v _fps (princ (strcat _v ";") _f))
+      (princ "\\n" _f) 1)
+    ((or (= _ty "SOLID") (= _ty "3DFACE"))
+      (setq _tp0 (_xform (cdr (assoc 10 _e)) tx ty sx sy cr sr)
+            _tp1 (_xform (cdr (assoc 11 _e)) tx ty sx sy cr sr)
+            _tp2 (_xform (cdr (assoc 12 _e)) tx ty sx sy cr sr)
+            _tp3 (_xform (if (assoc 13 _e) (cdr (assoc 13 _e)) (cdr (assoc 12 _e))) tx ty sx sy cr sr))
+      (if (= _ty "SOLID")
+        (princ (strcat "SOLID\\t" _ly "\\t" _cl "\\t" (_pt2 _tp0) "\\t" (_pt2 _tp1) "\\t" (_pt2 _tp3) "\\t" (_pt2 _tp2) "\\n") _f)
+        (princ (strcat "3DFACE\\t" _ly "\\t" _cl "\\t" (_pt2 _tp0) "\\t" (_pt2 _tp1) "\\t" (_pt2 _tp2) "\\t" (_pt2 _tp3) "\\n") _f))
+      1)
+    ((= _ty "HATCH")
+      (_emit_hatch _e _ly _cl tx ty sx sy cr sr) 1)
+    ((= _ty "POINT")
+      (setq _p (_xform (cdr (assoc 10 _e)) tx ty sx sy cr sr))
+      (princ (strcat "POINT\\t" _ly "\\t" _cl "\\t" (_fnum (car _p)) "\\t" (_fnum (cadr _p)) "\\n") _f) 1)
+    ((= _ty "INSERT")
+      (setq _p (_xform (cdr (assoc 10 _e)) tx ty sx sy cr sr)
+            _bn (cdr (assoc 2 _e))
+            _emitted 0)
+      (if (and (< depth 3) _bn (setq _bdef (tblsearch "BLOCK" _bn)) (setq _ben (cdr (assoc -2 _bdef))))
+        (progn
+          (setq _bsx (if (assoc 41 _e) (cdr (assoc 41 _e)) 1.0)
+                _bsy (if (assoc 42 _e) (cdr (assoc 42 _e)) 1.0)
+                _brot (if (assoc 50 _e) (cdr (assoc 50 _e)) 0.0)
+                _ntx (car _p) _nty (cadr _p)
+                _nsx (* sx _bsx) _nsy (* sy _bsy)
+                _nrot (+ rot _brot)
+                _ncr (cos _nrot) _nsr (sin _nrot))
+          (while _ben
+            (setq _emitted (+ _emitted (_emit_ent (entget _ben) _ntx _nty _nsx _nsy _nrot _ncr _nsr _ly (atoi _cl) (1+ depth)))
+                  _ben (entnext _ben)))))
+      (if (= _emitted 0)
+        (progn
+          (princ (strcat "INSERT\\t" _ly "\\t" _cl "\\t" (_fnum (car _p)) "\\t" (_fnum (cadr _p)) "\\t" (_clean _bn) "\\n") _f)
+          1)
+        _emitted))
+    ((or (= _ty "TEXT") (= _ty "MTEXT"))
+      (setq _p (_xform (cdr (assoc 10 _e)) tx ty sx sy cr sr)
+            _h (* (if (assoc 40 _e) (cdr (assoc 40 _e)) 2.5) (abs sy))
+            _rr (+ (if (assoc 50 _e) (cdr (assoc 50 _e)) 0.0) rot)
+            _tx (_clean (cdr (assoc 1 _e))))
+      (princ (strcat _ty "\\t" _ly "\\t" _cl "\\t" (_fnum (car _p)) "\\t" (_fnum (cadr _p)) "\\t" (_fnum _h) "\\t" (_fnum _rr) "\\t" _tx "\\n") _f) 1)
+    ((= _ty "DIMENSION")
+      (setq _p10 (cdr (assoc 10 _e)) _p11 (cdr (assoc 11 _e)) _p13 (cdr (assoc 13 _e)) _p14 (cdr (assoc 14 _e))
+            _mv (if (assoc 42 _e) (cdr (assoc 42 _e)) 0.0)
+            _tx (_clean (cdr (assoc 1 _e))))
+      (princ (strcat "DIMENSION\\t" _ly "\\t" _cl "\\t" (_pt2 _p10) "\\t" (_pt2 _p11) "\\t" (_pt2 _p13) "\\t" (_pt2 _p14) "\\t" (_fnum _mv) "\\t" _tx "\\n") _f) 1)
+    (T 0)))
 (setq _ss (ssget "_X" '((410 . "Model"))) _i 0)
 (if _ss
   (while (< _i (sslength _ss))
-    (setq _e (entget (ssname _ss _i))
-          _ty (cdr (assoc 0 _e))
-          _ly (_clean (cdr (assoc 8 _e)))
-          _cl (if (assoc 62 _e) (itoa (cdr (assoc 62 _e))) "256"))
-    (cond
-      ((= _ty "LINE")
-        (setq _p1 (cdr (assoc 10 _e)) _p2 (cdr (assoc 11 _e)))
-        (princ (strcat "LINE\\t" _ly "\\t" _cl "\\t" (_fnum (car _p1)) "\\t" (_fnum (cadr _p1)) "\\t" (_fnum (car _p2)) "\\t" (_fnum (cadr _p2)) "\\n") _f))
-      ((= _ty "LWPOLYLINE")
-        (setq _fl (if (assoc 70 _e) (cdr (assoc 70 _e)) 0)
-              _clflag (if (= (logand _fl 1) 1) "1" "0"))
-        (princ (strcat "LWPOLYLINE\\t" _ly "\\t" _cl "\\t" _clflag) _f)
-        (setq _vs nil _cur nil)
-        (foreach _g _e
-          (cond
-            ((= (car _g) 10)
-              (if _cur (setq _vs (cons _cur _vs)))
-              (setq _cur (list (cadr _g) (caddr _g) 0.0)))
-            ((= (car _g) 42)
-              (if _cur (setq _cur (list (car _cur) (cadr _cur) (cdr _g)))))))
-        (if _cur (setq _vs (cons _cur _vs)))
-        (foreach _v (reverse _vs)
-          (princ (strcat "\\t" (_fnum (car _v)) "," (_fnum (cadr _v)) "," (_fnum (caddr _v))) _f))
-        (princ "\\n" _f))
-      ((= _ty "CIRCLE")
-        (setq _p (cdr (assoc 10 _e)))
-        (princ (strcat "CIRCLE\\t" _ly "\\t" _cl "\\t" (_fnum (car _p)) "\\t" (_fnum (cadr _p)) "\\t" (_fnum (cdr (assoc 40 _e))) "\\n") _f))
-      ((= _ty "ARC")
-        (setq _p (cdr (assoc 10 _e)))
-        (princ (strcat "ARC\\t" _ly "\\t" _cl "\\t" (_fnum (car _p)) "\\t" (_fnum (cadr _p)) "\\t" (_fnum (cdr (assoc 40 _e))) "\\t" (_fnum (cdr (assoc 50 _e))) "\\t" (_fnum (cdr (assoc 51 _e))) "\\n") _f))
-      ((= _ty "POINT")
-        (setq _p (cdr (assoc 10 _e)))
-        (princ (strcat "POINT\\t" _ly "\\t" _cl "\\t" (_fnum (car _p)) "\\t" (_fnum (cadr _p)) "\\n") _f))
-      ((= _ty "INSERT")
-        (setq _p (cdr (assoc 10 _e)))
-        (princ (strcat "INSERT\\t" _ly "\\t" _cl "\\t" (_fnum (car _p)) "\\t" (_fnum (cadr _p)) "\\t" (_clean (cdr (assoc 2 _e))) "\\n") _f))
-      ((or (= _ty "TEXT") (= _ty "MTEXT"))
-        (setq _p (cdr (assoc 10 _e))
-              _h (if (assoc 40 _e) (cdr (assoc 40 _e)) 2.5)
-              _r (if (assoc 50 _e) (cdr (assoc 50 _e)) 0.0)
-              _tx (_clean (cdr (assoc 1 _e))))
-        (princ (strcat _ty "\\t" _ly "\\t" _cl "\\t" (_fnum (car _p)) "\\t" (_fnum (cadr _p)) "\\t" (_fnum _h) "\\t" (_fnum _r) "\\t" _tx "\\n") _f))
-      ((= _ty "DIMENSION")
-        (setq _p10 (cdr (assoc 10 _e)) _p11 (cdr (assoc 11 _e)) _p13 (cdr (assoc 13 _e)) _p14 (cdr (assoc 14 _e))
-              _mv (if (assoc 42 _e) (cdr (assoc 42 _e)) 0.0)
-              _tx (_clean (cdr (assoc 1 _e))))
-        (defun _pt2 (pt) (if pt (strcat (_fnum (car pt)) "," (_fnum (cadr pt))) ""))
-        (princ (strcat "DIMENSION\\t" _ly "\\t" _cl "\\t" (_pt2 _p10) "\\t" (_pt2 _p11) "\\t" (_pt2 _p13) "\\t" (_pt2 _p14) "\\t" (_fnum _mv) "\\t" _tx "\\n") _f)))
+    (_emit_ent (entget (ssname _ss _i)) 0.0 0.0 1.0 1.0 0.0 1.0 0.0 "" 0 0)
     (setq _i (1+ _i))))
 (close _f) (setq _f nil)
 "OK"
@@ -1692,6 +2258,29 @@ def act_preview(args: dict[str, Any]) -> dict[str, Any]:
             return None
         a, b = s.split(",", 1)
         return (float(a), float(b))
+
+    def _expand_bulge_seg(x1: float, y1: float, x2: float, y2: float, b: float) -> list[tuple[float, float]]:
+        if abs(b) < 1e-6:
+            return [(x2, y2)]
+        dx, dy = x2 - x1, y2 - y1
+        chord = math.hypot(dx, dy)
+        if chord < 1e-9:
+            return [(x2, y2)]
+        theta = 4.0 * math.atan(b)
+        r = chord / (2.0 * abs(math.sin(theta / 2.0)))
+        mx, my = (x1 + x2) / 2.0, (y1 + y2) / 2.0
+        h = math.sqrt(max(r * r - (chord / 2.0) ** 2, 0.0))
+        sign = 1.0 if b > 0 else -1.0
+        if abs(b) > 1.0:
+            sign = -sign
+        cx = mx - sign * h * (dy / chord)
+        cy = my + sign * h * (dx / chord)
+        a1 = math.atan2(y1 - cy, x1 - cx)
+        steps = max(6, int(abs(theta) / (math.pi / 12.0)))
+        return [
+            (cx + r * math.cos(a1 + theta * k / steps), cy + r * math.sin(a1 + theta * k / steps))
+            for k in range(1, steps + 1)
+        ]
 
     for line in raw_geom.splitlines():
         if not line.strip():
@@ -1718,6 +2307,82 @@ def act_preview(args: dict[str, Any]) -> dict[str, Any]:
                 records.append(
                     {"type": "ARC", "layer": f[1], "color": int(f[2]), "cx": float(f[3]), "cy": float(f[4]), "r": float(f[5]), "sa": float(f[6]), "ea": float(f[7])}
                 )
+            elif tag == "ELLIPSE" and len(f) >= 10:
+                records.append(
+                    {
+                        "type": "ELLIPSE",
+                        "layer": f[1],
+                        "color": int(f[2]),
+                        "cx": float(f[3]),
+                        "cy": float(f[4]),
+                        "mx": float(f[5]),
+                        "my": float(f[6]),
+                        "ratio": float(f[7]),
+                        "sp": float(f[8]),
+                        "ep": float(f[9]),
+                    }
+                )
+            elif tag == "SPLINE" and len(f) >= 7:
+                knots = [float(x) for x in f[4].split(";") if x]
+                ctrl = [pt for s in f[5].split(";") if (pt := parse_pt(s)) is not None]
+                fit = [pt for s in f[6].split(";") if (pt := parse_pt(s)) is not None]
+                records.append({"type": "SPLINE", "layer": f[1], "color": int(f[2]), "deg": int(f[3]), "knots": knots, "ctrl": ctrl, "fit": fit})
+            elif tag in ("SOLID", "3DFACE") and len(f) >= 6:
+                pts = [pt for s in f[3:7] if (pt := parse_pt(s)) is not None]
+                records.append({"type": tag, "layer": f[1], "color": int(f[2]), "pts": pts})
+            elif tag == "HATCH" and len(f) >= 5:
+                loops: list[list[tuple[float, float]]] = []
+                cur_mode = ""
+                pl_verts: list[tuple[float, float, float]] = []
+                edge_pts: list[tuple[float, float]] = []
+
+                def flush_loop() -> None:
+                    nonlocal pl_verts, edge_pts
+                    if cur_mode == "LP" and len(pl_verts) >= 2:
+                        poly: list[tuple[float, float]] = [(pl_verts[0][0], pl_verts[0][1])]
+                        n = len(pl_verts)
+                        for idx in range(n):
+                            x1, y1, b = pl_verts[idx]
+                            x2, y2, _ = pl_verts[(idx + 1) % n]
+                            poly.extend(_expand_bulge_seg(x1, y1, x2, y2, b))
+                        loops.append(poly)
+                    elif cur_mode == "LE" and len(edge_pts) >= 2:
+                        loops.append(list(edge_pts))
+                    pl_verts = []
+                    edge_pts = []
+
+                for tok in f[4:]:
+                    if tok in ("LP", "LE"):
+                        flush_loop()
+                        cur_mode = tok
+                    elif tok.startswith("V,") and cur_mode == "LP":
+                        ps = tok.split(",")
+                        if len(ps) >= 3:
+                            pl_verts.append((float(ps[1]), float(ps[2]), float(ps[3]) if len(ps) >= 4 else 0.0))
+                    elif tok.startswith("E1,") and cur_mode == "LE":
+                        ps = tok.split(",")
+                        if len(ps) >= 5:
+                            p1 = (float(ps[1]), float(ps[2]))
+                            p2 = (float(ps[3]), float(ps[4]))
+                            if not edge_pts or math.hypot(edge_pts[-1][0] - p1[0], edge_pts[-1][1] - p1[1]) > 1e-4:
+                                edge_pts.append(p1)
+                            edge_pts.append(p2)
+                    elif tok.startswith("E2,") and cur_mode == "LE":
+                        ps = tok.split(",")
+                        if len(ps) >= 7:
+                            cx, cy, r = float(ps[1]), float(ps[2]), float(ps[3])
+                            sa, ea = float(ps[4]), float(ps[5])
+                            ccw = int(ps[6]) != 0
+                            span = (ea - sa) if ccw else (sa - ea)
+                            while span <= 1e-6:
+                                span += 2.0 * math.pi
+                            steps = max(16, int(span / (math.pi / 16.0)))
+                            for k in range(steps + 1):
+                                a = (sa + span * k / steps) if ccw else (sa - span * k / steps)
+                                edge_pts.append((cx + r * math.cos(a), cy + r * math.sin(a)))
+                flush_loop()
+                if loops:
+                    records.append({"type": "HATCH", "layer": f[1], "color": int(f[2]), "solid": f[3] == "1", "loops": loops})
             elif tag in ("POINT", "INSERT") and len(f) >= 5:
                 records.append({"type": tag, "layer": f[1], "color": int(f[2]), "x": float(f[3]), "y": float(f[4])})
             elif tag in ("TEXT", "MTEXT") and len(f) >= 8:
@@ -1799,11 +2464,11 @@ TOOLS: list[dict[str, Any]] = [
     {
         "name": "autocad",
         "description": (
-            "Unified AutoCAD tool for .dwg/.dxf files inside the project folder (relative paths only; auto-detects AutoCAD on first use). "
-            "Actions: setup (detect config), status (engine & drawing info), open (select/create .dwg), "
-            "draw (batch layers & line/polyline/rectangle/circle/arc/point/text/mtext/insert/dim_linear/dim_aligned; use spec_file for >30), "
-            "entities (list/export TSV), modify (erase/move/layer/color by handles), lisp (pure AutoLISP via code/file; no ActiveX), "
-            "command (underscore command/args), undo (roll back snapshots), export (.dwg/.dxf copy), preview (PNG preview & optional open_in_app)."
+            "Unified AutoCAD tool for project-relative .dwg/.dxf files (auto-detects AutoCAD on first use). "
+            "Actions: setup, status (engine/drawings list), open, "
+            "draw (layers + line/polyline/rectangle/polygon/circle/arc/ellipse/spline/hatch/solid/point/text/mtext/insert/dim_*; spec_file for >30), "
+            "entities (list/TSV), modify (erase/move/copy/rotate/scale/mirror/layer/color), "
+            "lisp (pure AutoLISP; no ActiveX), command, undo, export, preview (PNG + open_in_app)."
         ),
         "inputSchema": {
             "type": "object",
@@ -1812,37 +2477,41 @@ TOOLS: list[dict[str, Any]] = [
                 "action": {
                     "type": "string",
                     "enum": ["setup", "status", "open", "draw", "entities", "modify", "lisp", "command", "undo", "export", "preview"],
-                    "description": "Operation to run.",
+                    "description": "Operation.",
                 },
-                "drawing": {"type": "string", "description": "Optional relative .dwg/.dxf overriding active drawing."},
-                "path": {"type": "string", "description": "Relative path (open, export, or preview PNG)."},
-                "create_if_missing": {"type": "boolean", "description": "open: create .dwg from acadiso.dwt if missing."},
-                "open_in_app": {"type": "boolean", "description": "open/preview: open drawing in AutoCAD."},
-                "include_drawing": {"type": "boolean", "description": "status: include active drawing metadata (default true)."},
-                "redetect": {"type": "boolean", "description": "setup: force re-detection (default true)."},
-                "layers": {"type": "array", "items": {"type": "object"}, "description": "draw: [{name, color?, linetype?}]."},
-                "entities": {"type": "array", "items": {"type": "object"}, "description": "draw: entity objects (use spec_file for >30)."},
+                "drawing": {"type": "string", "description": "Relative .dwg/.dxf override."},
+                "path": {"type": "string", "description": "Relative path (open/export/preview)."},
+                "create_if_missing": {"type": "boolean", "description": "open: create .dwg from template."},
+                "open_in_app": {"type": "boolean", "description": "open/preview: open in AutoCAD."},
+                "include_drawing": {"type": "boolean", "description": "status: query active drawing."},
+                "redetect": {"type": "boolean", "description": "setup: re-detect config."},
+                "layers": {"type": "array", "items": {"type": "object"}, "description": "draw: [{name,color?,linetype?,lineweight?,plot?}]."},
+                "entities": {"type": "array", "items": {"type": "object"}, "description": "draw: entity specs (spec_file for >30)."},
                 "spec_file": {"type": "string", "description": "draw: relative JSON spec file."},
-                "insunits": {"type": "integer", "description": "draw: INSUNITS (4=mm, 5=cm, 6=m)."},
-                "zoom_extents": {"type": "boolean", "description": "draw: zoom extents before save (default true)."},
-                "layer": {"type": "string", "description": "entities filter or modify target layer."},
-                "types": {"type": "string", "description": "entities: DXF type filter (default '*')."},
-                "limit": {"type": "integer", "description": "entities: max inline rows (default 200)."},
-                "to_file": {"type": "string", "description": "entities: relative TSV output path."},
+                "insunits": {"type": "integer", "description": "draw: INSUNITS (4=mm,5=cm,6=m)."},
+                "zoom_extents": {"type": "boolean", "description": "draw: zoom extents (default true)."},
+                "layer": {"type": "string", "description": "entities filter or modify layer."},
+                "types": {"type": "string", "description": "entities: DXF type filter."},
+                "limit": {"type": "integer", "description": "entities: max inline rows."},
+                "to_file": {"type": "string", "description": "entities: relative TSV path."},
                 "handles": {"type": "array", "items": {"type": "string"}, "description": "modify: entity handles."},
                 "erase": {"type": "boolean", "description": "modify: delete entities."},
-                "move": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2, "description": "modify: [dx, dy]."},
-                "color": {"type": "integer", "description": "modify: ACI color (1-256)."},
+                "move": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2, "description": "modify: [dx,dy]."},
+                "copy": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2, "description": "modify: duplicate by [dx,dy]."},
+                "rotate": {"description": "modify: angle deg or {angle,base?}."},
+                "scale": {"description": "modify: factor or {factor,base?}."},
+                "mirror": {"type": "object", "description": "modify: {p1,p2,delete_source?}."},
+                "color": {"type": "integer", "description": "modify: ACI color 1-256."},
                 "code": {"type": "string", "description": "lisp: inline AutoLISP (<=3 KB)."},
                 "file": {"type": "string", "description": "lisp: relative .lsp file."},
-                "command": {"type": "string", "description": "command: whitespace-separated command."},
+                "command": {"type": "string", "description": "command: underscore command string."},
                 "args": {"type": "array", "items": {"type": "string"}, "description": "command: explicit token list."},
-                "save": {"type": "boolean", "description": "lisp (default false) / command (default true): save changes."},
-                "steps": {"type": "integer", "description": "undo: snapshot steps (default 1)."},
-                "format": {"type": "string", "description": "export: DWG version or 'DXF'."},
-                "out_png": {"type": "string", "description": "preview: relative PNG output path."},
-                "max_size": {"type": "integer", "description": "preview: max pixel size (200..4096)."},
-                "timeout": {"type": "number", "description": "lisp/command timeout seconds (10..300)."},
+                "save": {"type": "boolean", "description": "lisp(false)/command(true): save."},
+                "steps": {"type": "integer", "description": "undo: snapshot steps."},
+                "format": {"type": "string", "description": "export: DWG version or DXF."},
+                "out_png": {"type": "string", "description": "preview: relative PNG path."},
+                "max_size": {"type": "integer", "description": "preview: max pixels 200..4096."},
+                "timeout": {"type": "number", "description": "lisp/command timeout (s)."},
             },
         },
     }
@@ -1864,18 +2533,20 @@ PROMPTS: list[dict[str, Any]] = [
 
 DRAFTING_GUIDE_TEXT = """Follow this measured workflow using the single `autocad` tool, and reply in the user's language:
 
-1. Status & drawing selection: call `autocad(action="status")` (auto-configures on first use), then `autocad(action="open", path="<relative>.dwg", create_if_missing=true)`. Always use project-relative paths.
+1. Status & drawing selection: call `autocad(action="status")` (auto-configures on first use and lists existing `project_drawings`), then `autocad(action="open", path="<relative>.dwg", create_if_missing=true)`. Always use project-relative paths.
 2. Confirm units & dimensions: verify `insunits` and list all required dimensions. Never invent missing dimensions or tolerances—ask the user first.
-3. Plan layers & batch draw: call `autocad(action="draw", layers=[...], entities=[...])`. Entity types:
-   - `line{start,end}`, `polyline{points,closed?,bulges?}`, `rectangle{corner1,corner2}`
-   - `circle{center,radius}`, `arc{center,radius,start_angle,end_angle}`, `point{at}`
-   - `text{at,text,height?,rotation?,style?}`, `mtext{at,text,height?,width?}`, `insert{block,at,scale?,rotation?}`
-   - `dim_linear{p1,p2,dim_at,rotation?}`, `dim_aligned{p1,p2,dim_at}`
+3. Plan layers & batch draw: call `autocad(action="draw", layers=[{name, color?, linetype?, lineweight?, plot?}], entities=[...])`. Existing layers passed in `layers` are updated in place. Entity types:
+   - `line{start,end}`, `polyline{points,closed?,bulges?}`, `rectangle{corner1,corner2}`, `polygon{center,radius,sides,rotation?,inscribed?}`
+   - `circle{center,radius}`, `arc{center,radius,start_angle,end_angle}`, `ellipse{center,(major_axis,ratio)|(rx,ry,rotation?),start_param?,end_param?}`
+   - `spline{points,closed?}`, `hatch{pattern?,scale?,angle?,boundary?|boundary_handles?,keep_boundary?}`, `solid{points}`, `point{at}`
+   - `text{at,text,height?,rotation?,style?,align?}`, `mtext{at,text,height?,width?,rotation?,attachment?}`, `insert{block,at,scale?,rotation?}`
+   - `dim_linear{p1,p2,dim_at,rotation?}`, `dim_aligned{p1,p2,dim_at}`, `dim_radius{handle|(center,radius),dim_at,angle?}`, `dim_diameter{handle|(center,radius),dim_at,angle?}`, `dim_angular{vertex,p1,p2,dim_at}`
    For >30 entities (or arguments approaching ~3 KB), write a JSON spec file in the project folder and pass `spec_file`.
-4. Read back & verify geometry: call `autocad(action="entities")` and `autocad(action="status")` to verify actual coordinates, radii, layers, and counts from the saved `.dwg`.
-5. Visual check & open: call `autocad(action="preview")` to inspect the rendered PNG. Pass `open_in_app=true` when ready to open the verified `.dwg` in AutoCAD.
-6. Export & recovery: use `autocad(action="export", path="...", format="2018"|"DXF")` to save copies, or `autocad(action="undo", steps=1)` to roll back any write batch.
-7. AutoLISP rules: `autocad(action="lisp")` supports pure AutoLISP only (`entmake`, `entget`, `entmod`, `ssget`, `command`; no `vla-*`/`vlax-*`). For scripts >3 KB, save a `.lsp` file in the project folder and pass `file`."""
+4. Edit & transform: call `autocad(action="modify", handles=[...], move?|copy?|rotate?|scale?|mirror?|layer?|color?|erase?)`.
+5. Read back & verify geometry: call `autocad(action="entities")` and `autocad(action="status")` to verify actual coordinates, radii, layers, and counts from the saved `.dwg`.
+6. Visual check & open: call `autocad(action="preview")` to inspect the rendered PNG (renders lines, polylines, circles, arcs, ellipses, splines, hatches, solids, text, dims, and expanded blocks). Pass `open_in_app=true` when ready to open the verified `.dwg` in AutoCAD.
+7. Export & recovery: use `autocad(action="export", path="...", format="2018"|"DXF")` to save copies, or `autocad(action="undo", steps=1)` to roll back any write batch.
+8. AutoLISP & commands: `autocad(action="lisp")` supports pure AutoLISP (`entmake`, `entget`, `entmod`, `ssget`, `command`; no `vla-*`/`vlax-*`), and `autocad(action="command")` runs any underscore AutoCAD command (`_.PURGE`, `_.AUDIT`, `_.FILLET`, `_.CHAMFER`, `_.OFFSET`, `_.TRIM`, `_.ARRAY`, 3D modeling, etc.). For scripts >3 KB, save a `.lsp` file in the project folder and pass `file`."""
 
 
 # ---------------------------------------------------------------------------
