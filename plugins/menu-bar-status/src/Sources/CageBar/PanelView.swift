@@ -15,6 +15,12 @@ struct PanelView: View {
             }
         }
         .frame(width: 340)
+        // Measured at its natural height, then pinned to the top of the
+        // window with the material filling all of it. While the window is
+        // taller than the content (it is, for a moment, whenever the list gets
+        // shorter) nothing moves but the window's bottom edge.
+        .background(WindowFitter())
+        .frame(maxHeight: .infinity, alignment: .top)
         // The material system menus are made of. The panel window's own
         // material is far more see-through, and turns muddy over a dark window.
         .background(MenuMaterial())
@@ -459,7 +465,7 @@ private struct SessionRow: View {
 /// The frosted material of a system menu, blurring what is behind the panel.
 private struct MenuMaterial: NSViewRepresentable {
     func makeNSView(context: Context) -> NSVisualEffectView {
-        let view = WindowFittingEffectView()
+        let view = NSVisualEffectView()
         view.material = .menu
         view.blendingMode = .behindWindow
         view.state = .active
@@ -470,28 +476,29 @@ private struct MenuMaterial: NSViewRepresentable {
 }
 
 /// Keeps the panel window as tall as its content. The window grows with the
-/// content by itself but never shrinks back, so a shorter list (say, a state
-/// group going away) would float inside a too-tall window: off its rounded
-/// edges, square-cornered, and away from the menu bar. This view backs the
-/// whole content, so its height is the height the window should have.
-private final class WindowFittingEffectView: NSVisualEffectView {
-    override func layout() {
-        super.layout()
-        fitWindow()
-    }
+/// content by itself but never shrinks back, so a shorter list (a group
+/// folded, a state group gone) would leave it too tall. This view sits behind
+/// the content at the content's natural size, so its height is the height
+/// the window should have.
+private struct WindowFitter: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView { FittingView() }
+    func updateNSView(_ view: NSView, context: Context) {}
 
-    private func fitWindow() {
-        guard let window, let content = window.contentView else { return }
-        guard abs(content.bounds.height - bounds.height) > 0.5 else { return }
-        // After this layout pass: resizing the window during it is not allowed.
-        DispatchQueue.main.async { [weak self] in
-            guard let self, let window = self.window, let content = window.contentView else { return }
-            let surplus = content.bounds.height - self.bounds.height
-            guard abs(surplus) > 0.5, self.bounds.height > 1 else { return }
-            var frame = window.frame
-            frame.origin.y += surplus // the top edge stays under the menu bar
-            frame.size.height -= surplus
-            window.setFrame(frame, display: true)
+    private final class FittingView: NSView {
+        override func layout() {
+            super.layout()
+            guard let window, let content = window.contentView,
+                  abs(content.bounds.height - bounds.height) > 0.5 else { return }
+            // After this layout pass: resizing the window during it is not allowed.
+            DispatchQueue.main.async { [weak self] in
+                guard let self, let window = self.window, let content = window.contentView else { return }
+                let surplus = content.bounds.height - self.bounds.height
+                guard abs(surplus) > 0.5, self.bounds.height > 1 else { return }
+                var frame = window.frame
+                frame.origin.y += surplus // the top edge stays under the menu bar
+                frame.size.height -= surplus
+                window.setFrame(frame, display: true)
+            }
         }
     }
 }
