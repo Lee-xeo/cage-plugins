@@ -487,18 +487,24 @@ private struct WindowFitter: NSViewRepresentable {
     private final class FittingView: NSView {
         override func layout() {
             super.layout()
-            guard let window, let content = window.contentView,
-                  abs(content.bounds.height - bounds.height) > 0.5 else { return }
-            // After this layout pass: resizing the window during it is not allowed.
-            DispatchQueue.main.async { [weak self] in
-                guard let self, let window = self.window, let content = window.contentView else { return }
-                let surplus = content.bounds.height - self.bounds.height
-                guard abs(surplus) > 0.5, self.bounds.height > 1 else { return }
-                var frame = window.frame
-                frame.origin.y += surplus // the top edge stays under the menu bar
-                frame.size.height -= surplus
-                window.setFrame(frame, display: true)
-            }
+            // In this same pass, so the content's new layout and the window's
+            // new size reach the screen in one frame. Done a moment later, the
+            // old-sized window shows for a frame and the panel seems to twitch.
+            guard !fitting, bounds.height > 1, let window, let content = window.contentView else { return }
+            // The window's content has no height yet in the first pass after
+            // the panel opens; fitting to that would stretch the window.
+            guard content.bounds.height > 1 else { return }
+            let surplus = content.bounds.height - bounds.height
+            guard abs(surplus) > 0.5 else { return }
+            fitting = true
+            defer { fitting = false }
+            var frame = window.frame
+            frame.origin.y += surplus // the top edge stays under the menu bar
+            frame.size.height -= surplus
+            window.setFrame(frame, display: true)
         }
+
+        /// Resizing the window lays this view out again; that pass must not resize.
+        private var fitting = false
     }
 }
