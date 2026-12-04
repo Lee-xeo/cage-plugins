@@ -1,0 +1,62 @@
+{
+  "zh-CN": {
+    "displayName": "顶栏状态",
+    "description": "在 macOS 顶部菜单栏添加一个图标，点开即可查看正在运行的会话和各个 Claude 账号的额度。"
+  },
+  "zh-TW": {
+    "displayName": "選單列狀態",
+    "description": "在 macOS 選單列加入一個圖示，點開即可查看執行中的工作階段與各個 Claude 帳號的額度。"
+  },
+  "ru": {
+    "displayName": "Статус в строке меню",
+    "description": "Добавляет в строку меню macOS значок, открывающий панель с запущенными сеансами и квотой учётных записей Claude."
+  },
+  "ar": {
+    "displayName": "الحالة في شريط القوائم",
+    "description": "يضيف أيقونة إلى شريط القوائم في macOS تفتح لوحة تعرض الجلسات الجارية وحصة حسابات Claude."
+  },
+  "fa": {
+    "displayName": "وضعیت در نوار منو",
+    "description": "نمادی به نوار منوی macOS اضافه می‌کند که پنلی از نشست‌های در حال اجرا و سهمیهٔ حساب‌های Claude را باز می‌کند."
+  },
+  "ko": {
+    "displayName": "메뉴 막대 상태",
+    "description": "macOS 메뉴 막대에 아이콘을 추가하여 실행 중인 세션과 Claude 계정 사용 한도를 보여 주는 패널을 엽니다."
+  },
+  "es": {
+    "displayName": "Estado en la barra de menús",
+    "description": "Añade un icono a la barra de menús de macOS que abre un panel con las sesiones en ejecución y la cuota de las cuentas de Claude."
+  },
+  "my": {
+    "displayName": "မီနူးဘား အခြေအနေ",
+    "description": "macOS မီနူးဘားတွင် အိုင်ကွန်တစ်ခု ထည့်ပေးပြီး လုပ်ဆောင်နေသော ဆက်ရှင်များနှင့် Claude အကောင့်များ၏ ခွဲတမ်းကို ပြသသည့် အကန့်ကို ဖွင့်ပေးသည်။"
+  },
+  "be": {
+    "displayName": "Стан у радку меню",
+    "description": "Дадае ў радок меню macOS значок, які адкрывае панэль з запушчанымі сеансамі і квотай уліковых запісаў Claude."
+  },
+  "ps": {
+    "displayName": "د مینو پټې حالت",
+    "description": "د macOS د مینو پټې ته یو انځورن اضافه کوي چې د روانو ناستو او د Claude حسابونو د ونډې پینل پرانیزي."
+  },
+  "prs": {
+    "displayName": "وضعیت در نوار منو",
+    "description": "یک آیکن به نوار منوی macOS اضافه می‌کند که پنلی از جلسات در حال اجرا و سهمیهٔ حساب‌های Claude را باز می‌کند."
+  },
+  "am": {
+    "displayName": "የምናሌ አሞሌ ሁኔታ",
+    "description": "በ macOS ምናሌ አሞሌ ላይ አዶ ያክላል፤ አዶው በሂደት ላይ ያሉ ክፍለ ጊዜዎችን እና የ Claude መለያዎችን ኮታ የሚያሳይ ፓነል ይከፍታል።"
+  },
+  "so": {
+    "displayName": "Xaaladda bar-ka menu-ga",
+    "description": "Waxay ku dartaa bar-ka menu-ga ee macOS astaan furta guddi muujinaya fadhiyada socda iyo qoondada akoonnada Claude."
+  },
+  "ti": {
+    "displayName": "ኩነታት መስመር ምናሌ",
+    "description": "ኣብ መስመር ምናሌ macOS ኣይኮን ይውስኽ፤ እቲ ኣይኮን ዝሰርሑ ዘለዉ ክፍለ-ግዜታትን ኮታ ሕሳባት Claude ዘርኢ ፓነል ይኸፍት።"
+  },
+  "fr": {
+    "displayName": "État dans la barre des menus",
+    "description": "Ajoute à la barre des menus de macOS une icône qui ouvre un panneau des sessions en cours et du quota des comptes Claude."
+  }
+}
