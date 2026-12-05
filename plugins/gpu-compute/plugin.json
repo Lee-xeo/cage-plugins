@@ -1,0 +1,26 @@
+{
+  "name": "gpu-compute",
+  "displayName": "GPU Compute",
+  "version": "0.1.0",
+  "description": "Runs Python training and test jobs on this computer's GPUs in the open project after you approve, and returns their logs and results.",
+  "icon": "icon.svg",
+  "engines": { "cage": ">=0.2.0" },
+  "kind": "host",
+  "platforms": ["darwin", "linux", "windows"],
+  "permissions": ["commands", "files", "network"],
+  "categories": ["developer", "system"],
+  "contributes": {
+    "mcpServers": [
+      { "id": "gpu", "command": ["python3", "-I", "-B", "server.py", "${PROJECT_DIR}"] }
+    ],
+    "settings": [
+      {
+        "id": "python",
+        "title": "Python interpreter",
+        "description": "Interpreter for runs that name none, such as a conda environment with a CUDA build of PyTorch: an absolute path, a path relative to the project, or a command name. Leave empty to use the Python that starts this plugin.",
+        "type": "string",
+        "env": "GPU_COMPUTE_PYTHON"
+      }
+    ]
+  }
+}

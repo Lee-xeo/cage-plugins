@@ -1494,6 +1494,123 @@
       "bytes": 20521
     },
     {
+      "name": "gpu-compute",
+      "version": "0.1.0",
+      "description": "Runs Python training and test jobs on this computer's GPUs in the open project after you approve, and returns their logs and results.",
+      "permissions": [
+        "commands",
+        "files",
+        "network"
+      ],
+      "author": {
+        "name": "Miyako-kawaii"
+      },
+      "i18n": {
+        "zh-CN": {
+          "displayName": "本地 GPU 计算",
+          "description": "查看本机显卡状态与显存占用；经你确认后，在当前项目中调用本机 GPU 运行 Python 训练或测试任务，并返回日志与结果。"
+        },
+        "zh-TW": {
+          "displayName": "本機 GPU 運算",
+          "description": "查看本機顯示卡狀態與顯示記憶體使用量；經你確認後，在目前專案中使用本機 GPU 執行 Python 訓練或測試工作，並回傳記錄與結果。"
+        },
+        "ru": {
+          "displayName": "Локальные GPU-вычисления",
+          "description": "Показывает состояние видеокарт и занятость видеопамяти этого компьютера; после вашего подтверждения запускает обучение или тесты на Python на локальном GPU в текущем проекте и возвращает журнал и результаты."
+        },
+        "ar": {
+          "displayName": "حوسبة GPU المحلية",
+          "description": "يعرض حالة بطاقات الرسوميات واستخدام ذاكرتها على هذا الكمبيوتر، وبعد موافقتك يشغّل مهام تدريب أو اختبار بلغة Python على وحدة GPU المحلية داخل المشروع الحالي ويعيد السجلات والنتائج."
+        },
+        "fa": {
+          "displayName": "محاسبات GPU محلی",
+          "description": "وضعیت کارت‌های گرافیک و مصرف حافظهٔ آن‌ها را در این رایانه نشان می‌دهد و پس از تأیید شما، کارهای آموزش یا آزمون پایتون را با GPU محلی در پروژهٔ فعلی اجرا می‌کند و گزارش‌ها و نتایج را برمی‌گرداند."
+        },
+        "ko": {
+          "displayName": "로컬 GPU 연산",
+          "description": "이 컴퓨터의 GPU 상태와 메모리 사용량을 확인하고, 승인을 받은 뒤 현재 프로젝트에서 로컬 GPU로 Python 학습 또는 테스트 작업을 실행하여 로그와 결과를 돌려줍니다."
+        },
+        "es": {
+          "displayName": "Cómputo GPU local",
+          "description": "Muestra el estado de las GPU de este equipo y el uso de su memoria; tras tu aprobación, ejecuta trabajos de entrenamiento o pruebas en Python con la GPU local dentro del proyecto actual y devuelve los registros y resultados."
+        },
+        "my": {
+          "displayName": "စက်တွင်း GPU တွက်ချက်မှု",
+          "description": "ဤကွန်ပျူတာရှိ GPU အခြေအနေနှင့် မှတ်ဉာဏ်အသုံးပြုမှုကို ပြသပြီး၊ သင်အတည်ပြုပြီးနောက် လက်ရှိပရောဂျက်တွင် စက်တွင်း GPU ဖြင့် Python လေ့ကျင့်မှု သို့မဟုတ် စမ်းသပ်မှုအလုပ်များကို လုပ်ဆောင်ကာ မှတ်တမ်းနှင့် ရလဒ်များကို ပြန်ပေးသည်။"
+        },
+        "be": {
+          "displayName": "Лакальныя GPU-вылічэнні",
+          "description": "Паказвае стан відэакарт і занятасць відэапамяці гэтага камп'ютара; пасля вашага пацвярджэння запускае навучанне або тэсты на Python на лакальным GPU у бягучым праекце і вяртае журнал і вынікі."
+        },
+        "ps": {
+          "displayName": "سیمه ییز GPU محاسبه",
+          "description": "د دې کمپیوټر د GPU حالت او د حافظې کارونه ښيي، او ستاسو له تایید وروسته په اوسني پروژه کې د ځایي GPU سره د Python روزنې یا ازموینې دندې چلوي او لاګونه او پایلې بیرته ورکوي."
+        },
+        "prs": {
+          "displayName": "محاسبات GPU محلی",
+          "description": "وضعیت GPU و مصرف حافظهٔ آن را در این کمپیوتر نشان می‌دهد و پس از تأیید شما، کارهای آموزش یا آزمایش پایتون را با GPU محلی در پروژهٔ فعلی اجرا کرده و گزارش‌ها و نتایج را برمی‌گرداند."
+        },
+        "am": {
+          "displayName": "የአካባቢ GPU ስሌት",
+          "description": "የዚህን ኮምፒውተር GPU ሁኔታ እና የማህደረ ትውስታ አጠቃቀም ያሳያል፤ ካጸደቁ በኋላ አሁን ባለው ፕሮጀክት ውስጥ በአካባቢው GPU የPython ስልጠና ወይም ሙከራ ሥራዎችን ያሂዳል፣ መዝገቦችንና ውጤቶችን ይመልሳል።"
+        },
+        "so": {
+          "displayName": "Xisaabinta GPU Maxalliga",
+          "description": "Wuxuu muujiyaa xaaladda GPU-yada kombiyuutarkan iyo isticmaalka xusuustooda; markaad oggolaato kadib, wuxuu mashruuca hadda furan ku socodsiiyaa hawlaha tababarka ama tijaabada Python isagoo adeegsanaya GPU-ga maxalliga ah, wuxuuna soo celiyaa diiwaannada iyo natiijooyinka."
+        },
+        "ti": {
+          "displayName": "ከባቢያዊ GPU ሕሳብ",
+          "description": "ኩነታት GPU ናይዚ ኮምፒዩተርን ኣጠቓቕማ ዝኽሩን የርኢ፤ ድሕሪ ፍቓድካ ኣብቲ ሕጂ ዘሎ ፕሮጀክት ብከባቢያዊ GPU ናይ Python ስልጠና ወይ ፈተና ስራሓት የካይድ፣ መዝገባትን ውጽኢታትን ይመልስ።"
+        },
+        "fr": {
+          "displayName": "Calcul GPU local",
+          "description": "Affiche l'état des GPU de cet ordinateur et l'occupation de leur mémoire ; après votre accord, lance des entraînements ou des tests Python sur le GPU local dans le projet ouvert et renvoie les journaux et les résultats."
+        }
+      },
+      "displayName": "GPU Compute",
+      "platforms": [
+        "darwin",
+        "linux",
+        "windows"
+      ],
+      "categories": [
+        "developer",
+        "system"
+      ],
+      "kind": "host",
+      "engines": {
+        "cage": ">=0.2.0"
+      },
+      "contributes": {
+        "mcpServers": [
+          {
+            "id": "gpu",
+            "command": [
+              "python3",
+              "-I",
+              "-B",
+              "server.py",
+              "${PROJECT_DIR}"
+            ]
+          }
+        ],
+        "settings": [
+          {
+            "id": "python",
+            "title": "Python interpreter",
+            "description": "Interpreter for runs that name none, such as a conda environment with a CUDA build of PyTorch: an absolute path, a path relative to the project, or a command name. Leave empty to use the Python that starts this plugin.",
+            "type": "string",
+            "env": "GPU_COMPUTE_PYTHON"
+          }
+        ]
+      },
+      "runtime": "python3",
+      "icon": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/plugins/gpu-compute/icon.svg",
+      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/gpu-compute-0.1.0.tar.gz",
+      "sha256": "0b870bcc3bba26677ea364ef14f07768c46d18838513695aeb3eb3150dc51fb1",
+      "bytes": 23441
+    },
+    {
       "name": "host-latex",
       "version": "0.2.0",
       "description": "Uses TeX Live already installed on this computer to turn your project's LaTeX files into PDFs and saves them in the project.",

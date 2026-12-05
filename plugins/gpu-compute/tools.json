@@ -1,0 +1,137 @@
+[
+  {
+    "name": "gpu_info",
+    "title": "GPU status",
+    "description": "Show this computer's GPUs: model, driver, memory use, utilization and temperature (nvidia-smi, rocm-smi or the macOS system report), and whether the Python used for runs can see CUDA, ROCm or MPS through PyTorch. Call this before a first run to pick a device and an interpreter.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "python_path": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Python interpreter to check instead of the default one: an absolute path, a path relative to the project such as .venv/bin/python, or a command name such as python3."
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": { "readOnlyHint": true, "openWorldHint": false }
+  },
+  {
+    "name": "gpu_processes",
+    "title": "GPU processes",
+    "description": "List the processes currently using GPU memory on this computer, with the job started by gpu_run that owns each one when there is one.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "annotations": { "readOnlyHint": true, "openWorldHint": false }
+  },
+  {
+    "name": "gpu_run",
+    "title": "Run with the local GPU",
+    "description": "Start a Python script, a pytest suite or a uv command in the current project with direct access to this computer's GPUs, then wait up to wait_seconds for it. The program runs without a shell, output and errors go to one log, and Python output is unbuffered. Returns the exit code and the end of the log when it finishes in time; otherwise returns a job_id while it keeps running, so you can follow it with gpu_job. Paths are relative to the project root, which is the same folder you edit.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "runner": {
+          "type": "string",
+          "enum": ["python", "pytest", "uv"],
+          "description": "python runs `<interpreter> <args>`, pytest runs `<interpreter> -m pytest <args>`, uv runs `uv <args>` (for example run train.py)."
+        },
+        "args": {
+          "type": "array",
+          "items": { "type": "string", "maxLength": 1000 },
+          "maxItems": 64,
+          "description": "Arguments passed to the runner as they are, for example [\"train.py\", \"--epochs\", \"3\"] or [\"tests/test_model.py\", \"-x\", \"-q\"]."
+        },
+        "cwd": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Working directory relative to the project root. Defaults to the project root."
+        },
+        "python_path": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Interpreter for the python and pytest runners: an absolute path, a path relative to the project, or a command name. Defaults to the interpreter chosen in the plugin settings, else the one running this tool."
+        },
+        "cuda_visible_devices": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Value for CUDA_VISIBLE_DEVICES, for example \"0\" or \"0,1\". Leave it out to use every GPU."
+        },
+        "env": {
+          "type": "object",
+          "additionalProperties": { "type": "string", "maxLength": 1000 },
+          "maxProperties": 32,
+          "description": "Extra environment variables for the program, for example {\"WANDB_MODE\": \"offline\"}."
+        },
+        "log_file": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Optional project-relative .log or .txt file that receives the full output while it runs, for example runs/train.log, so the whole log can be read from the project. An existing file is replaced. Without it the log is kept in this computer's cache and read with gpu_job."
+        },
+        "timeout_seconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 86400,
+          "description": "Stop the program and its child processes after this many seconds. Default 7200, at most 86400."
+        },
+        "wait_seconds": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1800,
+          "description": "How long to wait for the program before returning while it keeps running. Default 120, at most 1800; use 0 to return at once."
+        },
+        "tail_bytes": {
+          "type": "integer",
+          "minimum": 500,
+          "maximum": 60000,
+          "description": "How much of the end of the log to return. Default 12000."
+        }
+      },
+      "required": ["runner", "args"],
+      "additionalProperties": false
+    },
+    "annotations": { "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false }
+  },
+  {
+    "name": "gpu_job",
+    "title": "Follow a GPU job",
+    "description": "Follow a job started by gpu_run: wait for it to finish, read its log, or cancel it together with its child processes. Without job_id, lists recent jobs. While waiting, returns as soon as the job ends. Without log_offset the end of the log is returned; with log_offset the log is read from that byte so a long log can be paged with next_offset.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "job_id": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "Job to follow, as returned by gpu_run. Leave it out to list recent jobs."
+        },
+        "action": {
+          "type": "string",
+          "enum": ["status", "cancel"],
+          "description": "status (default) reports the job and its log; cancel stops it."
+        },
+        "wait_seconds": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1800,
+          "description": "With status, wait up to this many seconds for a running job to finish. Default 60, at most 1800."
+        },
+        "log_offset": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Read the log from this byte instead of returning its end. Use next_offset from the previous answer to continue."
+        },
+        "tail_bytes": {
+          "type": "integer",
+          "minimum": 500,
+          "maximum": 60000,
+          "description": "How much log to return. Default 12000."
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": { "readOnlyHint": false, "destructiveHint": true, "openWorldHint": false }
+  }
+]
