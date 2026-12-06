@@ -3,6 +3,7 @@
   "displayName": "Claude Companion",
   "version": "0.1.0",
   "description": "Shows remaining account quota, reply notifications and local turn usage in the default desktop window.",
+  "icon": "view/art/icon.png",
   "engines": {
     "cage": ">=0.2.4"
   },
