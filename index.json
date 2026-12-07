@@ -2114,6 +2114,114 @@
       "bytes": 27747
     },
     {
+      "name": "session-meter",
+      "version": "0.2.7",
+      "description": "Shows each running Claude Code session's model, reasoning effort and context use, plus 5-hour and 7-day usage limits, in a floating overlay, the terminal status line and a tool for Claude. Can also set the point at which sessions compact automatically.",
+      "permissions": [],
+      "author": {
+        "name": "YiFengTang94"
+      },
+      "i18n": {
+        "zh-CN": {
+          "displayName": "会话用量",
+          "description": "在浮窗、终端状态栏和 Claude 工具中显示每个运行中的 Claude Code 会话的模型、推理强度与 context 占用，以及 5 小时和 7 天额度的消耗；还可以设置会话自动压缩的时机。"
+        },
+        "zh-TW": {
+          "displayName": "工作階段用量",
+          "description": "在浮動視窗、終端機狀態列與 Claude 工具中顯示每個執行中的 Claude Code 工作階段的模型、推理強度與 context 使用量，以及 5 小時與 7 天額度的消耗；還可以設定工作階段自動壓縮的時機。"
+        },
+        "ru": {
+          "displayName": "Монитор сеансов",
+          "description": "Показывает модель, уровень рассуждений и заполнение контекста каждого запущенного сеанса Claude Code, а также расход 5-часового и 7-дневного лимитов — в плавающем окне, в строке состояния терминала и как инструмент для Claude. Позволяет задать момент автоматического сжатия контекста."
+        },
+        "ar": {
+          "displayName": "مقياس الجلسات",
+          "description": "يعرض نموذج كل جلسة Claude Code قيد التشغيل ومستوى الاستدلال واستخدام السياق، إضافة إلى استهلاك حدّي الاستخدام لخمس ساعات ولسبعة أيام، في نافذة عائمة وفي شريط حالة الطرفية وكأداة لـ Claude. ويتيح أيضًا تحديد النقطة التي تُضغط عندها الجلسات تلقائيًا."
+        },
+        "fa": {
+          "displayName": "سنجش نشست‌ها",
+          "description": "مدل، سطح استدلال و میزان استفاده از context هر نشست در حال اجرای Claude Code و همچنین مصرف سقف‌های ۵ ساعته و ۷ روزه را در یک پنجره شناور، در نوار وضعیت ترمینال و به صورت ابزار برای Claude نشان می‌دهد. همچنین می‌توان نقطه فشرده‌سازی خودکار نشست‌ها را تنظیم کرد."
+        },
+        "ko": {
+          "displayName": "세션 미터",
+          "description": "실행 중인 각 Claude Code 세션의 모델, 추론 강도, 컨텍스트 사용량과 5시간·7일 사용 한도 소비량을 플로팅 창, 터미널 상태 표시줄, Claude 도구로 보여줍니다. 세션이 자동으로 압축되는 시점도 설정할 수 있습니다."
+        },
+        "es": {
+          "displayName": "Medidor de sesiones",
+          "description": "Muestra el modelo, el nivel de razonamiento y el uso de contexto de cada sesión de Claude Code en ejecución, además del consumo de los límites de 5 horas y de 7 días, en una ventana flotante, en la línea de estado del terminal y como herramienta para Claude. También permite fijar el punto en el que las sesiones se compactan automáticamente."
+        },
+        "my": {
+          "displayName": "ဆက်ရှင်မီတာ",
+          "description": "လည်ပတ်နေသော Claude Code ဆက်ရှင်တစ်ခုစီ၏ မော်ဒယ်၊ ဆင်ခြင်မှုအဆင့်နှင့် context အသုံးပြုမှုကို ၅ နာရီနှင့် ၇ ရက် အသုံးပြုမှုကန့်သတ်ချက်များ၏ သုံးစွဲမှုနှင့်အတူ ဆွဲရွှေ့နိုင်သော ဝင်းဒိုးငယ်၊ တာမီနယ်အခြေအနေပြဘားနှင့် Claude ကိရိယာအဖြစ် ပြသသည်။ ဆက်ရှင်များ အလိုအလျောက် ချုံ့သည့်အမှတ်ကိုလည်း သတ်မှတ်နိုင်သည်။"
+        },
+        "be": {
+          "displayName": "Вымяральнік сеансаў",
+          "description": "Паказвае мадэль, узровень разважанняў і запаўненне кантэксту кожнага запушчанага сеанса Claude Code, а таксама выдатак 5-гадзіннага і 7-дзённага лімітаў — у плавальным акне, у радку стану тэрмінала і як інструмент для Claude. Дазваляе задаць момант аўтаматычнага сціскання кантэксту."
+        },
+        "ps": {
+          "displayName": "د ناستو میټر",
+          "description": "د هرې روانې Claude Code ناستې ماډل، د استدلال کچه او د context کارول، او همدارنګه د ۵ ساعتونو او ۷ ورځو د کارونې د حدونو لګښت په یوه لامبو وهونکې کړکۍ، د ټرمینل د حالت په کرښه او د Claude لپاره د وسیلې په توګه ښيي. همدارنګه هغه ټکی ټاکلی شي چې ناستې پکې په اوتومات ډول فشرده کېږي."
+        },
+        "prs": {
+          "displayName": "سنجش نشست‌ها",
+          "description": "مدل، سطح استدلال و میزان استفاده از context هر نشست در حال اجرای Claude Code و همچنان مصرف حدود ۵ ساعته و ۷ روزه را در یک پنجره شناور، در نوار وضعیت ترمینال و به شکل ابزار برای Claude نشان می‌دهد. همچنان می‌توان نقطه فشرده‌سازی خودکار نشست‌ها را تنظیم کرد."
+        },
+        "am": {
+          "displayName": "የክፍለ-ጊዜ መለኪያ",
+          "description": "የእያንዳንዱን በመሥራት ላይ ያለ የClaude Code ክፍለ-ጊዜ ሞዴል፣ የማመዛዘን ደረጃ እና የcontext አጠቃቀም፣ እንዲሁም የ5 ሰዓት እና የ7 ቀን የአጠቃቀም ገደቦችን ፍጆታ በተንሳፋፊ መስኮት፣ በተርሚናል የሁኔታ መስመር እና ለClaude እንደ መሳሪያ ያሳያል። ክፍለ-ጊዜዎች በራስ-ሰር የሚጨመቁበትን ነጥብም ማዘጋጀት ይቻላል።"
+        },
+        "so": {
+          "displayName": "Cabbiraha Fadhiyada",
+          "description": "Waxay muujisaa moodeelka, heerka fekerka iyo isticmaalka context-ka ee fadhi kasta oo Claude Code ah oo socda, iyo sidoo kale inta laga isticmaalay xadka 5-ta saacadood iyo kan 7-da maalmood, iyadoo ku jirta daaqad sabbeysa, khadka xaaladda terminal-ka iyo qalab u ah Claude. Waxaad sidoo kale dejin kartaa barta ay fadhiyadu si toos ah isu soo koobaan."
+        },
+        "ti": {
+          "displayName": "መለክዒ ክፍለ-ግዜ",
+          "description": "ናይ ነፍሲ ወከፍ ዝሰርሕ ዘሎ ክፍለ-ግዜ Claude Code ሞዴል፡ ደረጃ ምምዛንን ኣጠቓቕማ contextን፡ ከምኡ'ውን ናይ 5 ሰዓትን 7 መዓልትን ደረት ኣጠቓቕማ ዝተጠቕመሉ መጠን ኣብ ተንሳፋፊ መስኮት፡ ኣብ መስመር ኩነታት ተርሚናልን ንClaude ከም መሳርሕን የርኢ። ክፍለ-ግዜታት ብኣውቶማቲክ ዝጽቀጡሉ ነጥቢ'ውን ክትውስን ትኽእል።"
+        },
+        "fr": {
+          "displayName": "Compteur de sessions",
+          "description": "Affiche le modèle, le niveau de raisonnement et l'utilisation du contexte de chaque session Claude Code en cours, ainsi que la consommation des limites de 5 heures et de 7 jours, dans une fenêtre flottante, dans la ligne d'état du terminal et comme outil pour Claude. Permet aussi de fixer le point auquel les sessions se compactent automatiquement."
+        }
+      },
+      "displayName": "Session Meter",
+      "categories": [
+        "developer",
+        "system"
+      ],
+      "kind": "guest",
+      "engines": {
+        "cage": ">=0.2.1"
+      },
+      "contributes": {
+        "mcpServers": [
+          {
+            "id": "meter",
+            "command": [
+              "python3",
+              "server.py"
+            ]
+          }
+        ],
+        "views": [
+          {
+            "id": "meter",
+            "title": "Session Meter",
+            "icon": "icon.svg",
+            "entry": "view/index.html",
+            "server": "meter",
+            "presentation": "floating",
+            "width": 340,
+            "height": 300
+          }
+        ]
+      },
+      "runtime": "python3",
+      "icon": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/plugins/session-meter/icon.svg",
+      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/session-meter-0.2.7.tar.gz",
+      "sha256": "60defe5fee176047ea1e965d1c434247497a7c2a9418449499393fd3791e28e7",
+      "bytes": 59684
+    },
+    {
       "name": "sqlite",
       "version": "0.1.1",
       "description": "Queries and manages local SQLite databases: SELECT and write SQL statements, create tables, inspect schemas and record analysis notes.",
