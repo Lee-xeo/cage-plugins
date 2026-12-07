@@ -21,6 +21,7 @@ import unittest
 PLUGIN = Path(__file__).resolve().parents[1]
 SESSION = "0d5a1c9e-7b42-4f0e-9a3b-6c1f2e8d4a70"
 HAIKU, OPUS = "claude-haiku-5-5", "claude-opus-5-5"
+ACCOUNT = "4f1c0a9e2b7d36580e1a9c4b"
 WINDOW = 200_000
 
 
@@ -168,6 +169,16 @@ class SessionMeterTests(unittest.TestCase):
         snap = json.loads(self.snapshot.read_text(encoding="utf-8"))
         change(snap)
         self.snapshot.write_text(json.dumps(snap), encoding="utf-8")
+
+    def move_session(self, account):
+        """Run the session from a Cage account's configuration folder, as Cage does, instead of from
+        ~/.claude, which keeps the user's own settings and with them the status line."""
+        config = account / "config"
+        config.mkdir(parents=True)
+        for name in ("sessions", "projects"):
+            (self.config / name).rename(config / name)
+        self.transcript = config / "projects" / "-work-app" / (SESSION + ".jsonl")
+        return config
 
     def backdate_snapshot(self, seconds):
         self.edit_snapshot(lambda snap: snap.update(captured_at=snap["captured_at"] - seconds))
@@ -581,6 +592,112 @@ class SessionMeterTests(unittest.TestCase):
         self.assertIsNone(item["effort"])
         self.assertEqual((item["name"], item["fast"]), ("app", False))
         self.assertIn("Haiku 5.5, context 10k of 200k (5%)", line)
+
+    def test_an_account_where_cage_0_2_5_keeps_it(self):
+        """From 0.2.5 Cage keeps its accounts under ~/.local/share/workbench, and a fresh install has nothing
+        under the old name. A session there is found with no snapshot to point at it, and so are the limits
+        Cage notes for its account."""
+        account = self.home / ".local" / "share" / "workbench" / "claude-accounts" / ACCOUNT
+        self.move_session(account)
+        resets = int(time.time()) + 3600
+        (account / "quota.json").write_text(json.dumps({
+            "five_hour": {"used_percentage": 7, "resets_at": resets, "observed_at": resets - 3600},
+            "seven_day": {"used_percentage": 14, "resets_at": resets + 86400, "observed_at": resets - 3600}}), encoding="utf-8")
+        self.reply(30_000)
+        self.assertFalse((self.home / ".local" / "share" / "cage").exists())
+        item, sentence, _ = self.usage()
+        self.assertEqual(item["context"]["used_tokens"], 30_000)
+        accounts = self.call("session_usage")["structuredContent"]["accounts"]
+        self.assertEqual([account["limits"]["five_hour"]["used_percent"] for account in accounts], [7])
+
+    def moved_account(self, since=None):
+        """Auto-compact on at 60% with the account under ~/.local/share/cage, then the move Cage 0.2.5 makes:
+        the folder renamed to workbench, the old name left as a link to it, the server started again.
+
+        since is what 0.2.6, run after the move, left behind: (share, window in the file, record of the file's
+        keys at the new name), or None where 0.2.7 is the first to run. Returns the settings file."""
+        share = self.home / ".local" / "share"
+        config = self.move_session(share / "cage" / "claude-accounts" / ACCOUNT)
+        self.enable()
+        self.turn(10_000)
+        self.call("auto_compact_setup", enabled=True, percent=60)
+        self.assertEqual(json.loads((config / "settings.json").read_text(encoding="utf-8"))["autoCompactWindow"], 120_000)
+        self.stop_server()
+        (share / "cage").rename(share / "workbench")
+        (share / "cage").symlink_to("workbench")
+        config = share / "workbench" / "claude-accounts" / ACCOUNT / "config"
+        self.transcript = config / "projects" / "-work-app" / (SESSION + ".jsonl")
+        if since:
+            percent, window, change = since
+            settings = json.loads((config / "settings.json").read_text(encoding="utf-8"))
+            settings["autoCompactWindow"] = settings["modelSettings"][HAIKU]["autoCompactWindow"] = window
+            (config / "settings.json").write_text(json.dumps(settings), encoding="utf-8")
+            state = json.loads(self.auto_state.read_text(encoding="utf-8"))
+            state["percent"] = percent
+            state["files"][str(config / "settings.json")] = {"top": dict(change), "models": {HAIKU: dict(change)}}
+            self.auto_state.write_text(json.dumps(state), encoding="utf-8")
+        self.start_server()
+        return config / "settings.json"
+
+    @property
+    def auto_state(self):
+        return self.home / ".local" / "state" / "session-meter" / "auto-compact.json"
+
+    def settings_after_turning_off(self, settings):
+        """Look once, check the records are kept under the new name alone, remove the link, turn the feature off."""
+        self.usage()
+        self.assertEqual(list(json.loads(self.auto_state.read_text(encoding="utf-8"))["files"]), [str(settings)])
+        (self.home / ".local" / "share" / "cage").unlink()
+        self.call("auto_compact_setup", enabled=False)
+        return json.loads(settings.read_text(encoding="utf-8"))
+
+    def test_auto_compact_across_the_move_of_the_account_folders(self):
+        """What the plugin wrote before the move is still its own after it: a share chosen since is written
+        over it, and turning the feature off puts back what the settings held before it was turned on."""
+        settings = self.moved_account()
+        self.usage()
+        (self.home / ".local" / "share" / "cage").unlink()
+        self.call("auto_compact_setup", enabled=True, percent=80)
+        self.assertEqual(json.loads(settings.read_text(encoding="utf-8"))["autoCompactWindow"], 160_000)
+        self.call("auto_compact_setup", enabled=False)
+        self.assertEqual(json.loads(settings.read_text(encoding="utf-8")), {})
+
+    def test_a_record_0_2_6_started_at_the_new_name(self):
+        """0.2.6, run after the move, took the plugin's 120k for the user's and noted only since when it held."""
+        settings = self.moved_account((60, 120_000, {"applied_at": int(time.time())}))
+        self.assertEqual(self.settings_after_turning_off(settings), {})
+
+    def test_a_share_chosen_with_0_2_6_after_the_move(self):
+        """0.2.6 then wrote 160k and noted the plugin's own 120k as what the key held before."""
+        settings = self.moved_account((80, 160_000, {"original": {"had": True, "value": 120_000}, "written": 160_000,
+                                                     "applied_at": int(time.time())}))
+        self.assertEqual(self.settings_after_turning_off(settings), {})
+
+    def test_a_window_learned_after_0_2_6_wrote_its_own(self):
+        """The window 0.2.6 wrote after the move is the plugin's too: when a larger context window is learned,
+        the periodic pass brings it in line, and turning the feature off takes it away."""
+        settings = self.moved_account((80, 160_000, {"original": {"had": True, "value": 120_000}, "written": 160_000,
+                                                     "applied_at": int(time.time())}))
+        self.redraw(10_000, change=lambda figures: figures["context_window"].update(context_window_size=1_000_000))
+        self.usage()
+        self.assertEqual(json.loads(settings.read_text(encoding="utf-8"))["autoCompactWindow"], 800_000)
+        self.assertEqual(self.settings_after_turning_off(settings), {})
+
+    def test_a_window_the_user_set_after_the_move(self):
+        """A window typed with /autocompact after the move stays the user's, before and after turning the feature off."""
+        settings = self.moved_account((60, 300_000, {"overridden_at": int(time.time())}))
+        self.assertEqual(self.settings_after_turning_off(settings),
+                         {"autoCompactWindow": 300_000, "modelSettings": {HAIKU: {"autoCompactWindow": 300_000}}})
+
+    def test_a_count_below_zero(self):
+        """A count below 0 is no reading, and no share is taken of it, on the terminal line or in the report."""
+        self.enable()
+        self.reply(10_000)
+        line = self.redraw(-5_000)
+        self.assertNotIn("ctx", line)
+        item, sentence, _ = self.usage()
+        self.assertEqual(item["context"], {"used_tokens": 10_000, "window_tokens": None, "used_percent": None})
+        self.assertIn("context 10k tokens", sentence)
 
     @unittest.skipUnless(hasattr(os, "mkfifo"), "needs named pipes")
     def test_a_transcript_that_is_not_a_file(self):

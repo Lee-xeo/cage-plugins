@@ -25,9 +25,13 @@ if HERE not in sys.path:
 
 import collector as meter  # noqa: E402  (shared formatting and snapshot location)
 
-VERSION = "0.2.6"
+VERSION = "0.2.7"
 HOME = os.path.expanduser("~")
 SETTINGS_PATH = os.path.join(HOME, ".claude", "settings.json")
+# Where Cage keeps the Claude Code configuration of each account: under workbench from Cage 0.2.5,
+# under cage before. An install upgraded to 0.2.5 keeps the old name as a link to the new folder;
+# a fresh one has only the new.
+ACCOUNT_FOLDERS = [os.path.join(HOME, ".local", "share", name, "claude-accounts") for name in ("workbench", "cage")]
 BACKUP_DIR = os.path.join(meter.STATE_DIR, "backups")
 COLLECTOR_PATH = os.path.join(HERE, "collector.py")
 COLLECTOR_MARK = "session-meter/collector.py"
@@ -152,7 +156,8 @@ def config_folders(snapshots):
     found = []
     candidates = [config_of(snap.get("transcript_path")) for snap in snapshots.values()]
     candidates.append(os.path.join(HOME, ".claude"))
-    candidates.extend(sorted(glob.glob(os.path.join(glob.escape(HOME), ".local", "share", "cage", "claude-accounts", "*", "config"))))
+    for folder in ACCOUNT_FOLDERS:
+        candidates.extend(sorted(glob.glob(os.path.join(glob.escape(folder), "*", "config"))))
     for candidate in candidates:
         if not candidate:
             continue
@@ -252,7 +257,7 @@ def context_tokens(usage):
     return int(total)
 
 
-def scan_tail(path, size, span):
+def scan_tail(path, size, span, written_at=None):
     """The readings of the session's context in the last span bytes of a transcript, newest first.
 
     Two kinds of row are a reading. A reply in the main conversation: its usage
@@ -268,9 +273,17 @@ def scan_tail(path, size, span):
     how long the snapshot has been lacking a reading: see outdated. Returned
     with the readings is whether the scan got that far, or to the start of
     the transcript.
+
+    No row is newer than the file that holds it. A row's time is taken as no
+    later than written_at, when the file was last written (read here when not
+    given), and so is the newest reading's when its row carries none. Only
+    then is a reading SNAPSHOT_LAG seconds older than the newest one sure to
+    be that old whenever outdated asks.
     """
     start = max(0, size - span)
     with open(path, "rb") as file:
+        if written_at is None:
+            written_at = os.fstat(file.fileno()).st_mtime
         file.seek(start)
         data = file.read(span)
     lines = data.split(b"\n")
@@ -300,11 +313,12 @@ def scan_tail(path, size, span):
             reading = {"tokens": context_tokens(usage), "model": model, "effort": meter.text(row.get("effort"), 20)}
         else:
             continue
-        reading["at"], reading["end"] = row_time(row), end
+        at = row_time(row)
+        reading["at"], reading["end"] = (None if at is None else min(at, written_at)), end
         readings.append(reading)
         named = named or reading["model"] is not None
-        newest = readings[0]["at"]
-        if len(readings) > 1 and (newest is None or reading["at"] is None or reading["at"] < newest - SNAPSHOT_LAG):
+        newest = readings[0]["at"] if readings[0]["at"] is not None else written_at
+        if len(readings) > 1 and (reading["at"] is None or reading["at"] < newest - SNAPSHOT_LAG):
             beyond.add(reading["tokens"])
         if len(readings) >= READINGS_KEPT or (named and len(beyond) > 1):
             return readings, True
@@ -329,16 +343,13 @@ def transcript_info(path):
     readings, whole = [], False
     try:
         for span in TAIL_BYTES:
-            readings, whole = scan_tail(path, stat.st_size, span)
+            readings, whole = scan_tail(path, stat.st_size, span, stat.st_mtime)
             if whole or stat.st_size <= span:
                 break
     except OSError:
         readings = []
     info = None
     if readings:
-        for reading in readings:
-            if reading["at"] is not None:
-                reading["at"] = min(reading["at"], stat.st_mtime)  # no row is newer than the file that holds it
         reply = next((reading for reading in readings if reading["model"]), {})
         info = {"tokens": readings[0]["tokens"], "model": reply.get("model"), "effort": reply.get("effort"),
                 "readings": readings, "whole": whole, "path": path, "size": stat.st_size, "measured": {},
@@ -638,7 +649,7 @@ def describe_session(session, config, entry, snap, line_since, now):
             record["model"] = {"id": model.get("id"), "name": meter.pretty_model(model.get("id"), model.get("display_name"))}
         record["effort"] = meter.text(snap.get("effort"), 20)
         record["fast"] = snap.get("fast_mode") is True
-        used, size, share = (meter.number(window.get(key)) for key in ("total_input_tokens", "context_window_size", "used_percentage"))
+        used, size, share = (meter.count(window.get(key)) for key in ("total_input_tokens", "context_window_size", "used_percentage"))
         window_tokens = int(size) if size is not None and size >= 1 else None
         if used is not None:
             # Before a session's first reply Claude Code reports 0 tokens and no share; that is a reading too.
@@ -908,16 +919,95 @@ def canonical_model(model_id):
 def load_auto_state():
     stored = load_json(AUTO_STATE_PATH) or {}
     windows = stored.get("windows") if isinstance(stored.get("windows"), dict) else {}
-    return {
+    files, renamed = records_in_place(stored.get("files"))
+    state = {
         "enabled": stored.get("enabled") is True,
         "percent": stored["percent"] if valid_percent(stored.get("percent")) else PERCENT_DEFAULT,
         "windows": {name: int(size) for name, size in windows.items()
                     if isinstance(name, str) and (meter.number(size) or 0) >= MIN_WINDOW_TOKENS},
-        "files": stored.get("files") if isinstance(stored.get("files"), dict) else {},
+        "files": files,
         "typed": {session: typed_entry(reading) for session, reading in stored["typed"].items()
                   if isinstance(session, str) and typed_entry(reading)}
                  if isinstance(stored.get("typed"), dict) else {},
     }
+    if renamed:
+        # Kept at once: a record that rests on an old name is lost if the link at that name goes.
+        try:
+            save_auto_state(state)
+        except (OSError, ValueError):  # it is done again at the next load
+            pass
+    return state
+
+
+def records_in_place(files):
+    """The record of each settings file (see settle), under the name the file goes by now.
+
+    That name is the file in the real place of its folder, as user_settings_files
+    gives it. Cage 0.2.5 moved the account folders from ~/.local/share/cage to
+    ~/.local/share/workbench and left the old name as a link to the new, so a
+    record made before the move is under a name the file no longer goes by. The
+    record the periodic pass then started at the new name knows nothing of what
+    this plugin wrote: on its own it would take the plugin's window for the
+    user's, and neither keep it current nor put back what was there before.
+
+    Records are kept in the order they were made, so of two that name the
+    same file now, the first is the older. Returns the records, and whether
+    any had to be renamed.
+    """
+    if not isinstance(files, dict):
+        return {}, False
+    placed, renamed = {}, False
+    for path, record in files.items():
+        if not isinstance(record, dict):
+            continue
+        name = current_name(path)
+        renamed = renamed or name != path
+        placed[name] = joined_record(placed[name], record) if name in placed else record
+    return placed, renamed
+
+
+def current_name(path):
+    """The name a settings file goes by now; one that is no absolute path, or no path at all, as it is."""
+    if not os.path.isabs(path):
+        return path
+    try:
+        return os.path.join(os.path.realpath(os.path.dirname(path)), os.path.basename(path))
+    except (ValueError, OSError):  # a name holding a null character
+        return path
+
+
+def joined_record(former, current):
+    """One record from two of the same file: the one made under its former name and the one made since."""
+    if not isinstance(current, dict):
+        return former
+    record = {}
+    for part in ("top", "models"):
+        if not isinstance(former.get(part), dict):
+            former = {**former, part: {}}
+        if not isinstance(current.get(part), dict):
+            current = {**current, part: {}}
+    record["top"] = joined_change(former["top"], current["top"])
+    record["models"] = {key: joined_change(former["models"].get(key), current["models"].get(key))
+                        for key in {**former["models"], **current["models"]}}
+    return record
+
+
+def joined_change(former, current):
+    """What is on record about one key, as it would be had the file kept its name.
+
+    The former record holds what happened up to the move. The current one is
+    the one to go by only where the plugin has written the key since; even then
+    what the key held before the plugin first wrote it is the former record's.
+    """
+    if not isinstance(current, dict) or not current:
+        return former
+    if not isinstance(former, dict) or not former:
+        return current
+    if "written" not in current:
+        return former
+    if "written" in former and "original" in former:
+        return {**current, "original": former["original"]}
+    return current
 
 
 def typed_entry(reading):

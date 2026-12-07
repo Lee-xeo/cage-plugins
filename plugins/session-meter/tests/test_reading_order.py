@@ -14,6 +14,7 @@ neither depends on the model: turning the line on or off never brings an
 earlier reading back, and nor does time going by.
 """
 
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -314,6 +315,12 @@ class WrittenAfterTests(unittest.TestCase):
         for value in (0, 12, 0.5, -3, 1_800_000_000_000):
             self.assertEqual(collector.number(value), value)
 
+    def test_a_count_is_not_below_zero(self):
+        for value in (-1, -0.5, float("nan"), None, "3", True):
+            self.assertIsNone(collector.count(value), repr(value))
+        for value in (0, 0.5, 12, 1_000_000):
+            self.assertEqual(collector.count(value), value)
+
     def test_how_long_a_transcript_is(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "transcript.jsonl"
@@ -417,6 +424,27 @@ class TailTests(unittest.TestCase):
         self.assertFalse(server.outdated(snap, 10_000, info, 120.0, 200 + server.SNAPSHOT_LAG))
         self.assertTrue(server.outdated(snap, 10_000, info, 120.0, 201 + server.SNAPSHOT_LAG))
 
+    def test_how_far_back_is_counted_from_no_later_than_the_file(self):
+        """The scan stops at two counts more than SNAPSHOT_LAG seconds older than the newest reading. Those
+        are to be that old whenever outdated asks, so the newest is taken as no later than the file that
+        holds it, also where its row is timed ahead of the file or carries no time at all."""
+        written = datetime(2026, 12, 1, 0, 0, 25, tzinfo=timezone.utc).timestamp()
+        older = [self.reply(1_000, 1), self.reply(2_000, 15), self.reply(3_000, 20)]
+        ahead = {**self.reply(4_000, 0), "timestamp": "2026-12-01T01:00:00.000Z"}
+        untimed = {key: value for key, value in self.reply(4_000, 0).items() if key != "timestamp"}
+        for newest, at in ((ahead, written), (untimed, None)):
+            with tempfile.TemporaryDirectory() as folder:
+                path = Path(folder) / "transcript.jsonl"
+                path.write_bytes(b"".join(json.dumps(row).encode() + b"\n" for row in older + [newest]))
+                os.utime(path, (written, written))
+                readings, whole = server.scan_tail(str(path), path.stat().st_size, 1 << 20)
+                info = server.transcript_info(str(path))
+            # Only the first reply is more than SNAPSHOT_LAG seconds before the file was written.
+            self.assertEqual([reading["tokens"] for reading in readings], [4_000, 3_000, 2_000, 1_000], at)
+            self.assertEqual(readings[0]["at"], at)
+            self.assertTrue(whole)
+            self.assertEqual(info["readings"], readings)
+
     def test_the_context_a_reply_was_given(self):
         counts = {"input_tokens": 10, "cache_read_input_tokens": 80_000, "cache_creation_input_tokens": 9_990, "output_tokens": 5}
         request = {"type": "message", "input_tokens": 2_000, "cache_read_input_tokens": 30_000,
@@ -475,6 +503,35 @@ class TailTests(unittest.TestCase):
         self.assertEqual([(reading["tokens"], reading["end"]) for reading in readings],
                          [(2_000, len(lines[0]) + 1 + len(lines[1])), (1_000, len(lines[0]))])
         self.assertTrue(whole, "it reached the start of the transcript")
+
+
+class RecordNameTests(unittest.TestCase):
+    """The auto-compact records of settings files, under the name each file goes by now: Cage 0.2.5 moved
+    the account folders and left the old name as a link."""
+
+    def test_records_under_former_names(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            (root / "new").mkdir()
+            (root / "old").symlink_to("new")
+            (root / "older").symlink_to("old")
+            name = str(root / "new" / "settings.json")
+            files = {  # in the order they were made
+                str(root / "older" / "settings.json"): {"top": {"original": {"had": False}, "written": 100_000, "applied_at": 1}},
+                # written after a first move, by a version that knew nothing of the record before it
+                str(root / "old" / "settings.json"): {"top": {"original": {"had": True, "value": 100_000}, "written": 120_000,
+                                                              "applied_at": 2}, "models": "not a part"},
+                name: {"top": {"applied_at": 3}, "models": {MODEL: {"overridden_at": 3}}},  # a first look at the new name
+                "relative/settings.json": {"top": {}},
+                "/a\0b/settings.json": {"top": {}},
+                str(root / "elsewhere" / "settings.json"): "not a record",
+            }
+            placed, renamed = server.records_in_place(files)
+            self.assertTrue(renamed)
+            self.assertEqual(list(placed), [name, "relative/settings.json", "/a\0b/settings.json"])
+            self.assertEqual(placed[name], {"top": {"original": {"had": False}, "written": 120_000, "applied_at": 2},
+                                            "models": {MODEL: {"overridden_at": 3}}})
+            self.assertEqual(server.records_in_place(placed), (placed, False), "renamed once, then left as they are")
 
 
 if __name__ == "__main__":

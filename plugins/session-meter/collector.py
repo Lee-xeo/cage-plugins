@@ -36,6 +36,12 @@ def number(value):
     return value if -1e15 < value < 1e15 else None  # which leaves out NaN and the infinities as well
 
 
+def count(value):
+    """value when it is a number that a count of tokens or a share could be: not below 0. Otherwise None."""
+    value = number(value)
+    return value if value is not None and value >= 0 else None
+
+
 def text(value, limit=400):
     return value[:limit] if isinstance(value, str) else None
 
@@ -134,9 +140,9 @@ def snapshot(payload, now):
         "effort": text(effort.get("level"), 20),
         "fast_mode": payload.get("fast_mode") is True,
         "context_window": {
-            "total_input_tokens": number(window.get("total_input_tokens")),
-            "context_window_size": number(window.get("context_window_size")),
-            "used_percentage": number(window.get("used_percentage")),
+            "total_input_tokens": count(window.get("total_input_tokens")),
+            "context_window_size": count(window.get("context_window_size")),
+            "used_percentage": count(window.get("used_percentage")),
         },
         "rate_limits": limits,
         "transcript_path": text(payload.get("transcript_path"), 2048),

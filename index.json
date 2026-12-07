@@ -2115,7 +2115,7 @@
     },
     {
       "name": "session-meter",
-      "version": "0.2.6",
+      "version": "0.2.7",
       "description": "Shows each running Claude Code session's model, reasoning effort and context use, plus 5-hour and 7-day usage limits, in a floating overlay, the terminal status line and a tool for Claude. Can also set the point at which sessions compact automatically.",
       "permissions": [],
       "author": {
@@ -2217,9 +2217,9 @@
       },
       "runtime": "python3",
       "icon": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/plugins/session-meter/icon.svg",
-      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/session-meter-0.2.6.tar.gz",
-      "sha256": "706629f919fc575d50de6a535dc0ff2775417d68959d2955b6191ce89b6a564b",
-      "bytes": 55492
+      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/session-meter-0.2.7.tar.gz",
+      "sha256": "60defe5fee176047ea1e965d1c434247497a7c2a9418449499393fd3791e28e7",
+      "bytes": 59684
     },
     {
       "name": "sqlite",
