@@ -2,14 +2,15 @@
   "name": "autocad",
   "displayName": "AutoCAD",
   "version": "0.1.0",
-  "description": "Creates, draws, edits, verifies, exports, and previews native .dwg/.dxf drawings using AutoCAD with AutoLISP support.",
+  "description": "Creates, draws, edits, verifies, exports, and previews native .dwg/.dxf drawings on macOS and Windows using the local AutoCAD core engine with AutoLISP support.",
   "icon": "icon.svg",
   "engines": {
     "cage": ">=0.2.0"
   },
   "kind": "host",
   "platforms": [
-    "darwin"
+    "darwin",
+    "windows"
   ],
   "permissions": [
     "commands",
@@ -36,14 +37,14 @@
       {
         "id": "app-path",
         "title": "AutoCAD application path",
-        "description": "Optional override for the local AutoCAD .app path. Leave blank to auto-detect on first use; saving restarts the plugin.",
+        "description": "Optional override for the local AutoCAD path (.app bundle on macOS, or install folder / accoreconsole.exe on Windows). Leave blank to auto-detect on first use; saving restarts the plugin.",
         "type": "string",
         "env": "AUTOCAD_APP_PATH"
       },
       {
         "id": "bundle-id",
-        "title": "AutoCAD bundle identifier",
-        "description": "Optional override for the AutoCAD bundle identifier. Leave blank to auto-detect from Info.plist on first use; saving restarts the plugin.",
+        "title": "AutoCAD bundle identifier (macOS)",
+        "description": "Optional macOS bundle identifier override; ignored on Windows. Leave blank to auto-detect from Info.plist on first use; saving restarts the plugin.",
         "type": "string",
         "env": "AUTOCAD_BUNDLE_ID"
       },

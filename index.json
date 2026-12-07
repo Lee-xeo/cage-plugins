@@ -246,7 +246,7 @@
     {
       "name": "autocad",
       "version": "0.1.0",
-      "description": "Creates, draws, edits, verifies, exports, and previews native .dwg/.dxf drawings using AutoCAD with AutoLISP support.",
+      "description": "Creates, draws, edits, verifies, exports, and previews native .dwg/.dxf drawings on macOS and Windows using the local AutoCAD core engine with AutoLISP support.",
       "permissions": [
         "commands",
         "files"
@@ -257,68 +257,69 @@
       "i18n": {
         "zh-CN": {
           "displayName": "AutoCAD",
-          "description": "调用本机 AutoCAD 核心引擎直接创建、绘制、修改、校验与导出原生 .dwg/.dxf 图纸，支持完整 AutoLISP、中文文字、矢量预览与在 AutoCAD 中打开图纸，所有路径严格限定在当前共享项目目录内。"
+          "description": "在 macOS 与 Windows 上调用本机 AutoCAD 核心引擎创建、绘制、修改、校验、预览与导出原生 .dwg/.dxf 图纸，支持纯 AutoLISP 与原生命令；结构化文件操作限定在当前项目目录内，原始脚本与命令在用户授权下于本机 CAD 引擎执行。"
         },
         "zh-TW": {
           "displayName": "AutoCAD",
-          "description": "呼叫本機 AutoCAD 核心引擎直接建立、繪製、修改、校驗與匯出原生 .dwg/.dxf 圖紙，支援完整 AutoLISP、中文文字、向量預覽與在 AutoCAD 中開啟圖紙，所有路徑嚴格限定於目前共享專案目錄內。"
+          "description": "在 macOS 與 Windows 上呼叫本機 AutoCAD 核心引擎建立、繪製、修改、校驗、預覽與匯出原生 .dwg/.dxf 圖紙，支援純 AutoLISP 與原生命令；結構化檔案操作限定於目前專案目錄內，原始腳本與命令在使用者授權下於本機 CAD 引擎執行。"
         },
         "ru": {
           "displayName": "AutoCAD",
-          "description": "Создаёт, чертит, редактирует, проверяет и экспортирует файлы .dwg/.dxf с помощью локального ядра AutoCAD с поддержкой AutoLISP, векторного предпросмотра и строгой изоляцией путей внутри открытого проекта."
+          "description": "Создаёт, чертит, редактирует, проверяет, предпросматривает и экспортирует файлы .dwg/.dxf на macOS и Windows через локальное ядро AutoCAD с поддержкой AutoLISP и команд; структурированные файловые пути ограничены папкой проекта, а произвольный AutoLISP и команды выполняются в локальном ядре AutoCAD с подтверждения пользователя."
         },
         "ar": {
           "displayName": "AutoCAD",
-          "description": "ينشئ ويرسم ويعدّل ويتحقق ويصدّر رسومات .dwg/.dxf الأصلية عبر محرك AutoCAD المحلي مع دعم AutoLISP والمعاينة المتجهة وحصر جميع المسارات داخل مجلد المشروع المفتوح."
+          "description": "ينشئ ويرسم ويعدّل ويتحقق ويعاين ويصدّر رسومات .dwg/.dxf الأصلية على macOS وWindows عبر محرك AutoCAD المحلي مع دعم AutoLISP والأوامر؛ تُقصر المسارات المهيكلة على مجلد المشروع المفتوح بينما تُنفذ نصوص AutoLISP والأوامر على محرك AutoCAD المحلي بموافقة المستخدم."
         },
         "fa": {
           "displayName": "AutoCAD",
-          "description": "نقشه‌های بومی .dwg/.dxf را با موتور محلی AutoCAD و پشتیبانی از AutoLISP ایجاد، ترسیم، ویرایش، بررسی، پیش‌نمایش و خروجی می‌گیرد و همه مسیرها را به پوشه پروژه باز محدود می‌کند."
+          "description": "نقشه‌های بومی .dwg/.dxf را در macOS و Windows با موتور محلی AutoCAD ایجاد، ترسیم، ویرایش، بررسی، پیش‌نمایش و خروجی می‌گیرد؛ مسیرهای عملیات ساختاریافته به پوشه پروژه محدودند و اسکریپت‌های AutoLISP و فرمان‌ها با تایید کاربر در موتور محلی AutoCAD اجرا می‌شوند."
         },
         "ko": {
           "displayName": "AutoCAD",
-          "description": "로컬 AutoCAD 엔진으로 네이티브 .dwg/.dxf 도면을 생성, 작도, 편집, 검증, 미리보기 및 내보내기하며 AutoLISP를 지원하고 모든 경로를 현재 공유 프로젝트 폴더 안으로 제한합니다."
+          "description": "macOS 및 Windows의 로컬 AutoCAD 코어 엔진으로 네이티브 .dwg/.dxf 도면을 생성, 작도, 편집, 검증, 미리보기 및 내보내기합니다. 구조화된 파일 작업은 프로젝트 폴더로 제한되며 AutoLISP 및 명령은 사용자 승인 하에 로컬 AutoCAD 엔진에서 실행됩니다."
         },
         "es": {
           "displayName": "AutoCAD",
-          "description": "Crea, dibuja, edita, verifica, previsualiza y exporta planos nativos .dwg/.dxf con el motor local de AutoCAD y soporte de AutoLISP, manteniendo todas las rutas dentro de la carpeta del proyecto abierto."
+          "description": "Crea, dibuja, edita, verifica, previsualiza y exporta planos nativos .dwg/.dxf en macOS y Windows usando el motor local de AutoCAD con soporte de AutoLISP y comandos; las rutas estructuradas se restringen a la carpeta del proyecto y el código AutoLISP o comandos se ejecutan localmente previa aprobación del usuario."
         },
         "my": {
           "displayName": "AutoCAD",
-          "description": "စက်တွင်းရှိ AutoCAD အင်ဂျင်ဖြင့် မူရင်း .dwg/.dxf ပုံများကို ဖန်တီး၊ ရေးဆွဲ၊ ပြင်ဆင်၊ စစ်ဆေး၊ အကြိုကြည့်ရှုပြီး ထုတ်ယူနိုင်ကာ AutoLISP ကို ပံ့ပိုးပြီး လမ်းကြောင်းအားလုံးကို ဖွင့်ထားသော ပရောဂျက်ဖိုဒါအတွင်းသာ ကန့်သတ်ထားသည်။"
+          "description": "macOS နှင့် Windows ရှိ ဒေသခံ AutoCAD အင်ဂျင်ဖြင့် မူရင်း .dwg/.dxf ပုံများကို ဖန်တီး၊ ရေးဆွဲ၊ ပြင်ဆင်၊ စစ်ဆေး၊ အကြိုကြည့်ရှုပြီး ထုတ်ယူနိုင်သည်။ ဖိုင်လမ်းကြောင်းလုပ်ဆောင်ချက်များကို ပရောဂျက်ဖိုဒါအတွင်းသာ ကန့်သတ်ထားပြီး AutoLISP နှင့် command များကို အသုံးပြုသူခွင့်ပြုချက်ဖြင့် ဒေသခံ AutoCAD အင်ဂျင်တွင် လုပ်ဆောင်သည်။"
         },
         "be": {
           "displayName": "AutoCAD",
-          "description": "Стварае, чарціць, рэдагуе, правярае, паказвае папярэдні прагляд і экспартуе файлы .dwg/.dxf праз лакальны рухавік AutoCAD з падтрымкай AutoLISP і абмежаваннем усіх шляхоў у межах адкрытага праекта."
+          "description": "Стварае, чарціць, рэдагуе, правярае, паказвае папярэдні прагляд і экспартуе файлы .dwg/.dxf на macOS і Windows праз лакальнае ядро AutoCAD з падтрымкай AutoLISP і каманд; структураваныя шляхі абмежаваныя папкай праекта, а AutoLISP і каманды выконваюцца лакальна са згоды карыстальніка."
         },
         "ps": {
           "displayName": "AutoCAD",
-          "description": "د محلي AutoCAD انجن او AutoLISP ملاتړ سره اصلي .dwg/.dxf نقشې جوړوي، رسموي، سموي، تاییدوي، مخکتنه ښيي او صادروي، او ټولې لارې یوازې د پرانیستې پروژې په پوښۍ کې ساتي."
+          "description": "په macOS او Windows کې د محلي AutoCAD انجن له لارې اصلي .dwg/.dxf نقشې جوړوي، رسموي، سموي، تاییدوي، مخکتنه ښيي او صادروي؛ منظم دوتنې لارې د پروژې په پوښۍ پورې محدودې دي او AutoLISP یا بولۍ د کارونکي په تایید په محلي AutoCAD انجن کې چلېږي."
         },
         "prs": {
           "displayName": "AutoCAD",
-          "description": "نقشه‌های اصلی .dwg/.dxf را با موتور محلی AutoCAD و پشتیبانی AutoLISP ایجاد، ترسیم، ویرایش، بررسی، پیش‌نمایش و صادر می‌کند و تمام مسیرها را به پوشه پروژه باز محدود می‌سازد."
+          "description": "نقشه‌های اصلی .dwg/.dxf را در macOS و Windows با موتور محلی AutoCAD ایجاد، ترسیم، ویرایش، بررسی، پیش‌نمایش و صادر می‌کند؛ مسیرهای عملیات ساختاریافته به پوشه پروژه محدودند و AutoLISP و فرمان‌ها با تایید کاربر در موتور محلی AutoCAD اجرا می‌شوند."
         },
         "am": {
           "displayName": "AutoCAD",
-          "description": "በአካባቢው AutoCAD ሞተር እና AutoLISP ድጋፍ .dwg/.dxf ስዕሎችን ይፈጥራል፣ ይስላል፣ ያርማል፣ ያረጋግጣል፣ ቅድመ እይታ ያሳያል እንዲሁም ይልካል፤ ሁሉም ዱካዎች በተከፈተው ፕሮጀክት አቃፊ ውስጥ ብቻ ይገደባሉ።"
+          "description": "በmacOS እና Windows ላይ በአካባቢው AutoCAD ሞተር .dwg/.dxf ስዕሎችን ይፈጥራል፣ ይስላል፣ ያርማል፣ ያረጋግጣል፣ ቅድመ እይታ ያሳያል እንዲሁም ይልካል፤ የተዋቀሩ ፋይል ዱካዎች በፕሮጀክት አቃፊ ውስጥ ይገደባሉ፣ AutoLISP እና ትዕዛዞች ደግሞ በተጠቃሚ ፈቃድ በአካባቢው AutoCAD ሞተር ይፈጸማሉ።"
         },
         "so": {
           "displayName": "AutoCAD",
-          "description": "Wuxuu ku abuuraa, ku sawiraa, ku tafatiraa, ku xaqiijiyaa, ku eegaa oo ku dhoofiyaa faylasha .dwg/.dxf isagoo adeegsanaya matoorka AutoCAD ee maxalliga ah iyo AutoLISP, dhammaan waddooyinkana ku xaddidaya galka mashruuca furan."
+          "description": "Wuxuu ku abuuraa, ku sawiraa, ku tafatiraa, ku xaqiijiyaa, ku eegaa oo ku dhoofiyaa faylasha .dwg/.dxf ee macOS iyo Windows isagoo adeegsanaya matoorka AutoCAD ee maxalliga ah; waddooyinka qaabaysan waxay ku kooban yihiin galka mashruuca, halka AutoLISP iyo amarradu ku shaqeeyaan matoorka maxalliga ah iyadoo oggolaansho laga helo isticmaalaha."
         },
         "ti": {
           "displayName": "AutoCAD",
-          "description": "ብናይ ከባቢ AutoCAD ሞተርን ደገፍ AutoLISPን .dwg/.dxf ስእልታት ይፈጥር፣ ይስእል፣ የዐሪ፣ የረጋግጽ፣ ቅድመ-ትርኢት የርኢን ይልእኽን፤ ኩሎም መንገድታት ኣብ ውሽጢ ክፉት ኣቃፊ ፕሮጀክት ጥራይ ይድረቱ።"
+          "description": "ኣብ macOSን Windowsን ብናይ ከባቢ AutoCAD ሞተር .dwg/.dxf ስእልታት ይፈጥር፣ ይስእል፣ የዐሪ፣ የረጋግጽ፣ ቅድመ-ትርኢት የርኢን ይልእኽን፤ ዝተወደቡ መንገድታት ፋይል ኣብ ውሽጢ ኣቃፊ ፕሮጀክት ይድረቱ፣ AutoLISPን ትእዛዛትን ድማ ብፍቓድ ተጠቃሚ ኣብ ናይ ከባቢ AutoCAD ሞተር ይፍጸሙ።"
         },
         "fr": {
           "displayName": "AutoCAD",
-          "description": "Crée, dessine, modifie, vérifie, prévisualise et exporte des plans natifs .dwg/.dxf avec le moteur local AutoCAD et AutoLISP, en limitant strictement tous les chemins au dossier du projet ouvert."
+          "description": "Crée, dessine, modifie, vérifie, prévisualise et exporte des plans natifs .dwg/.dxf sur macOS et Windows via le moteur local AutoCAD avec support AutoLISP et commandes ; les chemins des actions structurées restent limités au dossier du projet, tandis que AutoLISP et les commandes s'exécutent localement avec l'approbation de l'utilisateur."
         }
       },
       "displayName": "AutoCAD",
       "platforms": [
-        "darwin"
+        "darwin",
+        "windows"
       ],
       "categories": [
         "desktop",
@@ -345,14 +346,14 @@
           {
             "id": "app-path",
             "title": "AutoCAD application path",
-            "description": "Optional override for the local AutoCAD .app path. Leave blank to auto-detect on first use; saving restarts the plugin.",
+            "description": "Optional override for the local AutoCAD path (.app bundle on macOS, or install folder / accoreconsole.exe on Windows). Leave blank to auto-detect on first use; saving restarts the plugin.",
             "type": "string",
             "env": "AUTOCAD_APP_PATH"
           },
           {
             "id": "bundle-id",
-            "title": "AutoCAD bundle identifier",
-            "description": "Optional override for the AutoCAD bundle identifier. Leave blank to auto-detect from Info.plist on first use; saving restarts the plugin.",
+            "title": "AutoCAD bundle identifier (macOS)",
+            "description": "Optional macOS bundle identifier override; ignored on Windows. Leave blank to auto-detect from Info.plist on first use; saving restarts the plugin.",
             "type": "string",
             "env": "AUTOCAD_BUNDLE_ID"
           },
@@ -377,8 +378,8 @@
       "runtime": "python3",
       "icon": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/plugins/autocad/icon.svg",
       "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/autocad-0.1.0.tar.gz",
-      "sha256": "eddba94ba163fdb34e0e6b2eaafd3e328dc90227818d03bcde9dc49547f0ed6d",
-      "bytes": 35566
+      "sha256": "071156eaf02e7d7ea2c9f8ceb5e9ed72fb2833cf5d04933b20ffcdb4f05532c8",
+      "bytes": 60893
     },
     {
       "name": "blender",
