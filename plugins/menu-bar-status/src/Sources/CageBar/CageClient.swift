@@ -10,7 +10,8 @@ enum CageError: Error {
 /// Everything is a read except `startQuotaCheck`, which asks Cage to re-read
 /// quota the same way opening its own account panel does. Session state comes
 /// from two places the interface does not cover: Claude Code's status files
-/// in the environment, and Cage's local session records.
+/// in the environment, and Cage's local session records. The environment is
+/// never started from here: what needs it is skipped while it is down.
 struct CageClient {
     let binary: URL
 
@@ -63,7 +64,10 @@ struct CageClient {
     func startQuotaCheck() async throws -> AccountsData {
         let input = FileManager.default.temporaryDirectory
             .appendingPathComponent("cagebar-\(UUID().uuidString).json")
-        try Data(#"{"action":"usage_panel"}"#.utf8).write(to: input)
+        guard FileManager.default.createFile(
+            atPath: input.path, contents: Data(#"{"action":"usage_panel"}"#.utf8),
+            attributes: [.posixPermissions: 0o600]
+        ) else { throw CageError.failed(L("无法创建临时文件", "Could not create a temporary file")) }
         defer { try? FileManager.default.removeItem(at: input) }
         return try await agent(["call", "claude-accounts.change", "--input", input.path])
     }
@@ -76,20 +80,39 @@ struct CageClient {
         return result.body?.sessions ?? []
     }
 
-    /// The status file of every live Claude Code session in the environment,
-    /// one JSON object per line. Files left by ended sessions are skipped by
-    /// checking that the process they are named after still exists. Returns
-    /// nothing when the environment cannot be reached: sessions then show
-    /// without a state, which is better than failing the whole refresh.
-    func sessionStatuses() async -> [SessionStatus] {
-        let script = #"for f in "$HOME"/.local/share/cage/claude-accounts/*/config/sessions/*.json; do "#
-            + #"p=${f##*/}; p=${p%.json}; [ -d "/proc/$p" ] && { cat "$f"; echo; }; done"#
-        guard let output = try? await run(["run", "--workdir", "/tmp", "sh", "-c", script]) else { return [] }
-        let decoder = JSONDecoder()
-        return output.split(separator: UInt8(ascii: "\n")).compactMap {
-            try? decoder.decode(SessionStatus.self, from: Data($0))
-        }
+    /// Whether the environment is up. `cage run` starts a stopped
+    /// environment, so nothing here may use it without asking this first.
+    func environmentReady() async -> Bool {
+        guard let status: EnvironmentStatus = try? await agent(["call", "status"]) else { return false }
+        return status.vmRunning == true && status.ready == true
     }
+
+    /// The status file of every Claude Code session in the environment, each
+    /// with the `/proc` entry of the process it is named after; `parse` keeps
+    /// the ones that are live. Call only when `environmentReady()`. Returns
+    /// nothing when the command fails: sessions then show without a state,
+    /// which is better than failing the whole refresh.
+    func sessionStatuses() async -> [SessionStatus] {
+        guard let output = try? await run(["run", "--workdir", "/tmp", "sh", "-c", Self.statusScript]) else { return [] }
+        return SessionStatus.parse(output)
+    }
+
+    /// Looks where Cage itself looks: the default account's sessions, and
+    /// each added account's under the data folder, which newer environments
+    /// name `workbench` and older ones `cage`. Only regular files named after
+    /// a pid, at most 64 KiB, are read; links and anything else are skipped.
+    private static let statusScript = #"""
+        root="$HOME/.local/share/workbench"
+        [ -e "$root" ] || [ -L "$root" ] || root="$HOME/.local/share/cage"
+        for f in "$HOME"/.claude/sessions/*.json "$root"/claude-accounts/*/config/sessions/*.json; do
+          [ -f "$f" ] && [ ! -L "$f" ] || continue
+          p=${f##*/}; p=${p%.json}
+          case "$p" in ''|*[!0-9]*) continue;; esac
+          [ -r "/proc/$p/stat" ] || continue
+          [ "$(wc -c < "$f")" -le 65536 ] || continue
+          printf '\036%s\035' "$p"; cat "/proc/$p/stat"; printf '\035'; cat "$f"
+        done
+        """#
 
     /// The Claude Code session behind each Cage session, read from Cage's
     /// local session records. The agent interface does not report this.
@@ -138,42 +161,77 @@ struct CageClient {
     /// pipe stays open as long as any descendant holds it, which would let one
     /// stuck command stall every later refresh.
     private func run(_ arguments: [String], timeout: TimeInterval = 20) async throws -> Data {
-        try await withCheckedThrowingContinuation { continuation in
-            DispatchQueue.global(qos: .utility).async {
-                let capture = FileManager.default.temporaryDirectory
-                    .appendingPathComponent("cagebar-\(UUID().uuidString).out")
-                defer { try? FileManager.default.removeItem(at: capture) }
-                guard FileManager.default.createFile(atPath: capture.path, contents: nil),
-                      let output = try? FileHandle(forWritingTo: capture) else {
-                    continuation.resume(throwing: CageError.failed("Could not create \(capture.path)"))
-                    return
-                }
-                defer { try? output.close() }
-
-                let process = Process()
-                process.executableURL = binary
-                process.arguments = arguments
-                process.standardInput = FileHandle.nullDevice
-                process.standardOutput = output
-                process.standardError = FileHandle.nullDevice
-                do {
-                    try process.run()
-                } catch {
-                    continuation.resume(throwing: CageError.failed(error.localizedDescription))
-                    return
-                }
-                let watchdog = DispatchWorkItem {
-                    guard process.isRunning else { return }
-                    process.terminate()
-                    DispatchQueue.global().asyncAfter(deadline: .now() + 2) {
-                        if process.isRunning { kill(process.processIdentifier, SIGKILL) }
-                    }
-                }
-                DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: watchdog)
-                process.waitUntilExit()
-                watchdog.cancel()
-                continuation.resume(returning: (try? Data(contentsOf: capture)) ?? Data())
-            }
+        let capture = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cagebar-\(UUID().uuidString).out")
+        guard FileManager.default.createFile(atPath: capture.path, contents: nil, attributes: [.posixPermissions: 0o600]),
+              let output = try? FileHandle(forWritingTo: capture) else {
+            throw CageError.failed(L("无法创建临时文件", "Could not create a temporary file"))
         }
+        let process = Process()
+        process.executableURL = binary
+        process.arguments = arguments
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = output
+        process.standardError = FileHandle.nullDevice
+
+        return try await withCheckedThrowingContinuation { continuation in
+            let watchdog = Watchdog()
+            process.terminationHandler = { _ in
+                watchdog.finish()
+                try? output.close()
+                let data = (try? Data(contentsOf: capture)) ?? Data()
+                try? FileManager.default.removeItem(at: capture)
+                continuation.resume(returning: data)
+            }
+            do {
+                try process.run()
+            } catch {
+                process.terminationHandler = nil
+                try? output.close()
+                try? FileManager.default.removeItem(at: capture)
+                continuation.resume(throwing: CageError.failed(error.localizedDescription))
+                return
+            }
+            watchdog.arm(process, after: timeout)
+        }
+    }
+}
+
+/// Ends a command that runs past its time: asked to stop, then killed two
+/// seconds later. Once the command has ended on its own, neither happens.
+private final class Watchdog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var finished = false
+    private var pending: [DispatchWorkItem] = []
+    /// Held until the command ends, so it cannot be released while running.
+    private var process: Process?
+
+    func arm(_ process: Process, after timeout: TimeInterval) {
+        let pid = process.processIdentifier
+        lock.lock()
+        defer { lock.unlock() }
+        guard !finished else { return }
+        self.process = process
+        for (delay, signal) in [(timeout, SIGTERM), (timeout + 2, SIGKILL)] {
+            let item = DispatchWorkItem { [weak self] in
+                guard let self else { return }
+                self.lock.lock()
+                let ended = self.finished
+                self.lock.unlock()
+                if !ended { kill(pid, signal) }
+            }
+            pending.append(item)
+            DispatchQueue.global().asyncAfter(deadline: .now() + delay, execute: item)
+        }
+    }
+
+    func finish() {
+        lock.lock()
+        finished = true
+        let items = pending
+        pending = []
+        process = nil
+        lock.unlock()
+        items.forEach { $0.cancel() }
     }
 }

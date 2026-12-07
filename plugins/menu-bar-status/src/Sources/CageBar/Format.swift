@@ -9,17 +9,28 @@ func L(_ zh: String, _ en: String) -> String {
     prefersChinese ? zh : en
 }
 
-/// Cage writes timestamps with one to three fractional digits ("…:28.07Z").
-func parseISODate(_ string: String) -> Date? {
+// Made once: the session list is re-sorted by date on every refresh, and a
+// formatter is costly to build. ISO8601DateFormatter is safe to share.
+private let fractionalISO: ISO8601DateFormatter = {
     let formatter = ISO8601DateFormatter()
     formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-    if let date = formatter.date(from: string) { return date }
+    return formatter
+}()
+
+private let plainISO: ISO8601DateFormatter = {
+    let formatter = ISO8601DateFormatter()
     formatter.formatOptions = [.withInternetDateTime]
+    return formatter
+}()
+
+/// Cage writes timestamps with one to three fractional digits ("…:28.07Z").
+func parseISODate(_ string: String) -> Date? {
+    if let date = fractionalISO.date(from: string) { return date }
     var plain = string
     if let fraction = plain.range(of: #"\.\d+"#, options: .regularExpression) {
         plain.removeSubrange(fraction)
     }
-    return formatter.date(from: plain)
+    return plainISO.date(from: plain)
 }
 
 /// "3 分钟前" / "3m ago"

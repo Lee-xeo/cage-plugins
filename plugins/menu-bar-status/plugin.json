@@ -1,7 +1,7 @@
 {
   "name": "menu-bar-status",
   "displayName": "Menu Bar Status",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Adds an icon to the macOS menu bar that opens a panel of running sessions and Claude account quota.",
   "icon": "icon.png",
   "engines": {

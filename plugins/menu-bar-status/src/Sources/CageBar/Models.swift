@@ -40,7 +40,8 @@ struct Account: Decodable, Identifiable {
     let enabled: Bool?
     let quota: Quota?
 
-    var displayName: String { name ?? label ?? email ?? id }
+    /// Cage writes an unset name or label as "", not null, so empty counts as missing.
+    var displayName: String { [name, label, email].compactMap { $0 }.first { !$0.isEmpty } ?? id }
     var isEnabled: Bool { enabled ?? true }
     var isReady: Bool { status == "ready" }
 }
@@ -108,6 +109,12 @@ struct CLISession: Decodable, Identifiable {
 
 // MARK: - Session state
 
+/// What `cage agent call status` says about the environment itself.
+struct EnvironmentStatus: Decodable {
+    let vmRunning: Bool?
+    let ready: Bool?
+}
+
 /// What Claude Code records about one of its own live sessions, in a small
 /// status file it keeps up to date. This is the only place that says whether
 /// a session is working, finished, or stopped on a question.
@@ -116,6 +123,88 @@ struct SessionStatus: Decodable {
     let cwd: String?
     let status: String?
     let waitingFor: String?
+    let pid: Int?
+    /// When the process started, as `/proc/<pid>/stat` counts it. Together
+    /// with the pid it says the file still belongs to the process that wrote it.
+    let procStart: String?
+    let kind: String?
+    let entrypoint: String?
+
+    private enum CodingKeys: String, CodingKey {
+        case sessionId, cwd, status, waitingFor, pid, procStart, kind, entrypoint
+    }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        sessionId = try? values.decode(String.self, forKey: .sessionId)
+        cwd = try? values.decode(String.self, forKey: .cwd)
+        status = try? values.decode(String.self, forKey: .status)
+        waitingFor = try? values.decode(String.self, forKey: .waitingFor)
+        pid = try? values.decode(Int.self, forKey: .pid)
+        procStart = (try? values.decode(String.self, forKey: .procStart))
+            ?? (try? values.decode(Int.self, forKey: .procStart)).map(String.init)
+        kind = try? values.decode(String.self, forKey: .kind)
+        entrypoint = try? values.decode(String.self, forKey: .entrypoint)
+    }
+
+    /// Separators the status script puts around each record and inside it.
+    /// Neither byte can occur unescaped in JSON, so a status file may be
+    /// written on one line or many.
+    static let recordSeparator: UInt8 = 0x1E
+    static let fieldSeparator: UInt8 = 0x1D
+
+    /// Sessions run by Claude's desktop app or by an agent runner have these
+    /// entry points; they are not sessions the user sits in front of.
+    private static let otherEntrypoints: Set<String> = [
+        "claude-desktop", "claude-desktop-3p", "local-agent", "local_agent", "remote_desktop",
+    ]
+
+    /// Reads the status script's output: for each status file, the pid it is
+    /// named after, that process's `/proc/<pid>/stat`, and the file itself.
+    /// A record counts only while its file still describes a live process,
+    /// by the same rules Cage applies (its `agent_activity.py`): the process
+    /// is not a zombie or stopped, and its pid and start time are the ones
+    /// the file names, so a pid reused by another program is not mistaken
+    /// for the session. A session found in two places is taken once.
+    static func parse(_ output: Data) -> [SessionStatus] {
+        let decoder = JSONDecoder()
+        var seen = Set<String>()
+        var live: [SessionStatus] = []
+        for record in output.split(separator: recordSeparator) {
+            let parts = record.split(separator: fieldSeparator, maxSplits: 2, omittingEmptySubsequences: false)
+            guard parts.count == 3,
+                  let pid = Int(String(decoding: parts[0], as: UTF8.self)),
+                  let process = ProcessStat(String(decoding: parts[1], as: UTF8.self)), process.isLive,
+                  let status = try? decoder.decode(SessionStatus.self, from: Data(parts[2])),
+                  status.pid == pid, status.procStart == process.startTime,
+                  status.kind == "interactive" || status.kind == "bg",
+                  !otherEntrypoints.contains(status.entrypoint ?? ""),
+                  let id = status.sessionId, seen.insert(id).inserted
+            else { continue }
+            live.append(status)
+        }
+        return live
+    }
+}
+
+/// The two fields of `/proc/<pid>/stat` that say whether a process is the
+/// live one a status file was written by.
+struct ProcessStat {
+    let state: String
+    let startTime: String
+
+    /// The line is "pid (name) state …"; a name may itself contain ") ", so
+    /// the fields are counted from the last one. Start time is field 22.
+    init?(_ line: String) {
+        guard let nameEnd = line.range(of: ") ", options: .backwards) else { return nil }
+        let fields = line[nameEnd.upperBound...].split(whereSeparator: { $0 == " " || $0 == "\n" })
+        guard fields.count > 19 else { return nil }
+        state = String(fields[0])
+        startTime = String(fields[19])
+    }
+
+    /// Not a zombie, dead, stopped or traced process.
+    var isLive: Bool { !["Z", "X", "x", "T", "t"].contains(state) }
 }
 
 /// Cage numbers sessions differently from Claude Code; its local record of a

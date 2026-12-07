@@ -105,13 +105,19 @@ struct PanelView: View {
                     ? L("正在读取…", "Loading…")
                     : L("Cage 里还没有 Claude 账号", "No Claude accounts in Cage yet"))
             } else {
-                VStack(alignment: .leading, spacing: 12) {
+                let cards = VStack(alignment: .leading, spacing: 12) {
                     ForEach(store.accounts) { account in
                         AccountCard(account: account, now: now)
                     }
                 }
                 .padding(.horizontal, 14)
                 .padding(.bottom, 12)
+                // Past three accounts the panel would outgrow a small screen.
+                if store.accounts.count > 3 {
+                    ScrollView { cards }.frame(height: 270)
+                } else {
+                    cards
+                }
             }
             Divider()
             FoldHeader(
@@ -280,6 +286,10 @@ private struct AccountCard: View {
         switch account.status {
         case "ready", nil: return nil
         case "signed_out": return L("已登出", "Signed out")
+        case "pending": return L("等待登录", "Sign-in pending")
+        case "changed": return L("登录账号已变更", "Signed-in account changed")
+        case "duplicate": return L("与其他账号重复", "Same as another account")
+        case "identity_conflict": return L("账号身份冲突", "Account identity conflict")
         case let other?: return other
         }
     }

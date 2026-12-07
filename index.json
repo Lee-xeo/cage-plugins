@@ -2012,7 +2012,7 @@
     },
     {
       "name": "menu-bar-status",
-      "version": "0.1.1",
+      "version": "0.1.2",
       "description": "Adds an icon to the macOS menu bar that opens a panel of running sessions and Claude account quota.",
       "permissions": [
         "files",
@@ -2108,9 +2108,9 @@
       },
       "runtime": "python3",
       "icon": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/plugins/menu-bar-status/icon.png",
-      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/menu-bar-status-0.1.1.tar.gz",
-      "sha256": "67d06fb54bdfe032c34087a53933800389dc6cf9ab1460db9c7b07b9237008b1",
-      "bytes": 603631
+      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/menu-bar-status-0.1.2.tar.gz",
+      "sha256": "8f65c31cdeb980794b81c9088de4fb93043ac1967586a6d451016fb00045841c",
+      "bytes": 656933
     },
     {
       "name": "powerpoint-slides",

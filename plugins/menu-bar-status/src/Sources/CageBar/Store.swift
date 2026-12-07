@@ -54,6 +54,8 @@ final class Store: ObservableObject {
     }
 
     func panelOpened() {
+        // It can be changed in System Settings while the app runs.
+        launchAtLogin = SMAppService.mainApp.status == .enabled
         Task { await refreshNow(quotaMaxAge: panelQuotaAge) }
     }
 
@@ -85,9 +87,20 @@ final class Store: ObservableObject {
     private func read(_ client: CageClient, quotaMaxAge: TimeInterval?) async {
         do {
             let running = try await client.sessions().filter { $0.running == true }
-            async let statuses = client.sessionStatuses()
-            async let links = client.claudeSessionIDs(for: running.map(\.id))
-            sessions = Self.items(running, statuses: await statuses, links: await links)
+            // Reading session state runs a command in the environment, and
+            // that starts an environment that is stopped. So it is done only
+            // when there is a session to ask about and the environment is
+            // already up; otherwise the sessions show without a state.
+            var environmentReady: Bool?
+            var statuses: [SessionStatus] = []
+            var links: [String: String] = [:]
+            if !running.isEmpty {
+                async let ready = client.environmentReady()
+                links = await client.claudeSessionIDs(for: running.map(\.id))
+                environmentReady = await ready
+                if environmentReady == true { statuses = await client.sessionStatuses() }
+            }
+            sessions = Self.items(running, statuses: statuses, links: links)
             if quotaMaxAge != nil || !accountsLoaded {
                 let data = try await client.accounts()
                 // A quota check in flight publishes its own, newer rosters.
@@ -97,15 +110,25 @@ final class Store: ObservableObject {
             lastUpdated = Date()
             phase = .ok
             if let quotaMaxAge, quotaNeedsCheck(olderThan: quotaMaxAge) {
-                // Not awaited: a check takes seconds per account, and the
-                // session list should keep updating meanwhile.
-                Task { await checkQuota(client) }
+                // A quota check also works inside the environment, so it too
+                // waits for one that is up rather than starting it.
+                if environmentReady == nil { environmentReady = await client.environmentReady() }
+                if environmentReady == true {
+                    // Not awaited: a check takes seconds per account, and the
+                    // session list should keep updating meanwhile.
+                    Task { await checkQuota(client) }
+                }
             }
         } catch CageError.service(let code, let message) {
             if code == "service_unavailable" {
                 sessions = []
                 phase = .stopped
             } else {
+                // Cage refused, for instance because the account is locked:
+                // what was read before must not stay on show.
+                sessions = []
+                accounts = []
+                accountsLoaded = false
                 phase = .error(message.isEmpty ? code : message)
             }
         } catch CageError.failed(let message) {

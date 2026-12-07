@@ -16,8 +16,8 @@
 
 ## 权限与数据流向
 
-- **`commands`**：工具用系统自带的 `open`、`pgrep`、`pkill`、`codesign` 启动、查找和退出菜单栏应用。菜单栏应用自己会运行本机的 `cage agent` 命令读取数据，并用 `cage run` 在环境里执行一条只读的 `sh` 命令（见下）。
-- **`files`**：显示图标时，把 `app/CageBar.app` 复制到 `~/Library/Application Support/CageBar/`，再打开那一份。这样插件更新替换插件目录时，正在运行的应用不受影响。菜单栏应用还会读取本机会话记录 `~/.claude-cage/mobile-cli-sessions/<会话编号>.json` 里的 `cli_id` 一个字段（见下）。除此之外不读写其他文件。
+- **`commands`**：工具用系统自带的 `open`、`pgrep`、`pkill`、`codesign` 启动、查找和退出菜单栏应用（查找和退出只针对当前用户自己的进程）。菜单栏应用自己会运行本机的 `cage agent` 命令读取数据，并用 `cage run` 在环境里执行一条只读的 `sh` 命令（见下）。
+- **`files`**：显示图标时，把 `app/CageBar.app` 复制到 `~/Library/Application Support/CageBar/`，再打开那一份，并在旁边写一个 `installed.json` 记录这份副本对应的构建。插件更新后再次调用显示工具，会先退出旧版、换上新版再打开。菜单栏应用还会读取本机会话记录 `~/.claude-cage/mobile-cli-sessions/<会话编号>.json` 里的 `cli_id` 一个字段（见下）。除此之外不读写其他文件。
 - **不联网**。工具和菜单栏应用都不发起网络请求，也不读取任何凭据。
 
 菜单栏应用通过 `cage agent` 这个本机 JSON 接口取数：
@@ -25,6 +25,7 @@
 | 用途 | 命令 | 频率 |
 | --- | --- | --- |
 | 会话列表 | `agent request GET /api/cli/sessions` | 每 5 秒 |
+| 环境是否已运行并就绪 | `agent call status` | 有运行中的会话时每 5 秒 |
 | 账号与额度 | `agent call claude-accounts.get` | 每分钟，以及打开面板时 |
 | 请求重新读取额度 | `agent call claude-accounts.change`，`action` 为 `usage_panel` | 见下 |
 
@@ -34,10 +35,12 @@
 
 `agent` 接口不提供终端会话的忙闲状态，所以状态来自另外两处，都是只读：
 
-- **Claude Code 的状态文件**。Claude Code 为每个打开的会话维护一个小文件，记录它是 `busy`、`idle` 还是 `waiting`（以及在等什么）。菜单栏应用每 5 秒用 `cage run --workdir /tmp sh -c '…'` 在环境里把这些文件打印出来；命令只有 `cat` 和对 `/proc/<进程号>` 的存在性检查，用来跳过已结束会话留下的文件。
+- **Claude Code 的状态文件**。Claude Code 为每个打开的会话维护一个小文件，记录它是 `busy`、`idle` 还是 `waiting`（以及在等什么）。菜单栏应用用 `cage run --workdir /tmp sh -c '…'` 在环境里把这些文件连同对应进程的 `/proc/<进程号>/stat` 一起打印出来。查找位置和主程序自己的 `agent_activity.py` 一致：默认账号的 `~/.claude/sessions/`，以及数据目录（新环境是 `~/.local/share/workbench`，旧环境是 `~/.local/share/cage`）下各账号的 `claude-accounts/*/config/sessions/`。只读取以进程号命名、不超过 64 KiB 的普通文件，跳过链接。
 - **本机会话记录**。主程序的会话编号和 Claude Code 的不同，对应关系在 `~/.claude-cage/mobile-cli-sessions/<会话编号>.json` 的 `cli_id` 字段里，菜单栏应用只读取这一个字段。
 
-对应不上时，会话归入「状态未知」，不会猜。
+一个状态文件只有在仍然属于写它的那个进程时才算数，判断规则同样照搬主程序：进程不是僵尸或已停止状态，进程号和启动时间都与文件里记录的一致（防止进程号被别的程序复用），并且是交互式或后台会话。对应不上时，会话归入「状态未知」，不会猜。
+
+**不会启动已停止的环境。** `cage run` 会把停着的环境拉起来，所以菜单栏应用只在「有运行中的会话」并且 `agent call status` 报告环境已运行且就绪时才执行它；重新读取额度的请求也遵守同一条件。环境停着时，会话显示为「状态未知」，额度显示上次的读数。
 
 ## 菜单栏应用
 
@@ -50,9 +53,19 @@ UNIVERSAL=1 ./scripts/build-app.sh   # 产物在 src/dist/CageBar.app，复制�
 
 只装 Xcode Command Line Tools 即可构建。
 
+## 测试
+
+```sh
+python3 -m unittest discover -s plugins/menu-bar-status/tests   # server.py：JSON-RPC 边界、安装与升级、报错不含路径
+plugins/menu-bar-status/src/scripts/check.sh                    # 状态文件的取舍规则（需要 macOS 和 Swift）
+```
+
+第一组不启动任何进程，也不依赖 macOS，可以在任何系统上运行。
+
 ## 已知限制
 
 - 会话状态依赖 Claude Code 状态文件的格式和本机会话记录里的 `cli_id` 字段，两者都没有公开文档，版本升级后可能需要跟着调整。
+- 工具返回给模型的报错只有概括性的文字，不含本机路径；具体原因写在插件的 stderr 日志里。
 - “是否信任此文件夹”这类启动时的确认不会被记为等待状态。
 - 点击会话只能把主窗口带到前台，不能直接跳到那个会话。
 - 已登出的账号无法重新读取额度，面板会注明读数来自多久以前。
