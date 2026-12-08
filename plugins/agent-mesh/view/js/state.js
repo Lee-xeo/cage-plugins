@@ -23,12 +23,21 @@ export const state = {
   // Sessions modal state
   sessionsProjectKey: "",
   sessionsProjectTitle: "",
+  sessionsCollabs: [],
   sessionsPage: 1,
   sessionsTotalPages: 1,
   sessionsPageSize: 10,
+  sessionsDates: [],
   currentDetailConvId: "",
   currentDetailTitle: "",
   currentDetailReply: "",
+  currentDetailStatus: "",
+  currentDetailProvider: "",
+
+  // Dispatch modal state
+  dispatchProjectKey: "",
+  dispatchProjectTitle: "",
+  dispatchCollabs: [],
 };
 
 export function el(tag, attrs, text) {
