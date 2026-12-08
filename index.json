@@ -2527,6 +2527,132 @@
       "bytes": 30887
     },
     {
+      "name": "unreal-mcp",
+      "version": "0.1.2",
+      "description": "Connects to a running Unreal Editor to inspect and edit project assets. Requires the editor's MCP service.",
+      "permissions": [
+        "files",
+        "commands",
+        "screen",
+        "network"
+      ],
+      "author": {
+        "name": "KoSukeWork"
+      },
+      "i18n": {
+        "zh-CN": {
+          "displayName": "Unreal Editor",
+          "description": "连接正在运行的虚幻编辑器，查看和编辑项目资产。需要启用编辑器的 MCP 服务。"
+        },
+        "zh-TW": {
+          "displayName": "Unreal Editor",
+          "description": "連線至執行中的 Unreal Editor，以檢視及編輯專案資產。需要啟用編輯器的 MCP 服務。"
+        },
+        "ru": {
+          "displayName": "Unreal Editor",
+          "description": "Подключается к запущенному Unreal Editor для просмотра и редактирования ресурсов проекта. Требуется служба MCP редактора."
+        },
+        "ar": {
+          "displayName": "Unreal Editor",
+          "description": "يتصل بمحرر Unreal Editor أثناء تشغيله لفحص أصول المشروع وتعديلها. يتطلب تفعيل خدمة MCP في المحرر."
+        },
+        "fa": {
+          "displayName": "Unreal Editor",
+          "description": "برای بررسی و ویرایش دارایی‌های پروژه به Unreal Editor در حال اجرا متصل می‌شود. سرویس MCP ویرایشگر باید فعال باشد."
+        },
+        "ko": {
+          "displayName": "Unreal Editor",
+          "description": "실행 중인 Unreal Editor에 연결하여 프로젝트 에셋을 확인하고 편집합니다. 에디터의 MCP 서비스를 활성화해야 합니다."
+        },
+        "es": {
+          "displayName": "Unreal Editor",
+          "description": "Se conecta a una instancia activa de Unreal Editor para inspeccionar y editar los recursos del proyecto. Requiere el servicio MCP del editor."
+        },
+        "my": {
+          "displayName": "Unreal Editor",
+          "description": "ဖွင့်ထားသော Unreal Editor နှင့် ချိတ်ဆက်ပြီး ပရောဂျက်ရှိ အက်ဆက်များကို စစ်ဆေးပြင်ဆင်နိုင်သည်။ Editor ၏ MCP ဝန်ဆောင်မှုကို ဖွင့်ထားရန် လိုသည်။"
+        },
+        "be": {
+          "displayName": "Unreal Editor",
+          "description": "Падключаецца да запушчанага Unreal Editor для прагляду і рэдагавання рэсурсаў праекта. Патрабуецца служба MCP рэдактара."
+        },
+        "ps": {
+          "displayName": "Unreal Editor",
+          "description": "له چالان Unreal Editor سره نښلي څو د پروژې شتمنۍ وکتل او سمې شي. د اېډېټر د MCP خدمت فعالول اړین دي."
+        },
+        "prs": {
+          "displayName": "Unreal Editor",
+          "description": "برای بررسی و ویرایش دارایی‌های پروژه به Unreal Editor در حال اجرا وصل می‌شود. خدمت MCP ویرایشگر باید فعال باشد."
+        },
+        "am": {
+          "displayName": "Unreal Editor",
+          "description": "የፕሮጀክቱን ንብረቶች ለመመርመር እና ለማርትዕ ሥራ ላይ ካለው Unreal Editor ጋር ይገናኛል። የአርታዒው MCP አገልግሎት መንቃት አለበት።"
+        },
+        "so": {
+          "displayName": "Unreal Editor",
+          "description": "Wuxuu ku xirmaa Unreal Editor oo furan si loo eego oo loo tafatiro hantida mashruuca. Wuxuu u baahan yahay adeegga MCP ee tifaftiraha."
+        },
+        "ti": {
+          "displayName": "Unreal Editor",
+          "description": "ናይ ፕሮጀክት ንብረት ንምርማርን ንምእራምን ምስ ዝሰርሕ ዘሎ Unreal Editor ይተኣሳሰር። ናይቲ ኣርታዒ ኣገልግሎት MCP ክነጥፍ ኣለዎ።"
+        },
+        "fr": {
+          "displayName": "Unreal Editor",
+          "description": "Se connecte à une instance ouverte d’Unreal Editor pour examiner et modifier les ressources du projet. Nécessite le service MCP de l’éditeur."
+        }
+      },
+      "displayName": "Unreal Editor",
+      "platforms": [
+        "windows"
+      ],
+      "categories": [
+        "developer"
+      ],
+      "kind": "host",
+      "engines": {
+        "cage": ">=0.2.0"
+      },
+      "contributes": {
+        "mcpServers": [
+          {
+            "id": "unreal",
+            "command": [
+              "python",
+              "server.py"
+            ]
+          }
+        ],
+        "settings": [
+          {
+            "id": "address",
+            "title": "Editor address",
+            "description": "Loopback address of the Unreal Editor MCP service.",
+            "type": "choice",
+            "env": "UNREAL_MCP_ADDRESS",
+            "default": "127.0.0.1",
+            "choices": [
+              "127.0.0.1",
+              "localhost",
+              "[::1]"
+            ]
+          },
+          {
+            "id": "port",
+            "title": "Editor port",
+            "description": "Port of the Unreal Editor MCP service, from 1 to 65535.",
+            "type": "string",
+            "env": "UNREAL_MCP_PORT",
+            "default": "8000"
+          }
+        ]
+      },
+      "runtime": "python3",
+      "icon": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/plugins/unreal-mcp/icon.png",
+      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/unreal-mcp-0.1.2.tar.gz",
+      "sha256": "ac854ba3d36c4fb24eb32b33c98772fc5cc29e9acd7c7539e913723b3a4f34c4",
+      "bytes": 17594
+    },
+    {
       "name": "web-fetch",
       "version": "0.1.2",
       "description": "Fetches web pages and converts HTML content to clean Markdown for reading, with pagination and robots.txt support.",
