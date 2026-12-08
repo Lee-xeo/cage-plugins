@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Stdlib-only single-tool MCP server for AutoCAD drafting inside PROJECT_DIR.
 
-Supports both macOS (AutoCAD AcCoreConsole) and Windows (AutoCAD / AutoCAD LT 2024+
-accoreconsole.exe) with zero third-party Python dependencies.
+Supports macOS (full AutoCAD AcCoreConsole) and includes cross-platform Windows
+(accoreconsole.exe) helpers with zero third-party Python dependencies.
 
 Exposes one unified `autocad` tool routed by `action`, with automatic first-use
 local environment discovery (application/engine path, bundle identifier on macOS,
@@ -200,42 +200,45 @@ def _discover_windows_registry_dirs() -> list[tuple[str, Path]]:
     found: list[tuple[str, Path]] = []
     access = winreg.KEY_READ | getattr(winreg, "KEY_WOW64_64KEY", 0)
     for hive in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
-        try:
-            with winreg.OpenKey(hive, r"SOFTWARE\Autodesk\AutoCAD", 0, access) as root_key:
-                i = 0
-                while True:
-                    try:
-                        rel_name = winreg.EnumKey(root_key, i)
-                        i += 1
-                    except OSError:
-                        break
-                    try:
-                        with winreg.OpenKey(root_key, rel_name, 0, access) as rel_key:
-                            j = 0
-                            while True:
-                                try:
-                                    prod_name = winreg.EnumKey(rel_key, j)
-                                    j += 1
-                                except OSError:
-                                    break
-                                try:
-                                    with winreg.OpenKey(rel_key, prod_name, 0, access) as prod_key:
-                                        for val_name in ("AcadLocation", "Location"):
-                                            try:
-                                                loc, _ = winreg.QueryValueEx(prod_key, val_name)
-                                                if isinstance(loc, str) and loc.strip():
-                                                    found.append((f"{rel_name}/{prod_name}", Path(loc.strip())))
-                                                    break
-                                            except OSError:
-                                                continue
-                                except OSError:
-                                    continue
-                    except OSError:
-                        continue
-        except OSError:
-            continue
+        for subkey in (r"SOFTWARE\Autodesk\AutoCAD", r"SOFTWARE\Autodesk\AutoCAD LT"):
+            tag_prefix = "AutoCAD LT/" if subkey.endswith("LT") else ""
+            try:
+                with winreg.OpenKey(hive, subkey, 0, access) as root_key:
+                    i = 0
+                    while True:
+                        try:
+                            rel_name = winreg.EnumKey(root_key, i)
+                            i += 1
+                        except OSError:
+                            break
+                        try:
+                            with winreg.OpenKey(root_key, rel_name, 0, access) as rel_key:
+                                j = 0
+                                while True:
+                                    try:
+                                        prod_name = winreg.EnumKey(rel_key, j)
+                                        j += 1
+                                    except OSError:
+                                        break
+                                    try:
+                                        with winreg.OpenKey(rel_key, prod_name, 0, access) as prod_key:
+                                            for val_name in ("AcadLocation", "Location"):
+                                                try:
+                                                    loc, _ = winreg.QueryValueEx(prod_key, val_name)
+                                                    if isinstance(loc, str) and loc.strip():
+                                                        found.append((f"{tag_prefix}{rel_name}/{prod_name}", Path(loc.strip().strip('"'))))
+                                                        break
+                                                except OSError:
+                                                    continue
+                                    except OSError:
+                                        continue
+                        except OSError:
+                            continue
+            except OSError:
+                continue
 
-    # App Paths fallback (acad.exe / acadlt.exe)
+    # App Paths fallback (acad.exe / acadlt.exe): prefer default value "" (full exe path),
+    # then expand semicolon-separated entries from "Path".
     for exe_name in ("acad.exe", "acadlt.exe"):
         try:
             with winreg.OpenKey(
@@ -244,15 +247,23 @@ def _discover_windows_registry_dirs() -> list[tuple[str, Path]]:
                 0,
                 access,
             ) as k:
-                for val_name in ("Path", ""):
-                    try:
-                        loc, _ = winreg.QueryValueEx(k, val_name)
-                        if isinstance(loc, str) and loc.strip():
-                            p = Path(loc.strip().strip('"'))
-                            found.append((exe_name, p.parent if p.is_file() else p))
-                            break
-                    except OSError:
-                        continue
+                try:
+                    default_loc, _ = winreg.QueryValueEx(k, "")
+                    if isinstance(default_loc, str) and default_loc.strip():
+                        p = Path(default_loc.strip().strip('"'))
+                        found.append((exe_name, p.parent if (p.is_file() or p.suffix.lower() == ".exe") else p))
+                except OSError:
+                    pass
+                try:
+                    path_val, _ = winreg.QueryValueEx(k, "Path")
+                    if isinstance(path_val, str) and path_val.strip():
+                        for entry in path_val.split(";"):
+                            cleaned = entry.strip().strip('"')
+                            if cleaned:
+                                p = Path(cleaned)
+                                found.append((exe_name, p.parent if (p.is_file() or p.suffix.lower() == ".exe") else p))
+                except OSError:
+                    pass
         except OSError:
             continue
     return found
@@ -262,7 +273,7 @@ def _discover_windows_install() -> Path | None:
     """Locate the best AutoCAD installation directory on Windows.
 
     Preference order:
-      1. Full AutoCAD over AutoCAD LT (LT 2024+ with accoreconsole.exe is also supported)
+      1. Full AutoCAD over any LT install that happens to ship accoreconsole.exe
       2. Newest release year (e.g. 2027 > 2026 > 2025 > 2024)
       3. Newest RXX.X registry version
     """
@@ -452,7 +463,7 @@ def ensure_configured(*, force_redetect: bool = False) -> dict[str, Any]:
     if _RESOLVED_CFG is not None and not force_redetect:
         return _RESOLVED_CFG
 
-    env_app = (os.environ.get("AUTOCAD_APP_PATH") or "").strip()
+    env_app = (os.environ.get("AUTOCAD_APP_PATH") or "").strip().strip('"').strip()
     env_bundle = (os.environ.get("AUTOCAD_BUNDLE_ID") or "").strip()
     env_fmt = (os.environ.get("AUTOCAD_DWG_FORMAT") or "").strip()
 
@@ -466,7 +477,7 @@ def ensure_configured(*, force_redetect: bool = False) -> dict[str, Any]:
         app_path = env_app
         app_source = "env"
     else:
-        saved_app = str(saved.get("app_path") or "").strip()
+        saved_app = str(saved.get("app_path") or "").strip().strip('"').strip()
         if saved_app and _engine_in_app(Path(saved_app)).is_file():
             app_path = saved_app
             app_source = "saved"
@@ -946,7 +957,11 @@ def _save_snapshot(drawing: Path) -> Path:
     bucket = _history_bucket(drawing)
     bucket.mkdir(parents=True, exist_ok=True)
     snap = bucket / f"{time.time_ns()}{drawing.suffix.lower() or '.dwg'}"
-    shutil.copy2(drawing, snap)
+    shutil.copyfile(drawing, snap)
+    try:
+        os.chmod(snap, 0o644)
+    except OSError:
+        pass
     snaps = _list_snapshots(drawing)
     while len(snaps) > MAX_UNDO_SNAPSHOTS:
         oldest = snaps.pop(0)
@@ -960,7 +975,11 @@ def _atomic_replace(src: Path, dst: Path) -> None:
     os.close(fd)
     tmp_path = Path(tmp_name)
     try:
-        shutil.copy2(src, tmp_path)
+        shutil.copyfile(src, tmp_path)
+        try:
+            os.chmod(tmp_path, 0o644)
+        except OSError:
+            pass
         attempts = 4 if _is_windows() else 1
         last_err: OSError | None = None
         for attempt in range(attempts):
@@ -1428,7 +1447,13 @@ def _entity_to_lisp(idx: int, ent: dict[str, Any]) -> str:
         if not isinstance(pts, list) or len(pts) < 2:
             raise ValueError(f"polyline at index {idx} requires at least 2 points")
         closed = 1 if ent.get("closed") else 0
-        bulges = ent.get("bulges") or []
+        raw_bulges = ent.get("bulges")
+        if raw_bulges is None:
+            bulges: list[Any] = []
+        elif isinstance(raw_bulges, list):
+            bulges = raw_bulges
+        else:
+            raise ValueError(f"polyline at index {idx} requires 'bulges' to be a list of numbers.")
         v_parts = []
         for vi, pt in enumerate(pts):
             v_parts.append(f"(cons 10 {fmt_pt_list(pt, None)})")
@@ -1836,7 +1861,11 @@ def act_open(args: dict[str, Any]) -> dict[str, Any]:
             target.parent.mkdir(parents=True, exist_ok=True)
             template = _find_template_dwt()
             if template is not None:
-                shutil.copy2(template, target)
+                shutil.copyfile(template, target)
+                try:
+                    os.chmod(target, 0o644)
+                except OSError:
+                    pass
             else:
                 _create_blank_dwg_via_engine(target)
             created = True
@@ -2196,7 +2225,7 @@ def act_command(args: dict[str, Any]) -> dict[str, Any]:
             raise ValueError("'command' must not be empty.")
     else:
         raise ValueError("Provide either 'command' or 'args'.")
-    head_norm = tokens[0].strip().lstrip("_.-").lower()
+    head_norm = tokens[0].strip().lstrip("_.-'").lower()
     if head_norm in _BLOCKED_COMMANDS:
         raise ValueError(f"Command {tokens[0]!r} is not permitted via autocad(action='command').")
     lisp_tokens = " ".join(lsp_str(t) for t in tokens)

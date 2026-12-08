@@ -213,9 +213,35 @@ class TestScriptQuotingAndLispIsolation(_TempProjectMixin, unittest.TestCase):
         dwg = self.proj / "plan.dwg"
         dwg.write_bytes(b"AC1032" + b"\x00" * 120)
         server._ACTIVE_DWG = dwg
-        for bad in ("_.SHELL whoami", "SH", "_STARTAPP calc"):
+        for bad in ("_.SHELL whoami", "SH", "_STARTAPP calc", "'_.SHELL calc", "'.SH", "''_STARTAPP calc"):
             res = server.handle_tool_call("autocad", {"action": "command", "command": bad})
             self.assertTrue(res.get("isError"), f"Should block {bad!r}")
+
+    def test_open_create_from_readonly_template_stays_writable(self) -> None:
+        tpl = self.root / "acadiso.dwt"
+        tpl.write_bytes(b"AC1032" + b"\x00" * 128)
+        os.chmod(tpl, 0o444)
+        try:
+            with mock.patch.object(server, "_require_engine_binary", return_value=Path("/fake/engine")), \
+                 mock.patch.object(server, "_find_template_dwt", return_value=tpl), \
+                 mock.patch.object(server, "_query_drawing_info", return_value={"entities": 0}):
+                res = server.handle_tool_call("autocad", {"action": "open", "path": "new.dwg", "create_if_missing": True})
+            self.assertFalse(res.get("isError", False))
+            created = self.proj / "new.dwg"
+            self.assertTrue(created.is_file())
+            self.assertTrue(bool(os.stat(created).st_mode & 0o200), "Created .dwg must not inherit read-only mode")
+            # Subsequent atomic replace (including from a read-only staged file) must succeed and remain writable
+            staged = self.work / "saved.dwg"
+            staged.write_bytes(b"AC1032-UPDATED" + b"\x00" * 128)
+            os.chmod(staged, 0o444)
+            try:
+                server._atomic_replace(staged, created)
+                self.assertEqual(created.read_bytes()[:14], b"AC1032-UPDATED")
+                self.assertTrue(bool(os.stat(created).st_mode & 0o200))
+            finally:
+                os.chmod(staged, 0o644)
+        finally:
+            os.chmod(tpl, 0o644)
 
 
 class TestNumericValidationAndHatch(_TempProjectMixin, unittest.TestCase):
@@ -238,6 +264,9 @@ class TestNumericValidationAndHatch(_TempProjectMixin, unittest.TestCase):
             {"type": "text", "at": [0, 0], "text": "hi", "height": 0},
             {"type": "insert", "block": "B", "at": [0, 0], "scale": 0},
             {"type": "line", "start": [0, 0], "end": [1, 1], "color": True},
+            {"type": "polyline", "points": [[0, 0], [10, 0]], "bulges": 0.5},
+            {"type": "polyline", "points": [[0, 0], [10, 0]], "bulges": "0.5"},
+            {"type": "polyline", "points": [[0, 0], [10, 0]], "bulges": {"0": 0.5}},
         ]
         for ent in bad_entities:
             with self.assertRaises(ValueError, msg=f"Should reject {ent!r}"):
@@ -341,6 +370,19 @@ class TestPreviewRenderSafetyAndFeatures(unittest.TestCase):
         png = cad_render.rasterize_records_png(layers, recs, width_px=300, height_px=300)
         self.assertTrue(png.startswith(b"\x89PNG\r\n\x1a\n"))
         self.assertIn(b"IHDR", png)
+        self.assertIn(b"IEND", png)
+
+    def test_rasterize_records_png_handles_overflow_and_nonfinite_geometry(self) -> None:
+        extreme_recs = [
+            {"type": "LINE", "layer": "0", "color": 7, "x1": -1e308, "y1": 0.0, "x2": 1e308, "y2": 10.0},
+            {"type": "CIRCLE", "layer": "0", "color": 1, "cx": 0.0, "cy": 0.0, "r": 1e308},
+            {"type": "CIRCLE", "layer": "0", "color": 1, "cx": 0.0, "cy": 0.0, "r": float("inf")},
+            {"type": "CIRCLE", "layer": "0", "color": 1, "cx": 0.0, "cy": 0.0, "r": float("nan")},
+            {"type": "ARC", "layer": "0", "color": 2, "cx": 0.0, "cy": 0.0, "r": 1e308, "sa": 0.0, "ea": 1.5},
+            {"type": "SOLID", "layer": "0", "color": 3, "pts": [(-1e308, 0.0), (1e308, 0.0), (0.0, 1e308)]},
+        ]
+        png = cad_render.rasterize_records_png({"0": 7}, extreme_recs, width_px=240, height_px=240)
+        self.assertTrue(png.startswith(b"\x89PNG\r\n\x1a\n"))
         self.assertIn(b"IEND", png)
 
     def test_aci_256_palette_complete(self) -> None:
@@ -457,6 +499,80 @@ class TestSanitizerAndWindowsSupport(_TempProjectMixin, unittest.TestCase):
         (self.proj / "locked.dwl").write_text("user", encoding="utf-8")
         self.assertEqual(len(server._drawing_lock_files(dwg)), 1)
 
+    def test_windows_app_paths_priority_semicolon_split_and_quoted_env(self) -> None:
+        fake_root = self.root / "Autodesk"
+        dir_default = fake_root / "AutoCAD 2026"
+        dir_path_item = fake_root / "AutoCAD 2025"
+        dir_lt = fake_root / "AutoCAD LT 2026"
+        for d in (dir_default, dir_path_item, dir_lt):
+            d.mkdir(parents=True)
+            (d / "accoreconsole.exe").write_bytes(b"MZ")
+        (dir_default / "acad.exe").write_bytes(b"MZ")
+
+        class _FakeKey:
+            def __init__(self, path: str) -> None:
+                self.path = path
+
+            def __enter__(self) -> "_FakeKey":
+                return self
+
+            def __exit__(self, *exc: object) -> None:
+                return None
+
+        reg_tree: dict[str, dict[str, object]] = {
+            r"SOFTWARE\Autodesk\AutoCAD LT": {"_subkeys": ["R25.0"]},
+            r"SOFTWARE\Autodesk\AutoCAD LT\R25.0": {"_subkeys": ["ACADLT-8101"]},
+            r"SOFTWARE\Autodesk\AutoCAD LT\R25.0\ACADLT-8101": {"AcadLocation": str(dir_lt)},
+            r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\acad.exe": {
+                "Path": f"{fake_root / 'CommonShared'};\"{dir_path_item}\"",
+                "": f'"{dir_default / "acad.exe"}"',
+            },
+        }
+
+        class _FakeWinreg:
+            HKEY_LOCAL_MACHINE = 1
+            HKEY_CURRENT_USER = 2
+            KEY_READ = 1
+            KEY_WOW64_64KEY = 2
+
+            @staticmethod
+            def OpenKey(key: object, sub_key: str, _res: int = 0, _acc: int = 0) -> _FakeKey:
+                full = sub_key if isinstance(key, int) else f"{key.path}\\{sub_key}"
+                if full not in reg_tree:
+                    raise OSError("missing key")
+                return _FakeKey(full)
+
+            @staticmethod
+            def EnumKey(key: _FakeKey, index: int) -> str:
+                subs = reg_tree[key.path].get("_subkeys", [])
+                if index >= len(subs):
+                    raise OSError("end of keys")
+                return subs[index]
+
+            @staticmethod
+            def QueryValueEx(key: _FakeKey, name: str) -> tuple[object, int]:
+                node = reg_tree[key.path]
+                if name not in node:
+                    raise OSError("missing value")
+                return node[name], 1
+
+        with mock.patch.object(server, "_is_windows", return_value=True), \
+             mock.patch.dict(sys.modules, {"winreg": _FakeWinreg}):
+            entries = server._discover_windows_registry_dirs()
+        paths = [p for _, p in entries]
+        self.assertIn(dir_lt, paths)
+        self.assertIn(dir_default, paths)
+        self.assertIn(dir_path_item, paths)
+        self.assertLess(paths.index(dir_default), paths.index(dir_path_item))
+
+        # AUTOCAD_APP_PATH wrapped in quotes (Windows Explorer "Copy as path") is stripped cleanly
+        quoted = f'  "{dir_default / "accoreconsole.exe"}"  '
+        with mock.patch.object(server, "_is_windows", return_value=True), \
+             mock.patch.object(server, "_is_macos", return_value=False), \
+             mock.patch.dict(os.environ, {"AUTOCAD_APP_PATH": quoted, "AUTOCAD_DWG_FORMAT": "2018"}):
+            cfg = server.ensure_configured(force_redetect=True)
+        self.assertEqual(cfg["app_path"], str(dir_default / "accoreconsole.exe"))
+
     def test_schema_budget_and_reserved_wording(self) -> None:
         schema_bytes = len(json.dumps(server.TOOLS, ensure_ascii=False).encode("utf-8"))
         self.assertLess(schema_bytes, 4000, f"Tool schema too large: {schema_bytes} B")
@@ -469,6 +585,7 @@ class TestSanitizerAndWindowsSupport(_TempProjectMixin, unittest.TestCase):
             (PLUGIN_DIR / "i18n.json").read_text(encoding="utf-8"),
         ]
         manifest = json.loads((PLUGIN_DIR / "plugin.json").read_text(encoding="utf-8"))
+        self.assertEqual(manifest.get("platforms"), ["darwin"])
         shown = [manifest["name"], manifest.get("displayName", ""), manifest["description"]]
         for st in manifest.get("contributes", {}).get("settings", []):
             shown.extend([st.get("title", ""), st.get("description", "")])

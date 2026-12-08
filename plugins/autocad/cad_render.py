@@ -1181,6 +1181,7 @@ def rasterize_records_png(
             steps += 1
 
     def fill_poly(pts_px: list[tuple[float, float]], rgb: tuple[int, int, int], alpha: float) -> None:
+        pts_px = [(x, y) for x, y in pts_px if _finite_pt(x, y)]
         if len(pts_px) < 3:
             return
         ys = [p[1] for p in pts_px]
@@ -1195,7 +1196,9 @@ def rasterize_records_png(
                 x1, y1 = pts_px[i]
                 x2, y2 = pts_px[(i + 1) % n]
                 if (y1 <= scan_y < y2) or (y2 <= scan_y < y1):
-                    xs_hit.append(x1 + (scan_y - y1) * (x2 - x1) / (y2 - y1))
+                    xh = x1 + (scan_y - y1) * (x2 - x1) / (y2 - y1)
+                    if _finite(xh):
+                        xs_hit.append(xh)
             xs_hit.sort()
             for i in range(0, len(xs_hit) - 1, 2):
                 x_lo = max(0, int(math.floor(xs_hit[i])))
@@ -1206,6 +1209,9 @@ def rasterize_records_png(
     xmin, xmax, ymin, ymax = _compute_bounds(records)
     span_x = max(xmax - xmin, 1e-3)
     span_y = max(ymax - ymin, 1e-3)
+    if not (_finite(span_x) and _finite(span_y)):
+        xmin, xmax, ymin, ymax = 0.0, 100.0, 0.0, 100.0
+        span_x, span_y = 100.0, 100.0
     pad = max(24.0, w * 0.05)
     avail_w = max(w - 2 * pad, 80.0)
     avail_h = max(h - 2 * pad, 80.0)
@@ -1225,11 +1231,11 @@ def rasterize_records_png(
     grid_rgb = (0x25, 0x2B, 0x37)
     for gx in _grid_positions(xmin, xmax, step):
         px = sx(gx)
-        if 12 <= px <= w - 12:
+        if _finite(px) and 12 <= px <= w - 12:
             draw_line(px, 12, px, h - 12, grid_rgb, thick=1)
     for gy in _grid_positions(ymin, ymax, step):
         py = sy(gy)
-        if 12 <= py <= h - 12:
+        if _finite(py) and 12 <= py <= h - 12:
             draw_line(12, py, w - 12, py, grid_rgb, thick=1)
 
     for rec in records:
@@ -1249,8 +1255,13 @@ def rasterize_records_png(
                 for j in range(len(seg_pts) - 1):
                     draw_line(sx(seg_pts[j][0]), sy(seg_pts[j][1]), sx(seg_pts[j + 1][0]), sy(seg_pts[j + 1][1]), rgb, thick=2)
         elif t == "CIRCLE":
-            cx, cy, r = rec["cx"], rec["cy"], rec["r"]
-            steps = max(24, min(96, int(r * scale * 0.5)))
+            cx, cy, r = rec.get("cx"), rec.get("cy"), rec.get("r")
+            if not (isinstance(cx, (int, float)) and isinstance(cy, (int, float)) and isinstance(r, (int, float))):
+                continue
+            if not (_finite_pt(cx, cy) and _finite(r) and r > 0.0):
+                continue
+            r_px = r * scale * 0.5
+            steps = 96 if (not _finite(r_px) or r_px >= 96.0) else max(24, int(r_px))
             prev = (sx(cx + r), sy(cy))
             for k in range(1, steps + 1):
                 a = _TAU * k / steps
@@ -1258,9 +1269,11 @@ def rasterize_records_png(
                 draw_line(prev[0], prev[1], cur[0], cur[1], rgb, thick=2)
                 prev = cur
         elif t == "ARC":
-            cx, cy, r, sa, ea = rec["cx"], rec["cy"], rec["r"], rec["sa"], rec["ea"]
+            cx, cy, r, sa, ea = rec.get("cx"), rec.get("cy"), rec.get("r"), rec.get("sa"), rec.get("ea")
+            if not all(isinstance(v, (int, float)) and _finite(v) for v in (cx, cy, r, sa, ea)) or r <= 0.0:
+                continue
             span = _normalize_arc_span(sa, ea, ccw=True)
-            if span is not None:
+            if span is not None and _finite(span):
                 steps = max(12, min(72, int(math.ceil(span / (math.pi / 18.0)))))
                 prev = (sx(cx + r * math.cos(sa)), sy(cy + r * math.sin(sa)))
                 for k in range(1, steps + 1):
@@ -1273,7 +1286,13 @@ def rasterize_records_png(
             for i in range(len(pts) - 1):
                 draw_line(sx(pts[i][0]), sy(pts[i][1]), sx(pts[i + 1][0]), sy(pts[i + 1][1]), rgb, thick=2)
         elif t in ("SOLID", "3DFACE"):
-            pts = [(sx(px), sy(py)) for px, py in (rec.get("pts") or []) if _finite_pt(px, py)]
+            pts = [
+                (spx, spy)
+                for px, py in (rec.get("pts") or [])
+                if _finite_pt(px, py)
+                for spx, spy in ((sx(px), sy(py)),)
+                if _finite_pt(spx, spy)
+            ]
             if len(pts) >= 3:
                 fill_poly(pts, rgb, 0.42 if t == "SOLID" else 0.18)
                 for i in range(len(pts)):
@@ -1282,23 +1301,35 @@ def rasterize_records_png(
         elif t == "HATCH":
             alpha = 0.35 if rec.get("solid") else 0.18
             for loop in rec.get("loops") or []:
-                pts = [(sx(px), sy(py)) for px, py in loop if _finite_pt(px, py)]
+                pts = [
+                    (spx, spy)
+                    for px, py in loop
+                    if _finite_pt(px, py)
+                    for spx, spy in ((sx(px), sy(py)),)
+                    if _finite_pt(spx, spy)
+                ]
                 if len(pts) >= 3:
                     fill_poly(pts, rgb, alpha)
                 for i in range(len(pts)):
                     p1, p2 = pts[i], pts[(i + 1) % len(pts)]
                     draw_line(p1[0], p1[1], p2[0], p2[1], rgb, thick=1)
         elif t in ("POINT", "INSERT"):
-            px, py = sx(rec["x"]), sy(rec["y"])
-            draw_line(px - 5, py, px + 5, py, rgb, thick=2)
-            draw_line(px, py - 5, px, py + 5, rgb, thick=2)
+            rx, ry = rec.get("x"), rec.get("y")
+            if isinstance(rx, (int, float)) and isinstance(ry, (int, float)) and _finite_pt(rx, ry):
+                px, py = sx(rx), sy(ry)
+                draw_line(px - 5, py, px + 5, py, rgb, thick=2)
+                draw_line(px, py - 5, px, py + 5, rgb, thick=2)
         elif t == "DIMENSION":
             p10, p13, p14, p15 = rec.get("p10"), rec.get("p13"), rec.get("p14"), rec.get("p15")
             dt = int(rec.get("dimtype", 0)) & 7
-            if dt in (3, 4) and p10 and p15:
+            if dt in (3, 4) and p10 and p15 and _finite_pt(p10[0], p10[1]) and _finite_pt(p15[0], p15[1]):
                 draw_line(sx(p10[0]), sy(p10[1]), sx(p15[0]), sy(p15[1]), rgb, thick=1)
-            elif p13 and p14 and p10:
-                if abs(p14[0] - p13[0]) >= abs(p14[1] - p13[1]):
+            elif p13 and p14 and p10 and _finite_pt(p13[0], p13[1]) and _finite_pt(p14[0], p14[1]) and _finite_pt(p10[0], p10[1]):
+                dx13 = p14[0] - p13[0]
+                dy13 = p14[1] - p13[1]
+                if not (_finite(dx13) and _finite(dy13)):
+                    continue
+                if abs(dx13) >= abs(dy13):
                     d1, d2 = (p13[0], p10[1]), (p14[0], p10[1])
                 else:
                     d1, d2 = (p10[0], p13[1]), (p10[0], p14[1])
