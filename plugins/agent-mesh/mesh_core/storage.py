@@ -16,11 +16,13 @@ from typing import Any, Callable
 
 from .security import assert_within_dir, validate_conversation_id
 
-VERSION = "1.0.1"
+VERSION = "1.1.0"
 
 TURN_EVENT = threading.Condition()
+SHUTDOWN_EVENT = threading.Event()
 _LOCAL_LOCK = threading.RLock()
 _LOG_LOCK = threading.Lock()
+_STATE_GEN = 0
 _LOG_MAX_BYTES = 1 * 1024 * 1024  # 1 MiB
 
 
@@ -54,6 +56,38 @@ def local_date_str(iso_ts: str | None) -> str:
         return dt.astimezone().strftime("%Y-%m-%d")
     except Exception:
         return str(iso_ts)[:10]
+
+
+def bump_state_generation() -> int:
+    global _STATE_GEN
+    with TURN_EVENT:
+        _STATE_GEN += 1
+        TURN_EVENT.notify_all()
+        return _STATE_GEN
+
+
+def state_generation() -> int:
+    with TURN_EVENT:
+        return _STATE_GEN
+
+
+def notify_state_change() -> None:
+    bump_state_generation()
+
+
+def _touch_state_gen() -> None:
+    global _STATE_GEN
+    with TURN_EVENT:
+        _STATE_GEN += 1
+
+
+def request_shutdown() -> None:
+    SHUTDOWN_EVENT.set()
+    bump_state_generation()
+
+
+def is_shutting_down() -> bool:
+    return SHUTDOWN_EVENT.is_set()
 
 
 def ensure_dirs() -> None:
@@ -215,6 +249,7 @@ def save_json_file(path: Path, data: dict[str, Any], private: bool = False) -> N
             os.replace(tmp, path)
             if private and os.name == "nt":
                 _harden_windows_acl(path)
+            _touch_state_gen()
             return
         except PermissionError:
             if attempt == 4:
@@ -349,6 +384,15 @@ class TaskRegistry:
             return False
         h.cancel()
         return True
+
+    def cancel_all(self) -> list[str]:
+        with self._lock:
+            items = list(self._tasks.items())
+        cancelled_ids: list[str] = []
+        for cid, handle in items:
+            handle.cancel()
+            cancelled_ids.append(cid)
+        return cancelled_ids
 
     def unregister(self, conversation_id: str, handle: ActiveTaskHandle | None = None) -> None:
         with self._lock:

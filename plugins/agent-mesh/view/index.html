@@ -287,6 +287,7 @@
           <input id="filter-q" type="text" data-i18n-placeholder="search_placeholder" placeholder="搜索标题或回复内容..." />
           <button id="apply-filter-btn" type="button" class="primary sm" data-i18n="search_btn">查询</button>
         </div>
+        <div id="recent-dates-bar" class="date-chips hidden"></div>
         <div id="sessions-list-box" class="session-list"></div>
       </div>
 
@@ -294,11 +295,18 @@
         <div class="sub-heading">
           <span id="detail-meta"></span>
           <div class="actions">
+            <span id="detail-live-pill" class="tag warn hidden" data-i18n="live_polling_hint">自动刷新中</span>
             <button id="cancel-task-btn" type="button" class="sm danger hidden" data-i18n="cancel_task_btn">取消任务</button>
             <button id="copy-reply-btn" type="button" class="sm" data-i18n="copy_reply_btn">复制最新回复</button>
           </div>
         </div>
         <div id="detail-turns-box" class="turn-list"></div>
+        <div id="detail-followup-box" class="followup-box hidden">
+          <textarea id="detail-followup-input" data-i18n-placeholder="followup_ph" placeholder="继续向该协作 AI 发送追问..."></textarea>
+          <div class="followup-actions">
+            <button id="send-followup-btn" type="button" class="primary sm" data-i18n="followup_send_btn">发送追问</button>
+          </div>
+        </div>
       </div>
 
       <div id="sessions-footer" class="modal-footer">
@@ -373,10 +381,14 @@
           <label for="m-system"><span data-i18n="sys_prompt_label">默认角色设定 / System Prompt（可选）</span></label>
           <input id="m-system" data-i18n-placeholder="sys_prompt_ph" placeholder="例如：你是资深代码评审专家，请直接指出隐患与改进方案" />
         </div>
+        <div id="model-test-status" class="hint-box hidden"></div>
       </div>
-      <div class="modal-footer right">
-        <button id="cancel-models-btn" type="button" data-i18n="close_btn">关闭</button>
-        <button id="save-model-btn" type="button" class="primary" data-i18n="save_model_btn">保存模型</button>
+      <div class="modal-footer">
+        <button id="test-model-btn" type="button" data-i18n="test_model_btn">测试连接</button>
+        <div class="actions">
+          <button id="cancel-models-btn" type="button" data-i18n="close_btn">关闭</button>
+          <button id="save-model-btn" type="button" class="primary" data-i18n="save_model_btn">保存模型</button>
+        </div>
       </div>
     </div>
   </div>
@@ -396,6 +408,37 @@
       <div class="modal-footer right">
         <button id="refresh-inbox-btn" type="button" data-i18n="refresh_btn">刷新</button>
         <button id="close-inbox-footer-btn" type="button" class="primary" data-i18n="close_btn">关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal 5: Parallel Task Dispatch Modal -->
+  <div id="dispatch-backdrop" class="modal-backdrop hidden">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="dispatch-modal-title">
+      <div class="modal-header">
+        <h2 id="dispatch-modal-title" data-i18n="dispatch_title">并行派单到协作 AI</h2>
+        <button id="close-dispatch-btn" type="button" class="ghost icon-btn" aria-label="Close">
+          <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <div class="sub-heading">
+          <span data-i18n="dispatch_select_collabs">选择接收任务的协作者（支持多选并行）</span>
+          <button id="dispatch-select-all-btn" type="button" class="ghost sm" data-i18n="dispatch_select_all">全选</button>
+        </div>
+        <div id="dispatch-collab-list" class="dispatch-list"></div>
+        <div class="field mt-10">
+          <label for="dispatch-title-input"><span data-i18n="dispatch_task_title">任务标题（可选）</span></label>
+          <input id="dispatch-title-input" data-i18n-placeholder="dispatch_task_title_ph" placeholder="例如：代码审查与优化建议" />
+        </div>
+        <div class="field">
+          <label for="dispatch-prompt-input"><span data-i18n="dispatch_prompt_label">任务提示词</span></label>
+          <textarea id="dispatch-prompt-input" data-i18n-placeholder="dispatch_prompt_ph" placeholder="输入需要协作者执行的任务描述..."></textarea>
+        </div>
+      </div>
+      <div class="modal-footer right">
+        <button id="cancel-dispatch-btn" type="button" data-i18n="cancel_btn">取消</button>
+        <button id="send-dispatch-btn" type="button" class="primary" data-i18n="dispatch_send_btn">并行派发</button>
       </div>
     </div>
   </div>
