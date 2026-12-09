@@ -136,7 +136,7 @@ namespace ComputerUse {
                     }
                     if(!request.ContainsKey("id"))continue;
                     Map p=request.Get("params") as Map;
-                    if(request.ContainsKey("params") && p==null) {
+                    if(request.Get("params")!=null && p==null) { // an explicit null is taken as no parameters
                         Respond(id,new {code=-32602,message="Parameters must be an object."},true);
                         continue;
                     }

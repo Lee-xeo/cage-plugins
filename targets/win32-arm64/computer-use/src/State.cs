@@ -22,8 +22,9 @@ namespace ComputerUse {
             string at="";
             if (!Box.IsEmpty && Box.Width>0 && Box.Height>0 && view.Frame.Width>0 && view.Frame.Height>0) {
                 var size=view.ImageSize;
-                int x=(int)Math.Round((Box.X+Box.Width/2-view.Frame.Left)*size.Width/view.Frame.Width);
-                int y=(int)Math.Round((Box.Y+Box.Height/2-view.Frame.Top)*size.Height/view.Frame.Height);
+                // Within the picture, as coordinate actions take them: a control on the right or bottom edge rounds to the last pixel.
+                int x=Math.Max(0,Math.Min(size.Width-1,(int)Math.Round((Box.X+Box.Width/2-view.Frame.Left)*size.Width/view.Frame.Width)));
+                int y=Math.Max(0,Math.Min(size.Height-1,(int)Math.Round((Box.Y+Box.Height/2-view.Frame.Top)*size.Height/view.Frame.Height)));
                 at=" @ "+x+","+y;
             }
             return new string(' ',depth*2)+"["+Number+"] "+Role+" "+Tools.OneLine(Name)+

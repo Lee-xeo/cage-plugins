@@ -56,7 +56,9 @@ namespace ComputerUse {
             string id=prefix+"element";
             if(args.ContainsKey(id)) {
                 var n=v.Node(args.Int(id,0,1,Int32.MaxValue));
-                Actions.InWindow(Native.Owner(v.Window),v,n.Element);
+                var owner=Native.Owner(v.Window);
+                if(owner==null)throw new Refused("The target window is no longer available.");
+                Actions.InWindow(owner,v,n.Element);
                 var r=n.Element.Current.BoundingRectangle;
                 if(r.IsEmpty || n.Element.Current.IsOffscreen)throw new Refused("The control has no visible position.");
                 var pt=new Point((int)Math.Floor(r.X+r.Width/2),(int)Math.Floor(r.Y+r.Height/2));

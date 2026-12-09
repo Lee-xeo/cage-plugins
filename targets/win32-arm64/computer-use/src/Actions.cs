@@ -196,6 +196,7 @@ namespace ComputerUse {
             if(edit!=IntPtr.Zero) {
                 string document=BackgroundAutomation.EditText(edit);
                 if(rich!=IntPtr.Zero) {document=LineText(document);word=LineText(word);}
+                else if(document.IndexOf("\r\n",StringComparison.Ordinal)>=0) word=LineText(word).Replace("\n","\r\n"); // classic Edit and WinForms boxes keep CRLF
                 int start=0, end=where=="after" ? document.Length : 0;
                 if(word.Length>0) {
                     int offset=0;
