@@ -1,0 +1,24 @@
+{
+  "click_only": [
+    "WindowsTerminal.exe", "Microsoft.WindowsTerminal*", "cmd.exe", "powershell.exe",
+    "pwsh.exe", "conhost.exe", "OpenConsole.exe", "Code.exe", "Code - Insiders.exe",
+    "Cursor.exe", "Windsurf.exe", "idea64.exe", "pycharm64.exe", "clion64.exe",
+    "rider64.exe", "goland64.exe", "webstorm64.exe", "rubymine64.exe", "datagrip64.exe",
+    "phpstorm64.exe", "dataspell64.exe", "studio64.exe", "devenv.exe"
+  ],
+  "blocked": [
+    "1Password*", "AgileBits.1Password*", "Bitwarden*", "8bitSolutionsLLC.bitwarden*",
+    "KeePass*", "DominikReichl.KeePass*", "Dashlane*", "LastPass*"
+  ],
+  "guarded_windows": {
+    "SystemSettings.exe": [
+      "Privacy", "Account", "Security", "Sign-in", "Permissions", "Password", "Credential",
+      "Windows Hello", "Family", "Lock screen", "Sharing", "隐私", "隱私", "账户", "帐户", "帳戶",
+      "账号", "帳號", "安全", "登录", "登入", "权限", "權限", "密码", "密碼", "凭据", "認證",
+      "家庭", "锁屏", "鎖定畫面", "共享", "共用"
+    ],
+    "regedit.exe": ["*"],
+    "gpedit.exe": ["*"],
+    "mmc.exe": ["Group Policy", "组策略", "群組原則", "gpedit"]
+  }
+}
