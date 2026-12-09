@@ -67,7 +67,8 @@ def answer(message):
         return {"tools": TOOLS}
     if method == "tools/call":
         name = params.get("name")
-        if not isinstance(params.get("arguments") or {}, dict):
+        arguments = params.get("arguments")
+        if arguments is not None and not isinstance(arguments, dict):
             return failed("the arguments must be an object")
         if name not in NAMES:
             return failed("there is no tool %s" % name)

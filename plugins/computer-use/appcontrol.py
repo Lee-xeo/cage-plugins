@@ -1074,7 +1074,8 @@ VIEWS = {}  # process id: what the latest app_state of that app showed
 SNAPSHOTS = {}  # process id: snapshot id: the latest view of each window of that app that app_state showed
 _snapshot_count = [0]
 LISTED = {}  # (process id, window): the lines of the latest full listing of that window, by element number
-SEEN = {}  # (process id, window): the size of that window when app_state last read it
+SEEN = {}  # (process id, window): the size of that window when app_state last handed back a picture of it
+EXPLAINED = set()  # windows already told what positions and snapshots mean
 TOLD, TOLD_HIDDEN = set(), set()  # windows already told what a listing of changes is, and what is left out
 ACTED_AT = {}  # process id: when a tool last acted in that app
 QUIET_AFTER = 0.5  # seconds an app is given after an action before app_state reads it
@@ -1599,11 +1600,11 @@ def tool_app_state(arguments):
         size = tuple(window["frame"][2:4]) if window["frame"] else None
         # A picture by default when the window is new to this line of work or changed size; after that the listing
         # of what changed says it, and a picture is taken when asked for.
-        first = key not in SEEN
+        first = key not in EXPLAINED
+        EXPLAINED.add(key)
         picture = arguments.get("screenshot")
-        if picture is None:
-            picture = first or SEEN.get(key) != size or arguments.get("full") is True
-        SEEN[key] = size
+        if picture is None:  # SEEN is kept only once a picture was handed back, so one that failed is tried again
+            picture = key not in SEEN or SEEN[key] != size or arguments.get("full") is True
         if window["frame"] and window["frame"][2] > 0 and window["frame"][3] > 0:
             frame = window["frame"]
             shot = None
@@ -1612,6 +1613,7 @@ def tool_app_state(arguments):
             if shot:
                 content.append(image(shot[0]))
                 view.geometry = frame + (shot[1], shot[2])
+                SEEN[key] = size
             else:
                 scale = scale_at(frame[0] + frame[2] / 2.0, frame[1] + frame[3] / 2.0)
                 view.geometry = frame + measure(round(frame[2] * scale), round(frame[3] * scale))
@@ -2631,7 +2633,7 @@ def keep_front(state, acted):
     return False
 
 
-_watching, _watching_guard = {}, threading.Lock()  # process id acted in: [until when, what the user had in front]
+_watching, _watching_guard = {}, threading.Lock()  # process id acted in: [until when, what the user had in front, turn]
 
 
 def watch_front(state, acted, seconds=WATCH):
@@ -2643,9 +2645,9 @@ def watch_front(state, acted, seconds=WATCH):
     with _watching_guard:
         entry = _watching.get(acted)
         if entry is not None:
-            entry[0], entry[1] = time.time() + seconds, state
+            entry[0], entry[1], entry[2] = time.time() + seconds, state, entry[2] + 1
             return
-        entry = _watching[acted] = [time.time() + seconds, state]
+        entry = _watching[acted] = [time.time() + seconds, state, 0]
 
     def watch():
         pool = objc_autoreleasePoolPush()
@@ -2656,9 +2658,12 @@ def watch_front(state, acted, seconds=WATCH):
                     if time.time() >= entry[0]:
                         del _watching[acted]  # under the same lock, so no call can extend a watch that is ending
                         return
-                    current = entry[1]
+                    current, turn = entry[1], entry[2]
                 if jumped(current, acted) and not put_back(current, acted):
-                    return  # the user is at work; leave it to them
+                    with _watching_guard:
+                        if entry[2] == turn:  # no later call renewed the watch meanwhile
+                            del _watching[acted]
+                            return  # the user is at work; leave it to them
         except Exception:
             pass
         finally:
@@ -2678,8 +2683,16 @@ def lock_for(arguments):
     key = None
     if isinstance(wanted, (str, int)) and not isinstance(wanted, bool):
         found = lookup_app(str(wanted).strip()) if str(wanted).strip() else None
-        # By name, whether the app is running or not, so a call that opens it and the calls after take turns too.
-        key = (found.get("name") or str(found["pid"])).lower() if found else str(wanted).strip().lower()
+        # By bundle identifier, whether the app is running or not, so a call that opens it and the calls after
+        # take turns too, whatever name each call gives.
+        key = (found.get("bundle_id") or str(found["pid"])).lower() if found else None
+        if key is None:
+            try:
+                key = (resolve_installed(str(wanted).strip()).get("bundle_id") or "").lower() or None
+            except Refused:
+                pass
+        if key is None:
+            key = str(wanted).strip().lower()
     with _locks_guard:
         return _locks.setdefault(key, threading.Lock())
 
@@ -3547,16 +3560,16 @@ def tool_list_apps(arguments):
 APP_FOLDERS = ["/Applications", "/System/Applications", os.path.expanduser("~/Applications")]
 
 
-_installed = [0.0, None]  # when read, the apps
+_installed, _installed_lock = [None], threading.Lock()  # (when read, the apps)
 
 
 def installed_apps():
     """The apps in the usual folders, most recently used first, as Spotlight knows them; read again after a minute."""
-    if _installed[1] is not None and time.time() - _installed[0] < 60:
-        return [dict(app) for app in _installed[1]]
-    apps = read_installed()
-    _installed[0], _installed[1] = time.time(), apps
-    return [dict(app) for app in apps]
+    with _installed_lock:  # one reading at a time; the others wait for it and share it
+        held = _installed[0]
+        if held is None or time.time() - held[0] >= 60:
+            held = _installed[0] = (time.time(), read_installed())
+    return [dict(app) for app in held[1]]
 
 
 def read_installed():

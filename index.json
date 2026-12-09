@@ -974,8 +974,8 @@
       "runtime": "python3",
       "icon": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/plugins/computer-use/icon.svg",
       "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/computer-use-0.2.8.tar.gz",
-      "sha256": "fb594e752592a04f6de9f8344bf483ca0bd56fc8ce2015f0c852bce5accdb4a1",
-      "bytes": 189168
+      "sha256": "4522a794b1e8b0fe13c6e53e684f90e9b152f06c441782903ee37095d9ef702f",
+      "bytes": 189889
     },
     {
       "name": "desktop-control",

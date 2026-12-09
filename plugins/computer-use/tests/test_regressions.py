@@ -474,6 +474,42 @@ class OneWatcherPerApp(Patched):
         self.assertNotIn(99, ac._watching)
 
 
+class RenewedWatchSurvives(Patched):
+    def test_a_watch_renewed_while_the_user_works_goes_on(self):
+        seen, renewed = [], threading.Event()
+
+        def back(state, acted):
+            seen.append(state["n"])
+            if state["n"] == 1:  # the user is at work for the first call; a second call renews meanwhile
+                ac.watch_front({"pid": 1, "n": 2, "since": 0}, 98, seconds=0.6)
+                renewed.set()
+                return False
+            return True
+        self.patch("jumped", lambda state, acted: True)
+        self.patch("put_back", back)
+        ac.watch_front({"pid": 1, "n": 1, "since": 0}, 98, seconds=0.6)
+        renewed.wait(2)
+        time.sleep(0.3)
+        self.assertIn(2, seen)  # the renewed watch kept going with the new state
+        time.sleep(0.6)
+        self.assertNotIn(98, ac._watching)
+
+
+class InstalledReadOnce(Patched):
+    def test_concurrent_cold_reads_scan_once(self):
+        calls = []
+        self.patch("read_installed", lambda: (calls.append(1), time.sleep(0.2), [{"name": "A", "bundle_id": "a.b.c"}])[2])
+        ac._installed[0] = None
+        self.addCleanup(lambda: ac._installed.__setitem__(0, None))
+        threads = [threading.Thread(target=ac.installed_apps) for _ in range(4)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(5)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(ac.installed_apps()[0]["name"], "A")
+
+
 class NumbersKeepTheNewest(Patched):
     def test_oldest_numbers_go_first(self):
         self.patch("KEPT", 3)
@@ -501,11 +537,16 @@ class ServerAnswersEverything(unittest.TestCase):
         lines = [{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": []},
                  {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "list_apps", "arguments": [1]}},
                  {"jsonrpc": "2.0", "id": 3, "method": "nonsense"},
-                 {"jsonrpc": "2.0", "id": 4, "method": "ping"}]
+                 {"jsonrpc": "2.0", "id": 4, "method": "ping"},
+                 {"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "list_apps", "arguments": []}},
+                 {"jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": {"name": "list_apps", "arguments": ""}},
+                 {"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": "list_apps", "arguments": 0}}]
         run = subprocess.run([sys.executable, os.path.join(here, "server.py")], timeout=60, capture_output=True,
                              input="".join(json.dumps(line) + "\n" for line in lines).encode())
         answers = {a["id"]: a for a in (json.loads(x) for x in run.stdout.decode().splitlines() if x.strip())}
-        self.assertEqual(sorted(answers), [1, 2, 3, 4])
+        self.assertEqual(sorted(answers), [1, 2, 3, 4, 5, 6, 7])
+        for falsy in (5, 6, 7):  # an empty list, string or zero is not an object either
+            self.assertIn("must be an object", answers[falsy]["result"]["content"][0]["text"])
         self.assertIn("error", answers[1])
         self.assertTrue(answers[2]["result"]["isError"])
         self.assertEqual(answers[3]["error"]["code"], -32601)
