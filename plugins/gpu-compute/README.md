@@ -76,7 +76,14 @@ Runs Python training and test jobs on the GPUs of the computer running Cage, in 
 python3 -m unittest discover -s tests -v
 ```
 
-测试不需要 GPU：任务是普通 Python 程序，macOS / Linux 下用一个替身 `nvidia-smi` 检查输出解析。
+默认的测试不需要 GPU：任务是普通 Python 程序，macOS / Linux 下用一个替身 `nvidia-smi` 检查输出解析。
+
+在有 GPU 的电脑上，用装了 GPU 版 PyTorch 的 Python 运行，并设置 `GPU_COMPUTE_TEST_GPU=1`，会另外跑三项实机测试：`gpu_info` 能看到 GPU、`gpu_run` 在 GPU 上完成矩阵乘法、取消带 DataLoader 子进程的任务后所有进程退出并释放显存。
+
+```powershell
+$env:GPU_COMPUTE_TEST_GPU = "1"
+<装了 PyTorch 的 python.exe> -m unittest discover -s tests -v
+```
 
 ## License
 

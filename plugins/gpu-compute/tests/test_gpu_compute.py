@@ -24,8 +24,10 @@ RESERVED = ("cage", "guest", "vm", "virtual machine", "虚拟机", "客机")
 
 def alive(pid):
     if os.name == "nt":
-        out = subprocess.run(["tasklist", "/FI", f"PID eq {pid}"], capture_output=True, text=True).stdout
-        return str(pid) in out
+        out = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"],
+                             capture_output=True, text=True).stdout
+        # A match is a CSV row whose second field is the PID; otherwise tasklist prints a notice.
+        return any(row.split('","')[1:2] == [str(pid)] for row in out.splitlines() if row.startswith('"'))
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
@@ -319,7 +321,10 @@ class GpuComputeTest(unittest.TestCase):
         self.script("ok.py", "print('ok')\n")
         outside = Path(self.tmp.name) / "outside"
         outside.mkdir()
-        os.symlink(outside, self.project / "escape", target_is_directory=True) if hasattr(os, "symlink") else None
+        try:
+            os.symlink(outside, self.project / "escape", target_is_directory=True)
+        except (OSError, NotImplementedError):
+            pass  # Windows without the right to create links: those cases are left out below.
         server = self.start()
         cases = [
             {"cwd": "../outside"},
@@ -415,6 +420,118 @@ class GpuComputeTest(unittest.TestCase):
             self.assertIn("gpu_tools", info)
         procs, _ = server.call("gpu_processes", {})
         self.assertEqual(procs["backend"], "none")
+
+
+REAL_SCRIPT = """
+import os, sys, time
+import torch
+from torch.utils.data import DataLoader, IterableDataset
+
+
+class Endless(IterableDataset):
+    def __iter__(self):
+        while True:
+            yield torch.zeros(4)
+
+
+def device():
+    if torch.cuda.is_available():
+        return "cuda"
+    if getattr(torch.backends, "mps", None) and torch.backends.mps.is_available():
+        return "mps"
+    sys.exit("no GPU visible to PyTorch")
+
+
+def main():
+    dev = device()
+    a = torch.randn(2048, 2048, device=dev)
+    b = (a @ a).sum().item()
+    name = torch.cuda.get_device_name(0) if dev == "cuda" else dev
+    print("matmul ok", dev, name, round(b, 1), flush=True)
+    if sys.argv[1:] != ["hold"]:
+        return
+    import multiprocessing
+    loader = DataLoader(Endless(), batch_size=2, num_workers=2, persistent_workers=True)
+    batches = iter(loader)
+    next(batches)
+    print("pids", os.getpid(), *[p.pid for p in multiprocessing.active_children()], flush=True)
+    while True:
+        next(batches)
+        time.sleep(0.05)
+
+
+if __name__ == "__main__":
+    main()
+"""
+
+
+@unittest.skipUnless(os.environ.get("GPU_COMPUTE_TEST_GPU") == "1",
+                     "set GPU_COMPUTE_TEST_GPU=1 and run with a Python that has PyTorch with GPU support")
+class RealGpuTest(unittest.TestCase):
+    """Runs on a real GPU through the same stdio protocol, with the Python running the tests."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.project = Path(self.tmp.name) / "project"
+        self.project.mkdir()
+        (self.project / "gpu_check.py").write_text(REAL_SCRIPT, encoding="utf-8")
+        self.server = Server(self.project)
+
+    def tearDown(self):
+        self.server.close()
+        self.tmp.cleanup()
+
+    def test_info_sees_the_gpu(self):
+        info, err = self.server.call("gpu_info", {}, timeout=180)
+        self.assertFalse(err, info)
+        print("\n[gpu_info]", json.dumps(info, ensure_ascii=False, indent=2))
+        python = info["python"]
+        self.assertIn("torch_version", python, python)
+        self.assertTrue(python.get("cuda_available") or python.get("mps_available"), python)
+        if python.get("cuda_available") and not python.get("hip_version"):
+            self.assertTrue(info.get("nvidia"), "nvidia-smi was not found or returned no GPU")
+
+    def test_run_uses_the_gpu(self):
+        out, err = self.server.call("gpu_run", {"runner": "python", "args": ["gpu_check.py"],
+                                                "log_file": "runs/check.log", "wait_seconds": 300}, timeout=360)
+        self.assertFalse(err, out)
+        print("\n[gpu_run]", out["state"], out["elapsed_seconds"], "s:", out["log"]["text"].strip())
+        self.assertEqual(out["state"], "succeeded", out["log"]["text"])
+        self.assertIn("matmul ok", out["log"]["text"])
+        self.assertIn("matmul ok", (self.project / "runs" / "check.log").read_text(encoding="utf-8"))
+
+    def test_cancel_frees_the_gpu_and_stops_workers(self):
+        out, _ = self.server.call("gpu_run", {"runner": "python", "args": ["gpu_check.py", "hold"],
+                                              "wait_seconds": 0})
+        job = out["job_id"]
+        pids = None
+        deadline = time.monotonic() + 240
+        while time.monotonic() < deadline:
+            status, _ = self.server.call("gpu_job", {"job_id": job, "wait_seconds": 2})
+            self.assertEqual(status["state"], "running", status["log"]["text"])
+            found = re.search(r"^pids ([0-9 ]+)$", status["log"]["text"], re.M)
+            if found:
+                pids = [int(p) for p in found.group(1).split()]
+                break
+        self.assertIsNotNone(pids, "the job never started its data loader workers")
+        self.assertGreaterEqual(len(pids), 3, pids)
+        procs, _ = self.server.call("gpu_processes", {})
+        print("\n[gpu_processes while running]", json.dumps(procs, ensure_ascii=False))
+        if procs.get("backend") == "nvidia-smi":
+            owned = [p for p in procs["processes"] if p.get("job_id") == job]
+            self.assertTrue(owned, "the running job is not listed as using the GPU")
+        stopped, _ = self.server.call("gpu_job", {"job_id": job, "action": "cancel"}, timeout=60)
+        self.assertEqual(stopped["state"], "cancelled")
+        for _ in range(100):
+            if not any(alive(pid) for pid in pids):
+                break
+            time.sleep(0.1)
+        self.assertEqual([pid for pid in pids if alive(pid)], [], "processes outlived the cancelled job")
+        time.sleep(2)
+        procs, _ = self.server.call("gpu_processes", {})
+        print("[gpu_processes after cancel]", json.dumps(procs, ensure_ascii=False))
+        if procs.get("backend") == "nvidia-smi":
+            self.assertFalse([p for p in procs["processes"] if p["pid"] in map(str, pids)])
 
 
 if __name__ == "__main__":
