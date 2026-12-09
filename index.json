@@ -878,7 +878,7 @@
     },
     {
       "name": "computer-use",
-      "version": "0.2.7",
+      "version": "0.2.8",
       "description": "Sees and works the apps of this computer in the background, asking the user before each app, without changing the app in front.",
       "permissions": [
         "screen",
@@ -973,9 +973,9 @@
       },
       "runtime": "python3",
       "icon": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/plugins/computer-use/icon.svg",
-      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/computer-use-0.2.7.tar.gz",
-      "sha256": "b39ed6de967031fa50bd53301ef92b779c6a153cb485bd28ddfcd1d981721387",
-      "bytes": 185826
+      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/computer-use-0.2.8.tar.gz",
+      "sha256": "fb594e752592a04f6de9f8344bf483ca0bd56fc8ce2015f0c852bce5accdb4a1",
+      "bytes": 189168
     },
     {
       "name": "desktop-control",

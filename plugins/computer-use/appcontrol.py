@@ -6,6 +6,7 @@
 import base64
 import ctypes as c
 import json
+import math
 import os
 import random
 import re
@@ -35,6 +36,7 @@ CHINESE = _chinese()
 def T(zh, en):
     return zh if CHINESE else en
 LONGEST = 1568        # longest side of a picture handed back, in pixels
+TILES = 1568          # squares of 28 pixels a picture handed back may cover
 MAX_TEXT = 2000       # characters typed or put on the clipboard at once
 VISIT_LIMIT = 5000    # elements read in one app_state
 TIME_LIMIT = 12.0     # seconds one app_state may spend reading
@@ -883,10 +885,29 @@ def scale_at(x, y):
     return found[0][4] if found else 2.0
 
 
-def measure(wide, high):
-    """The size of a picture of an area, at most LONGEST pixels on its longest side."""
-    shrink = max(1.0, max(wide, high) / float(LONGEST))
-    return max(1, int(round(wide / shrink))), max(1, int(round(high / shrink)))
+def measure(wide, high, longest=LONGEST, tiles=TILES):
+    """The size of a picture of an area that the model takes as it is: at most LONGEST pixels on its longest side
+    and at most TILES squares of 28 pixels, the size the model would scale a larger picture down to itself. So the
+    x and y the model reads off the picture are those of the picture handed back."""
+    wide, high = max(1, int(round(wide))), max(1, int(round(high)))
+
+    def fits(w, h):
+        return (math.ceil(w / 28.0) * 28 <= longest and math.ceil(h / 28.0) * 28 <= longest
+                and math.ceil(w / 28.0) * math.ceil(h / 28.0) <= tiles)
+    if fits(wide, high):
+        return wide, high
+    if high > wide:
+        h, w = measure(high, wide, longest, tiles)
+        return w, h
+    aspect = wide / float(high)
+    low, top = 1, wide  # low always fits, top never does
+    while low + 1 < top:
+        middle = (low + top) // 2
+        if fits(middle, max(int(round(middle / aspect)), 1)):
+            low = middle
+        else:
+            top = middle
+    return low, max(int(round(low / aspect)), 1)
 
 
 _window_keys = {}
@@ -1053,8 +1074,10 @@ VIEWS = {}  # process id: what the latest app_state of that app showed
 SNAPSHOTS = {}  # process id: snapshot id: the latest view of each window of that app that app_state showed
 _snapshot_count = [0]
 LISTED = {}  # (process id, window): the lines of the latest full listing of that window, by element number
+SEEN = {}  # (process id, window): the size of that window when app_state last read it
+TOLD, TOLD_HIDDEN = set(), set()  # windows already told what a listing of changes is, and what is left out
 ACTED_AT = {}  # process id: when a tool last acted in that app
-QUIET_AFTER = 0.8  # seconds an app is given after an action before app_state reads it
+QUIET_AFTER = 0.5  # seconds an app is given after an action before app_state reads it
 QUIET_MOST = 5.0  # the longest app_state waits, from the action, for an app that shows it is still busy
 NUMBERED = re.compile(r"^(\s*)\[(\d+)\]")
 
@@ -1154,14 +1177,14 @@ class Numbers(object):
         key = CFHash(element.ref)
         self.elements[number], self.notes[number], self.keys[number] = element, note, key
         self.by_key.setdefault(key, []).append(number)
-        if len(self.elements) > KEPT:
-            for old in sorted(self.elements)[:len(self.elements) - KEPT]:
-                held = self.by_key.get(self.keys[old], [])
-                if old in held:
-                    held.remove(old)
-                if not held:
-                    self.by_key.pop(self.keys[old], None)
-                del self.elements[old], self.notes[old], self.keys[old]
+        while len(self.elements) > KEPT:
+            old = next(iter(self.elements))  # numbers only grow, and a dict keeps them in order: the oldest is first
+            held = self.by_key.get(self.keys[old], [])
+            if old in held:
+                held.remove(old)
+            if not held:
+                self.by_key.pop(self.keys[old], None)
+            del self.elements[old], self.notes[old], self.keys[old]
         return number
 
 
@@ -1572,10 +1595,19 @@ def tool_app_state(arguments):
         waited = wait_quiet(app["pid"], window["element"])
         view = View(app, window)
         why = ""
+        key = (app["pid"], window.get("number") or window["title"])
+        size = tuple(window["frame"][2:4]) if window["frame"] else None
+        # A picture by default when the window is new to this line of work or changed size; after that the listing
+        # of what changed says it, and a picture is taken when asked for.
+        first = key not in SEEN
+        picture = arguments.get("screenshot")
+        if picture is None:
+            picture = first or SEEN.get(key) != size or arguments.get("full") is True
+        SEEN[key] = size
         if window["frame"] and window["frame"][2] > 0 and window["frame"][3] > 0:
             frame = window["frame"]
             shot = None
-            if arguments.get("screenshot", True) is not False:
+            if picture is not False:
                 shot, why = picture_of(app, window)
             if shot:
                 content.append(image(shot[0]))
@@ -1596,7 +1628,12 @@ def tool_app_state(arguments):
             " ← this one" if i == chosen else "") for i, w in enumerate(windows)))
         if view.geometry:
             width, height = view.geometry[4], view.geometry[5]
-            if content:
+            if not first:  # the meaning of positions and snapshots was told with the first reading of this window
+                lines.append(("Picture of window %d: %dx%d pixels, snapshot %s." if content else
+                              "No picture" + (" (%s)" % why if why else " (screenshot true takes one)") +
+                              "; positions are in pixels of a %dx%d picture of window %d, snapshot %s.") % (
+                    (chosen, width, height, view.snapshot) if content else (width, height, chosen, view.snapshot)))
+            elif content:
                 lines.append("Picture of window %d: %dx%d pixels (snapshot %s). Positions are element centers in pixels "
                              "of this picture, the same as app_click takes x and y; when more than one window of the "
                              "app has been read, give snapshot %s with them." % (
@@ -1618,15 +1655,18 @@ def tool_app_state(arguments):
         listing = walker.lines[before:]
         diff = None
         if query is None:
-            key = (app["pid"], window.get("number") or window["title"])
             diff = changes(key, listing)
             if arguments.get("full") is True:
                 diff = None
         if waited >= 1.5:
             lines.append("Waited %.1f seconds for the app to finish showing the last action." % waited)
         if diff is not None:
-            lines.append("Elements: only what changed since the last app_state of this window, + added, ~ changed, "
-                         "- gone; every other element is as it was, with the same number (full true lists all):")
+            if key in TOLD:
+                lines.append("Changes since the last app_state (full true lists all):")
+            else:
+                TOLD.add(key)
+                lines.append("Elements: only what changed since the last app_state of this window, + added, ~ changed, "
+                             "- gone; every other element is as it was, with the same number (full true lists all):")
             lines.extend(diff or ["(nothing changed)"])
         else:
             lines.append("Elements%s (numbers are for the app_ tools):" % (" matching " + quoted(query) if query else ""))
@@ -1652,7 +1692,8 @@ def tool_app_state(arguments):
             else:
                 where = "; text cursor after character %d" % span["location"]
         lines.append("Keyboard focus: [%d] %s%s" % (number, short(view.notes[number], 160), where))
-    if walker.hidden and query is None:
+    if walker.hidden and query is None and start is None and key not in TOLD_HIDDEN:
+        TOLD_HIDDEN.add(key)
         lines.append("Parts scrolled out of sight are left out; query finds what is in them too, and the app_ tools "
                      "act on such elements without scrolling.")
     if walker.cut:
@@ -2492,7 +2533,7 @@ def show(app, what, point=None, kind="look"):
         if window:
             order["x"], order["y"], order["window"] = point.x, point.y, window
     if overlay_send(order) and point is not None and kind != "look":
-        time.sleep(0.3)  # let the cursor arrive before the action
+        time.sleep(0.15)  # let the cursor all but arrive before the action
 
 
 def shutdown():
@@ -2585,30 +2626,45 @@ def keep_front(state, acted):
     was needed."""
     if state is None or acted is None or state["pid"] == acted:
         return False
-    for wait in (0.0, 0.1):
-        time.sleep(wait)
-        if jumped(state, acted):
-            return put_back(state, acted)
+    if jumped(state, acted):  # a later jump is caught by watch_front
+        return put_back(state, acted)
     return False
+
+
+_watching, _watching_guard = {}, threading.Lock()  # process id acted in: [until when, what the user had in front]
 
 
 def watch_front(state, acted, seconds=WATCH):
     """Some apps come forward a second or more after they were asked to do something. Keep watching for a while
-    after the call, on a thread of its own, and put the user's work back on top if they do."""
+    after the call, on a thread of its own, and put the user's work back on top if they do. One watcher per app:
+    a later call only makes it watch longer."""
     if state is None or acted is None or state["pid"] == acted:
         return
+    with _watching_guard:
+        entry = _watching.get(acted)
+        if entry is not None:
+            entry[0], entry[1] = time.time() + seconds, state
+            return
+        entry = _watching[acted] = [time.time() + seconds, state]
 
     def watch():
         pool = objc_autoreleasePoolPush()
         try:
-            deadline = time.time() + seconds
-            while time.time() < deadline:
+            while True:
                 time.sleep(0.12)
-                if jumped(state, acted) and not put_back(state, acted):
+                with _watching_guard:
+                    if time.time() >= entry[0]:
+                        del _watching[acted]  # under the same lock, so no call can extend a watch that is ending
+                        return
+                    current = entry[1]
+                if jumped(current, acted) and not put_back(current, acted):
                     return  # the user is at work; leave it to them
         except Exception:
             pass
         finally:
+            with _watching_guard:
+                if _watching.get(acted) is entry:
+                    del _watching[acted]
             objc_autoreleasePoolPop(pool)
     threading.Thread(target=watch, daemon=True).start()
 
@@ -2622,7 +2678,8 @@ def lock_for(arguments):
     key = None
     if isinstance(wanted, (str, int)) and not isinstance(wanted, bool):
         found = lookup_app(str(wanted).strip()) if str(wanted).strip() else None
-        key = found["pid"] if found else str(wanted).strip().lower()
+        # By name, whether the app is running or not, so a call that opens it and the calls after take turns too.
+        key = (found.get("name") or str(found["pid"])).lower() if found else str(wanted).strip().lower()
     with _locks_guard:
         return _locks.setdefault(key, threading.Lock())
 
@@ -2869,6 +2926,13 @@ def tool_app_type(arguments):
             settle()
             return "Typed %d characters into %s of %s%s, in the background." % (
                 done[0], target, app["name"], " and pressed return" if done[1] else "")
+    if number is not None:
+        # Key presses go to whatever holds the app's focus: send them only once the requested field holds it.
+        if ax_get(element, "AXFocused") is not True and settable(element, "AXFocused"):
+            ax_set(element, "AXFocused", True)
+        if ax_get(element, "AXFocused") is not True:
+            raise Refused("[%d] took no text in the background and did not take the keyboard focus, so nothing was "
+                          "typed. Click it first, or use foreground true if the user has this window in front" % number)
     type_keys(words, app["pid"])
     settle()
     return ("Sent %d characters to %s alone as key presses, in the background. An input method that is on may catch "
@@ -3451,9 +3515,12 @@ def tool_list_apps(arguments):
         if access in ("full", "click_only"):
             said = consent_of(app, given)
             access = {"refused": "refused_by_user", "ask": access + ", ask_first"}.get(said, access)
-        listed.append({"name": app["name"], "bundle_id": app["bundle_id"], "pid": app["pid"],
-                       "windows": counts.get(app["pid"], 0), "frontmost": app["frontmost"], "hidden": app["hidden"],
-                       "access": access})
+        entry = {"name": app["name"], "bundle_id": app["bundle_id"], "pid": app["pid"],
+                 "windows": counts.get(app["pid"], 0), "access": access}
+        for flag in ("frontmost", "hidden"):  # only when so: false on nearly every app says nothing
+            if app[flag]:
+                entry[flag] = True
+        listed.append(entry)
     result = {"apps": listed}
     if arguments.get("installed") is True:
         running = {app["bundle_id"] for app in running_apps() if app["bundle_id"]}
@@ -3480,8 +3547,19 @@ def tool_list_apps(arguments):
 APP_FOLDERS = ["/Applications", "/System/Applications", os.path.expanduser("~/Applications")]
 
 
+_installed = [0.0, None]  # when read, the apps
+
+
 def installed_apps():
-    """The apps in the usual folders, most recently used first, as Spotlight knows them."""
+    """The apps in the usual folders, most recently used first, as Spotlight knows them; read again after a minute."""
+    if _installed[1] is not None and time.time() - _installed[0] < 60:
+        return [dict(app) for app in _installed[1]]
+    apps = read_installed()
+    _installed[0], _installed[1] = time.time(), apps
+    return [dict(app) for app in apps]
+
+
+def read_installed():
     found = subprocess.run(["/usr/bin/mdfind"] + [x for folder in APP_FOLDERS if os.path.isdir(folder)
                                                   for x in ("-onlyin", folder)]
                            + ['kMDItemContentType == "com.apple.application-bundle"'],
@@ -3983,19 +4061,30 @@ def paste_attempts(app, view, in_front, arrived):
         tries.append(("with command V on the keyboard, the window being in front", lambda: tap(KEYS["v"], CMD)))
     elif view is not None:
         tries.append(("with command V sent to its window alone, in the background",
-                      lambda: chord_in_background(app, view, KEYS["v"], CMD)))
-    found = paste_item(app)
-    if found is not None:
-        item = found[1]
-        tries.append(("with its Paste menu item", lambda: perform(item, "AXPress")))
-    for name, attempt in tries:
-        attempt()
+                      lambda: (chord_in_background(app, view, KEYS["v"], CMD), None)[1]))
+    def by_menu():
+        found = paste_item(app)  # looked for only when needed: it reads every menu of the app
+        if found is None:
+            return False
+        perform(found[1], "AXPress")
+
+    tries.append(("with its Paste menu item", by_menu))
+    sure = False
+    for number, (name, attempt) in enumerate(tries):
+        if attempt() is False:
+            continue
         done = arrived()
+        if done is False and number + 1 < len(tries):
+            # A slow app may still take this paste: look once more before another way, which would paste twice.
+            time.sleep(0.6)
+            done = arrived()
         if done is not False:
             how = name if done else name + " (whether it arrived cannot be read back here: check with app_state)"
+            sure = done is True
             break
-    time.sleep(0.3)  # an app may still be reading the pasteboard
-
+    # An app may still be reading the pasteboard; when that cannot be seen, wait longer before what the user had
+    # copied goes back on it.
+    time.sleep(0.3 if sure else 1.0)
     return how
 
 

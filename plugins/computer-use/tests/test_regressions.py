@@ -394,5 +394,123 @@ class ProtectedApps(Patched):
         self.assertIn("Esc", result["content"][0]["text"])
 
 
+class PasteOnce(Patched):
+    """A paste that arrives late is not pasted a second way, and the menu is read only when needed."""
+
+    def setUp(self):
+        super().setUp()
+        self.done = []
+        self.patch("tap", lambda *a, **k: self.done.append("keys"))
+        self.patch("perform", lambda element, action: self.done.append("menu"))
+        self.looked = []
+
+        def item(app):
+            self.looked.append(1)
+            return ("Edit", "Paste")
+        self.patch("paste_item", item)
+
+    def test_late_arrival_is_not_pasted_twice(self):
+        answers = iter([False, True])
+        how = ac.paste_attempts(APP, None, True, lambda: next(answers))
+        self.assertEqual(self.done, ["keys"])
+        self.assertIn("command V", how)
+        self.assertEqual(self.looked, [])
+
+    def test_menu_is_tried_when_keys_never_arrive(self):
+        how = ac.paste_attempts(APP, None, True, lambda: True if "menu" in self.done else False)
+        self.assertEqual(self.done, ["keys", "menu"])
+        self.assertIn("Paste menu item", how)
+
+    def test_no_menu_item_means_no_paste(self):
+        self.patch("paste_item", lambda app: None)
+        self.assertIsNone(ac.paste_attempts(APP, None, True, lambda: False))
+        self.assertEqual(self.done, ["keys"])
+
+
+class TypeIntoTheRightField(Patched):
+    def test_keys_are_not_sent_when_the_field_takes_no_focus(self):
+        sent = []
+        view = type("V", (), {"notes": {7: "AXTextField 'Name'"}, "window": None})()
+        for name, value in (("need_access", lambda: None), ("find_app", lambda w: dict(APP, access="full")),
+                            ("need_full", lambda *a: None), ("guard", lambda a: None),
+                            ("need_view", lambda app: view), ("element_at", lambda v, n: "field"),
+                            ("fresh", lambda e, n: {}), ("show", lambda *a, **k: None),
+                            ("ax_many", lambda e, names: ({}, None)), ("insert_text", lambda e, w: None),
+                            ("ax_get", lambda e, name: False), ("settable", lambda e, name: False),
+                            ("type_keys", lambda *a: sent.append(a)), ("settle", lambda: None)):
+            self.patch(name, value)
+        with self.assertRaises(ac.Refused) as caught:
+            ac.tool_app_type({"app": "Fake", "text": "hi", "element": 7})
+        self.assertIn("nothing was typed", str(caught.exception))
+        self.assertEqual(sent, [])
+
+    def test_keys_go_when_the_field_holds_the_focus(self):
+        sent = []
+        view = type("V", (), {"notes": {7: "AXTextField 'Name'"}, "window": None})()
+        for name, value in (("need_access", lambda: None), ("find_app", lambda w: dict(APP, access="full")),
+                            ("need_full", lambda *a: None), ("guard", lambda a: None),
+                            ("need_view", lambda app: view), ("element_at", lambda v, n: "field"),
+                            ("fresh", lambda e, n: {}), ("show", lambda *a, **k: None),
+                            ("ax_many", lambda e, names: ({}, None)), ("insert_text", lambda e, w: None),
+                            ("ax_get", lambda e, name: True), ("settable", lambda e, name: False),
+                            ("type_keys", lambda *a: sent.append(a)), ("settle", lambda: None)):
+            self.patch(name, value)
+        ac.tool_app_type({"app": "Fake", "text": "hi", "element": 7})
+        self.assertEqual(len(sent), 1)
+
+
+class OneWatcherPerApp(Patched):
+    def test_later_calls_extend_the_same_watch(self):
+        checks = []
+        self.patch("jumped", lambda state, acted: checks.append(state["n"]) and False)
+        before = threading.active_count()
+        ac.watch_front({"pid": 1, "n": 1}, 99, seconds=0.5)
+        ac.watch_front({"pid": 1, "n": 2}, 99, seconds=0.5)
+        ac.watch_front({"pid": 1, "n": 3}, 99, seconds=0.5)
+        self.assertEqual(threading.active_count(), before + 1)
+        time.sleep(0.3)
+        self.assertEqual(set(checks), {3})  # the latest state is the one watched
+        time.sleep(0.6)
+        self.assertNotIn(99, ac._watching)
+
+
+class NumbersKeepTheNewest(Patched):
+    def test_oldest_numbers_go_first(self):
+        self.patch("KEPT", 3)
+        self.patch("CFHash", lambda ref: ref)
+
+        class E(object):
+            def __init__(self, ref):
+                self.ref = ref
+
+            def same(self, other):
+                return self.ref == other.ref
+        numbers = ac.Numbers()
+        given = [numbers.number(E(i), "n%d" % i) for i in range(5)]
+        self.assertEqual(given, [1, 2, 3, 4, 5])
+        self.assertEqual(sorted(numbers.elements), [3, 4, 5])
+        self.assertEqual(numbers.lookup(E(4)), 5)
+        self.assertIsNone(numbers.lookup(E(0)))
+
+
+class ServerAnswersEverything(unittest.TestCase):
+    def test_malformed_requests_get_an_error_and_the_reader_goes_on(self):
+        import io
+        import subprocess
+        here = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+        lines = [{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": []},
+                 {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "list_apps", "arguments": [1]}},
+                 {"jsonrpc": "2.0", "id": 3, "method": "nonsense"},
+                 {"jsonrpc": "2.0", "id": 4, "method": "ping"}]
+        run = subprocess.run([sys.executable, os.path.join(here, "server.py")], timeout=60, capture_output=True,
+                             input="".join(json.dumps(line) + "\n" for line in lines).encode())
+        answers = {a["id"]: a for a in (json.loads(x) for x in run.stdout.decode().splitlines() if x.strip())}
+        self.assertEqual(sorted(answers), [1, 2, 3, 4])
+        self.assertIn("error", answers[1])
+        self.assertTrue(answers[2]["result"]["isError"])
+        self.assertEqual(answers[3]["error"]["code"], -32601)
+        self.assertEqual(answers[4]["result"], {})
+
+
 if __name__ == "__main__":
     unittest.main()

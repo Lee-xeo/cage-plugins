@@ -67,6 +67,8 @@ def answer(message):
         return {"tools": TOOLS}
     if method == "tools/call":
         name = params.get("name")
+        if not isinstance(params.get("arguments") or {}, dict):
+            return failed("the arguments must be an object")
         if name not in NAMES:
             return failed("there is no tool %s" % name)
         try:
@@ -80,17 +82,36 @@ def answer(message):
 
 
 def reply(request):
+    """Every request with an id gets an answer, even when it is malformed or carrying it out fails, so the
+    reader goes on and the client is never left waiting."""
     global _busy
     try:
-        result = answer(request)
         message = {"jsonrpc": "2.0", "id": request["id"]}
+        try:
+            if not isinstance(request.get("params", {}), (dict, type(None))):
+                raise ValueError("params must be an object")
+            result = answer(request)
+        except Exception as failure:
+            if request.get("method") == "tools/call":
+                result = failed("the call failed: %s: %s" % (type(failure).__name__, failure))
+            else:
+                message["error"] = {"code": -32603, "message": "%s: %s" % (type(failure).__name__, failure)}
+                result = False
         if result is None:
             message["error"] = {"code": -32601, "message": "method not found"}
-        else:
+        elif result is not False:
             message["result"] = result
+        try:
+            line = json.dumps(message)
+        except (TypeError, ValueError) as failure:
+            message.pop("result", None)
+            message["error"] = {"code": -32603, "message": "the answer could not be written: %s" % failure}
+            line = json.dumps(message)
         with _writing:
-            sys.stdout.write(json.dumps(message) + "\n")
+            sys.stdout.write(line + "\n")
             sys.stdout.flush()
+    except Exception:
+        pass  # standard output is gone; nothing more can be said
     finally:
         if request.get("method") == "tools/call":
             with _loading:
