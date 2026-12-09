@@ -1495,12 +1495,11 @@
     },
     {
       "name": "gpu-compute",
-      "version": "0.1.0",
-      "description": "Runs Python training and test jobs on this computer's GPUs in the open project after you approve, and returns their logs and results.",
+      "version": "0.3.0",
+      "description": "Runs Python training, test, and GPU-accelerated WebGL2/OpenGL rendering jobs inside an offline GPU container in the open project after you approve, and returns sanitized logs and results.",
       "permissions": [
         "commands",
-        "files",
-        "network"
+        "files"
       ],
       "author": {
         "name": "Miyako-kawaii"
@@ -1508,11 +1507,11 @@
       "i18n": {
         "zh-CN": {
           "displayName": "本地 GPU 计算",
-          "description": "查看本机显卡状态与显存占用；经你确认后，在当前项目中调用本机 GPU 运行 Python 训练或测试任务，并返回日志与结果。"
+          "description": "查看本机显卡状态与显存占用；经你确认后，在完全断网的隔离 GPU 容器中调用本机显卡运行 Python 训练、测试或 WebGL2 渲染任务，并返回脱敏日志与结果。"
         },
         "zh-TW": {
           "displayName": "本機 GPU 運算",
-          "description": "查看本機顯示卡狀態與顯示記憶體使用量；經你確認後，在目前專案中使用本機 GPU 執行 Python 訓練或測試工作，並回傳記錄與結果。"
+          "description": "查看本機顯示卡狀態與顯示記憶體使用量；經你確認後，在完全斷網的隔離 GPU 容器中調用本機顯示卡執行 Python 訓練、測試或 WebGL2 渲染工作，並回傳脫敏記錄與結果。"
         },
         "ru": {
           "displayName": "Локальные GPU-вычисления",
@@ -1569,7 +1568,6 @@
       },
       "displayName": "GPU Compute",
       "platforms": [
-        "darwin",
         "linux",
         "windows"
       ],
@@ -1596,19 +1594,59 @@
         ],
         "settings": [
           {
-            "id": "python",
-            "title": "Python interpreter",
-            "description": "Interpreter for runs that name none, such as a conda environment with a CUDA build of PyTorch: an absolute path, a path relative to the project, or a command name. Leave empty to use the Python that starts this plugin.",
+            "id": "image",
+            "title": "Container image",
+            "description": "Docker image with Python, CUDA/PyTorch, and optional Mesa D3D12 + Chromium for offline GPU compute and WebGL2 rendering.",
             "type": "string",
-            "env": "GPU_COMPUTE_PYTHON"
+            "env": "GPU_COMPUTE_IMAGE",
+            "default": "gpu-compute-sandbox:latest"
+          },
+          {
+            "id": "cpus",
+            "title": "CPU limit",
+            "description": "Maximum CPU cores allocated to each GPU job container (for example 4).",
+            "type": "string",
+            "env": "GPU_COMPUTE_CPUS",
+            "default": "4"
+          },
+          {
+            "id": "memory",
+            "title": "Memory limit",
+            "description": "Maximum RAM allocated to each GPU job container (for example 12g).",
+            "type": "string",
+            "env": "GPU_COMPUTE_MEMORY",
+            "default": "12g"
+          },
+          {
+            "id": "shm-size",
+            "title": "Shared memory size",
+            "description": "Size of /dev/shm inside each GPU job container for DataLoader workers (for example 2g).",
+            "type": "string",
+            "env": "GPU_COMPUTE_SHM_SIZE",
+            "default": "2g"
+          },
+          {
+            "id": "vram-fraction",
+            "title": "VRAM quota fraction",
+            "description": "Optional per-process PyTorch CUDA VRAM cap between 0.05 and 1.0 (for example 0.5 limits each process to 50% of VRAM). Leave empty for no extra cap.",
+            "type": "string",
+            "env": "GPU_COMPUTE_VRAM_FRACTION"
+          },
+          {
+            "id": "pids-limit",
+            "title": "Process limit",
+            "description": "Maximum number of processes inside each GPU job container (for example 256).",
+            "type": "string",
+            "env": "GPU_COMPUTE_PIDS_LIMIT",
+            "default": "256"
           }
         ]
       },
       "runtime": "python3",
       "icon": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/plugins/gpu-compute/icon.svg",
-      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/gpu-compute-0.1.0.tar.gz",
-      "sha256": "8fb594193ed6101fce31ceca07f711036772dde54df1d7537a8a3fd28d45d6ec",
-      "bytes": 24924
+      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/gpu-compute-0.3.0.tar.gz",
+      "sha256": "e01bc73a04d4f977b43d28a31ce259334ffdaf9e26837cd099398988c2ce13b2",
+      "bytes": 37445
     },
     {
       "name": "host-latex",

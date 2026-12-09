@@ -1,9 +1,14 @@
-"""gpu-compute regressions. Run with: python3 -m unittest discover -s tests -v
+"""gpu-compute unit and real-GPU sandbox isolation tests.
 
-The tests need no GPU: jobs are ordinary Python programs, and on macOS and
-Linux a stand-in nvidia-smi checks how its output is read.
+Unit tests (default):
+    python -m unittest discover -s tests -v
+
+Real GPU + Docker sandbox isolation tests (requires Docker Desktop + NVIDIA GPU):
+    $env:GPU_COMPUTE_TEST_GPU = "1"
+    python -m unittest discover -s tests -v
 """
 
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -22,37 +27,177 @@ SERVER = PLUGIN / "server.py"
 RESERVED = ("cage", "guest", "vm", "virtual machine", "虚拟机", "客机")
 
 
-def alive(pid):
-    if os.name == "nt":
-        out = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"],
-                             capture_output=True, text=True).stdout
-        # A match is a CSV row whose second field is the PID; otherwise tasklist prints a notice.
-        return any(row.split('","')[1:2] == [str(pid)] for row in out.splitlines() if row.startswith('"'))
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    # A zombie has exited; only its parent has not collected it yet.
-    try:
-        with open(f"/proc/{pid}/stat") as fh:
-            return fh.read().split(")")[-1].split()[0] != "Z"
-    except OSError:
-        return True
+def load_server_module():
+    spec = importlib.util.spec_from_file_location("gpu_compute_server", SERVER)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+class FakeDockerHarness:
+    """Writes a lightweight fake `docker` wrapper script invoked via GPU_COMPUTE_DOCKER
+    so unit tests exercise the full stdio JSON-RPC protocol without requiring a live daemon."""
+
+    def __init__(self, tmpdir: Path):
+        self.root = tmpdir
+        self.state_dir = tmpdir / "fake_docker_state"
+        self.state_dir.mkdir(parents=True, exist_ok=True)
+        self.py_script = tmpdir / "fake_docker.py"
+        self.py_script.write_text(textwrap.dedent(r"""
+            import json, os, signal, subprocess, sys, time
+            from pathlib import Path
+
+            STATE = Path(os.environ["FAKE_DOCKER_STATE"])
+            args = sys.argv[1:]
+            if not args:
+                sys.exit(2)
+            sub = args[0]
+
+            def parse_run(argv):
+                i = 0
+                opts = {"mounts": [], "env": {}, "flags": []}
+                while i < len(argv):
+                    a = argv[i]
+                    if a in ("--rm", "--init", "--read-only", "--network=none", "--cap-drop=ALL",
+                             "--security-opt=no-new-privileges:true"):
+                        opts["flags"].append(a)
+                        i += 1
+                    elif a in ("--name", "--gpus", "--shm-size", "--cpus", "--memory", "--pids-limit",
+                               "--workdir", "--tmpfs", "--label", "--mount", "-v", "--device", "-e"):
+                        val = argv[i + 1]
+                        if a in ("--mount", "-v"):
+                            opts["mounts"].append(val)
+                        elif a == "-e":
+                            k, _, v = val.partition("=")
+                            opts["env"][k] = v
+                        elif a == "--name":
+                            opts["name"] = val
+                        elif a == "--workdir":
+                            opts["workdir"] = val
+                        else:
+                            opts.setdefault(a, []).append(val)
+                        i += 2
+                    elif a.startswith("-"):
+                        opts["flags"].append(a)
+                        i += 1
+                    else:
+                        opts["image"] = a
+                        opts["cmd"] = argv[i + 1:]
+                        break
+                return opts
+
+            if sub == "run":
+                opts = parse_run(args[1:])
+                name = opts.get("name", "unnamed")
+                (STATE / f"{name}.json").write_text(json.dumps(opts), encoding="utf-8")
+                cmd = opts.get("cmd", [])
+                # Special handling for nvidia-smi probe inside fake container
+                if cmd and cmd[0] == "nvidia-smi":
+                    print("0, 1200, 15176, 16376", flush=True)
+                    sys.exit(0)
+                if cmd and cmd[0] == "python" and len(cmd) >= 2 and cmd[1] == "/opt/gpu-sandbox/probe.py":
+                    print(json.dumps({
+                        "gpus": [{
+                            "index": "0", "name": "NVIDIA GeForce RTX 4080 SUPER",
+                            "driver_version": "621.24", "memory_total_mib": "16376",
+                            "memory_used_mib": "1024", "memory_free_mib": "15352",
+                            "utilization_gpu_pct": "5", "temperature_c": "32"
+                        }],
+                        "python": {
+                            "python_version": "3.11.9", "torch_version": "2.6.0+cu126",
+                            "cuda_available": True, "cuda_version": "12.6",
+                            "hip_version": None, "cudnn_version": 90501,
+                            "devices": ["NVIDIA GeForce RTX 4080 SUPER"]
+                        }
+                    }), flush=True)
+                    sys.exit(0)
+
+                # Translate /workspace mount back to host project folder for local fake execution
+                project = None
+                for m in opts["mounts"]:
+                    if "dst=/workspace" in m:
+                        for part in m.split(","):
+                            if part.startswith("src="):
+                                project = part[4:].strip('"')
+                wd = opts.get("workdir", "/workspace")
+                if project and wd.startswith("/workspace"):
+                    rel = wd[len("/workspace"):].lstrip("/")
+                    host_cwd = str(Path(project) / rel) if rel else project
+                else:
+                    host_cwd = os.getcwd()
+
+                run_env = {k: v for k, v in os.environ.items() if k in ("SystemRoot", "WINDIR", "PATHEXT", "PATH")}
+                run_env.update(opts["env"])
+                # Do not inject Linux /opt/gpu-sandbox into Windows fake runner
+                run_env.pop("PYTHONPATH", None)
+                run_env.pop("LD_LIBRARY_PATH", None)
+                inner = [sys.executable] + cmd[1:] if cmd and cmd[0].startswith("python") else cmd
+                proc = subprocess.Popen(inner, cwd=host_cwd, env=run_env)
+                (STATE / f"{name}.pid").write_text(str(proc.pid), encoding="utf-8")
+                try:
+                    code = proc.wait()
+                finally:
+                    for ext in (".pid",):
+                        p = STATE / f"{name}{ext}"
+                        if p.exists():
+                            p.unlink()
+                sys.exit(code)
+
+            elif sub == "rm":
+                # docker rm -f <name1> [name2 ...]
+                for target in args[1:]:
+                    if target.startswith("-"):
+                        continue
+                    pid_file = STATE / f"{target}.pid"
+                    if pid_file.exists():
+                        pid = int(pid_file.read_text(encoding="utf-8").strip())
+                        if os.name == "nt":
+                            subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True)
+                        else:
+                            try:
+                                os.kill(pid, signal.SIGKILL)
+                            except ProcessLookupError:
+                                pass
+                sys.exit(0)
+
+            elif sub == "top":
+                print("PID\n1\n2", flush=True)
+                sys.exit(0)
+
+            elif sub == "exec":
+                # docker exec <name> nvidia-smi ...
+                print("0, 2048, 14328, 16376", flush=True)
+                sys.exit(0)
+
+            sys.exit(1)
+        """), encoding="utf-8")
+        if os.name == "nt":
+            self.bin = tmpdir / "fake_docker.cmd"
+            self.bin.write_text(f'@echo off\r\n"{sys.executable}" "{self.py_script}" %*\r\n', encoding="utf-8")
+        else:
+            self.bin = tmpdir / "fake_docker"
+            self.bin.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{self.py_script}" "$@"\n', encoding="utf-8")
+            self.bin.chmod(0o755)
 
 
 class Server:
-    """The server running as Cage starts it, spoken to over stdio."""
+    """The MCP server running as Cage starts it, spoken to over stdio."""
 
     def __init__(self, project, env=None):
         self.cache = tempfile.TemporaryDirectory()
         full_env = dict(os.environ, XDG_CACHE_HOME=self.cache.name, LOCALAPPDATA=self.cache.name)
-        full_env.pop("GPU_COMPUTE_PYTHON", None)
+        for key in (
+            "GPU_COMPUTE_IMAGE", "GPU_COMPUTE_CPUS", "GPU_COMPUTE_MEMORY",
+            "GPU_COMPUTE_SHM_SIZE", "GPU_COMPUTE_VRAM_FRACTION", "GPU_COMPUTE_PIDS_LIMIT",
+            "GPU_COMPUTE_PYTHON", "GPU_COMPUTE_DOCKER",
+        ):
+            full_env.pop(key, None)
         full_env.update(env or {})
-        self.proc = subprocess.Popen([sys.executable, "-I", "-B", str(SERVER), str(project)],
-                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                     env=full_env, text=True, encoding="utf-8")
+        self.proc = subprocess.Popen(
+            [sys.executable, "-I", "-B", str(SERVER), str(project)],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            env=full_env, text=True, encoding="utf-8",
+        )
         self.replies = queue.Queue()
         self.next_id = 0
         threading.Thread(target=self._read, daemon=True).start()
@@ -100,17 +245,18 @@ class Server:
     def close(self):
         if self.proc.poll() is None:
             self.proc.stdin.close()
-            self.proc.wait(timeout=15)
+            self.proc.wait(timeout=20)
         self.proc.stdout.close()
         self.proc.stderr.close()
         self.cache.cleanup()
 
 
-class GpuComputeTest(unittest.TestCase):
+class GpuComputeUnitTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.project = Path(self.tmp.name) / "project"
         (self.project / "src").mkdir(parents=True)
+        self.fake = FakeDockerHarness(Path(self.tmp.name))
         self.servers = []
 
     def tearDown(self):
@@ -119,7 +265,12 @@ class GpuComputeTest(unittest.TestCase):
         self.tmp.cleanup()
 
     def start(self, env=None):
-        server = Server(self.project, env)
+        base = {
+            "GPU_COMPUTE_DOCKER": str(self.fake.bin),
+            "FAKE_DOCKER_STATE": str(self.fake.state_dir),
+        }
+        base.update(env or {})
+        server = Server(self.project, base)
         self.servers.append(server)
         return server
 
@@ -129,9 +280,9 @@ class GpuComputeTest(unittest.TestCase):
         path.write_text(textwrap.dedent(body), encoding="utf-8")
         return path
 
-    # ------------------------------------------------------------ listing
-
-    def test_tools_match_tools_json_and_avoid_reserved_words(self):
+    def test_tools_manifest_and_reserved_words(self):
+        manifest = json.loads((PLUGIN / "plugin.json").read_text(encoding="utf-8"))
+        self.assertNotIn("network", manifest["permissions"])
         server = self.start()
         listed = server.request("tools/list", {})["result"]["tools"]
         self.assertEqual(listed, json.loads((PLUGIN / "tools.json").read_text(encoding="utf-8")))
@@ -140,286 +291,301 @@ class GpuComputeTest(unittest.TestCase):
             words = set(re.split(r"[^a-z0-9\u0080-\U0010ffff]+", json.dumps(tool, ensure_ascii=False).lower()))
             for word in RESERVED:
                 self.assertNotIn(word, words, tool["name"])
+            # python_path must not be exposed to callers
+            self.assertNotIn("python_path", tool["inputSchema"]["properties"])
         self.assertEqual(server.request("ping", {})["result"], {})
         self.assertIn("error", server.request("tools/call", {"name": "nope", "arguments": {}}))
 
-    # ------------------------------------------------------------ runs
+    def test_gpu_info_strips_host_signals_and_enforces_hardening_flags(self):
+        server = self.start(env={"GPU_COMPUTE_CPUS": "6", "GPU_COMPUTE_MEMORY": "8g", "GPU_COMPUTE_VRAM_FRACTION": "0.5"})
+        info, err = server.call("gpu_info", {})
+        self.assertFalse(err, info)
+        self.assertEqual(info["backend"], "docker-gpu-sandbox")
+        self.assertEqual(info["gpus"][0]["name"], "NVIDIA GeForce RTX 4080 SUPER")
+        self.assertNotIn("uuid", info["gpus"][0])
+        self.assertNotIn("os", info)
+        self.assertNotIn("os_release", info)
+        self.assertNotIn("project_root", info)
+        self.assertNotIn("python", info["python"])
+        self.assertEqual(info["limits"]["network"], "none")
+        self.assertEqual(info["limits"]["cpus"], "6")
+        self.assertEqual(info["limits"]["memory"], "8g")
+        self.assertEqual(info["limits"]["vram_fraction"], 0.5)
 
-    def test_run_finishes_within_wait_and_returns_clean_log(self):
+        # Verify actual docker flags written by fake docker
+        recorded = list(self.fake.state_dir.glob("gpu-compute-probe-*.json"))
+        self.assertTrue(recorded)
+        opts = json.loads(recorded[0].read_text(encoding="utf-8"))
+        for req_flag in ("--rm", "--init", "--network=none", "--cap-drop=ALL",
+                         "--security-opt=no-new-privileges:true", "--read-only"):
+            self.assertIn(req_flag, opts["flags"])
+        self.assertEqual(opts["env"]["TZ"], "UTC")
+        self.assertEqual(opts["env"]["HF_HUB_OFFLINE"], "1")
+        self.assertEqual(opts["env"]["WANDB_MODE"], "disabled")
+        self.assertEqual(opts["env"]["GPU_COMPUTE_VRAM_FRACTION"], "0.5")
+
+    def test_run_utc_timestamps_sanitized_paths_and_clean_log(self):
         self.script("src/train.py", """
             import os, sys, time
             for i in range(3):
                 print(f"\\rstep {i}", end="")
-                time.sleep(0.05)
+                time.sleep(0.02)
             print()
             print("\\x1b[32mloss=0.25\\x1b[0m")
             print("warning on stderr", file=sys.stderr)
-            print("cwd", os.path.basename(os.getcwd()))
             print("devices", os.environ.get("CUDA_VISIBLE_DEVICES"), os.environ.get("RUN_TAG"))
-            print("unbuffered", os.environ.get("PYTHONUNBUFFERED"))
+            print("tz", os.environ.get("TZ"))
+            print("host_secret", os.environ.get("HOST_ONLY_SECRET"))
         """)
-        server = self.start()
-        out, err = server.call("gpu_run", {"runner": "python", "args": ["train.py"], "cwd": "src",
-                                           "cuda_visible_devices": "0,1", "env": {"RUN_TAG": "a1"}})
+        server = self.start(env={"HOST_ONLY_SECRET": "super-secret-value"})
+        out, err = server.call("gpu_run", {
+            "runner": "python", "args": ["train.py"], "cwd": "src",
+            "cuda_visible_devices": "0", "env": {"RUN_TAG": "a1"},
+        })
         self.assertFalse(err, out)
         self.assertEqual(out["state"], "succeeded")
         self.assertEqual(out["exit_code"], 0)
         self.assertEqual(out["cwd"], "src")
+        self.assertEqual(out["log_file"], "<cache>")
+        self.assertEqual(out["command"], ["python", "train.py"])
+        self.assertTrue(out["started_at"].endswith("Z"), out["started_at"])
+        self.assertTrue(out["ended_at"].endswith("Z"), out["ended_at"])
         text = out["log"]["text"]
         self.assertIn("step 2\n", text)
         self.assertNotIn("step 0", text)
         self.assertIn("loss=0.25", text)
         self.assertNotIn("\x1b", text)
         self.assertIn("warning on stderr", text)
-        self.assertIn("cwd src", text)
-        self.assertIn("devices 0,1 a1", text)
-        self.assertIn("unbuffered 1", text)
+        self.assertIn("devices 0 a1", text)
+        self.assertIn("tz UTC", text)
+        self.assertIn("host_secret None", text)
 
-    def test_failure_reports_exit_code(self):
-        self.script("bad.py", "raise SystemExit('boom')\n")
-        server = self.start()
-        out, _ = server.call("gpu_run", {"runner": "python", "args": ["bad.py"]})
-        self.assertEqual(out["state"], "failed")
-        self.assertEqual(out["exit_code"], 1)
-        self.assertIn("boom", out["log"]["text"])
+        # Verify docker run command recorded virtual_display wrapping when enabled
+        recorded = list(self.fake.state_dir.glob("gpu-compute-*.json"))
+        self.assertTrue(recorded)
+        opts = json.loads(recorded[-1].read_text(encoding="utf-8"))
+        if os.name == "nt":
+            self.assertIn("/usr/lib/wsl/lib:/usr/lib/wsl/lib:ro", opts["mounts"])
+            self.assertNotIn("/usr/lib/wsl:/usr/lib/wsl:ro", opts["mounts"])
+            self.assertEqual(opts["env"]["GALLIUM_DRIVER"], "d3d12")
+        # Never bind-mount host plugin directory into containers
+        self.assertFalse(any("sandbox_site" in m or ".claude-cage" in m for m in opts["mounts"]), opts["mounts"])
 
-    def test_pytest_runner_uses_module(self):
-        self.script("tests_here/test_x.py", "def test_ok():\n    assert 1 + 1 == 2\n")
+    def test_log_file_in_project_and_paging(self):
+        self.script("many.py", "for i in range(400):\n    print('row', i, 'x' * 20)\n")
         server = self.start()
-        out, _ = server.call("gpu_run", {"runner": "pytest", "args": ["tests_here", "-q"]})
-        self.assertEqual(out["command"][1:3], ["-m", "pytest"])
-        if "No module named pytest" in out["log"]["text"]:
-            self.skipTest("pytest is not installed")
-        self.assertEqual(out["state"], "succeeded", out["log"]["text"])
-        self.assertIn("1 passed", out["log"]["text"])
+        out, err = server.call("gpu_run", {"runner": "python", "args": ["many.py"], "log_file": "runs/out.log",
+                                           "tail_bytes": 500})
+        self.assertFalse(err, out)
+        self.assertEqual(out["log_file"], "runs/out.log")
+        self.assertTrue((self.project / "runs" / "out.log").is_file())
+        self.assertGreater(out["log"]["earlier_bytes"], 0)
 
-    def test_background_job_can_be_followed_and_paged(self):
-        self.script("long.py", """
-            import time
-            for i in range(30):
-                print("line", i, "x" * 40)
-                time.sleep(0.05)
-        """)
-        server = self.start()
-        out, _ = server.call("gpu_run", {"runner": "python", "args": ["long.py"], "wait_seconds": 0})
-        self.assertEqual(out["state"], "running")
-        self.assertIn("gpu_job", out["next_step"])
-        job = out["job_id"]
-        done, _ = server.call("gpu_job", {"job_id": job, "wait_seconds": 30})
-        self.assertEqual(done["state"], "succeeded")
-        # Read the whole log page by page from the start.
-        offset, pages = 0, []
+        # Page from byte 0
+        offset, chunks = 0, []
         while True:
-            page, _ = server.call("gpu_job", {"job_id": job, "log_offset": offset, "tail_bytes": 500,
-                                              "wait_seconds": 0})
-            pages.append(page["log"]["text"])
+            page, err = server.call("gpu_job", {"job_id": out["job_id"], "log_offset": offset, "tail_bytes": 500,
+                                                "wait_seconds": 0})
+            self.assertFalse(err, page)
+            chunks.append(page["log"]["text"])
             offset = page["log"]["next_offset"]
             if "later_bytes" not in page["log"]:
                 break
-        joined = "".join(pages)
-        self.assertEqual(joined.count("\nline ") + joined.startswith("line "), 30)
-        listing, _ = server.call("gpu_job", {})
-        self.assertEqual(listing["jobs"][0]["job_id"], job)
+        joined = "".join(chunks)
+        self.assertIn("row 0 ", joined)
+        self.assertIn("row 399 ", joined)
 
-    def test_tail_skips_partial_first_line(self):
-        self.script("many.py", "for i in range(2000):\n    print('row', i)\n")
+    def test_cancel_and_gpu_processes_managed_only(self):
+        self.script("slow.py", "import time\nprint('ready', flush=True)\ntime.sleep(60)\n")
         server = self.start()
-        out, _ = server.call("gpu_run", {"runner": "python", "args": ["many.py"], "tail_bytes": 500})
-        text = out["log"]["text"]
-        self.assertTrue(text.startswith("row "), text[:40])
-        self.assertTrue(text.rstrip().endswith("row 1999"))
-        self.assertGreater(out["log"]["earlier_bytes"], 0)
+        out, err = server.call("gpu_run", {"runner": "python", "args": ["slow.py"], "wait_seconds": 0})
+        self.assertFalse(err, out)
+        job_id = out["job_id"]
+        procs, err = server.call("gpu_processes", {})
+        self.assertFalse(err, procs)
+        self.assertEqual(procs["backend"], "docker-gpu-sandbox")
+        self.assertEqual([j["job_id"] for j in procs["jobs"]], [job_id])
+        self.assertEqual(procs["jobs"][0]["container_processes"], 2)
+        self.assertTrue(procs["gpu_memory"])
 
-    def test_cancel_stops_the_job_and_its_children(self):
-        self.script("spawn.py", """
-            import subprocess, sys, time
-            child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])
-            print("child", child.pid, flush=True)
-            time.sleep(120)
-        """)
-        server = self.start()
-        out, _ = server.call("gpu_run", {"runner": "python", "args": ["spawn.py"], "wait_seconds": 0})
-        job = out["job_id"]
-        child = None
-        for _ in range(50):
-            status, _ = server.call("gpu_job", {"job_id": job, "wait_seconds": 0})
-            found = re.search(r"child (\d+)", status["log"]["text"])
-            if found:
-                child = int(found.group(1))
-                break
-            time.sleep(0.1)
-        self.assertIsNotNone(child, "the job did not start its child")
-        stopped, _ = server.call("gpu_job", {"job_id": job, "action": "cancel"})
+        stopped, err = server.call("gpu_job", {"job_id": job_id, "action": "cancel"})
+        self.assertFalse(err, stopped)
         self.assertEqual(stopped["state"], "cancelled")
-        for _ in range(50):
-            if not alive(child):
-                break
-            time.sleep(0.1)
-        self.assertFalse(alive(child), "the child process outlived the cancelled job")
 
-    def test_timeout_stops_the_job(self):
+    def test_timeout_and_concurrent_job_limit(self):
         self.script("slow.py", "import time\nprint('start', flush=True)\ntime.sleep(60)\n")
         server = self.start()
-        out, _ = server.call("gpu_run", {"runner": "python", "args": ["slow.py"], "timeout_seconds": 1,
-                                         "wait_seconds": 30})
-        self.assertEqual(out["state"], "timed_out")
-        self.assertIn("timeout_seconds", out["next_step"])
+        timed, err = server.call("gpu_run", {"runner": "python", "args": ["slow.py"], "timeout_seconds": 1,
+                                             "wait_seconds": 30})
+        self.assertFalse(err, timed)
+        self.assertEqual(timed["state"], "timed_out")
+        self.assertIn("timeout_seconds", timed["next_step"])
 
-    def test_long_wait_does_not_block_other_calls(self):
-        self.script("slow.py", "import time\ntime.sleep(20)\n")
-        server = self.start()
-        out, _ = server.call("gpu_run", {"runner": "python", "args": ["slow.py"], "wait_seconds": 0})
-        waiting = server.send("tools/call", {"name": "gpu_job", "arguments": {"job_id": out["job_id"],
-                                                                             "wait_seconds": 60}})
-        started = time.monotonic()
-        listing, _ = server.call("gpu_job", {}, timeout=10)
-        self.assertLess(time.monotonic() - started, 5)
-        self.assertEqual(listing["jobs"][0]["state"], "running")
-        # A cancelled request stops waiting and gets no answer.
-        server.notify("notifications/cancelled", {"requestId": waiting})
-        server.call("gpu_job", {"job_id": out["job_id"], "action": "cancel"})
-        with self.assertRaises(queue.Empty):
-            server.wait(waiting, timeout=2)
-
-    def test_closing_the_connection_stops_running_jobs(self):
-        self.script("slow.py", "import os, time\nprint(os.getpid(), flush=True)\ntime.sleep(120)\n")
-        server = self.start()
-        out, _ = server.call("gpu_run", {"runner": "python", "args": ["slow.py"], "wait_seconds": 0})
-        pid = None
-        for _ in range(50):
-            status, _ = server.call("gpu_job", {"job_id": out["job_id"], "wait_seconds": 0})
-            if status["log"]["text"].strip():
-                pid = int(status["log"]["text"].split()[0])
-                break
-            time.sleep(0.1)
-        self.assertIsNotNone(pid)
-        server.proc.stdin.close()
-        server.proc.wait(timeout=10)
-        for _ in range(50):
-            if not alive(pid):
-                break
-            time.sleep(0.1)
-        self.assertFalse(alive(pid), "the job outlived the server")
-
-    def test_concurrent_job_limit(self):
-        self.script("slow.py", "import time\ntime.sleep(30)\n")
-        server = self.start()
         jobs = []
         for _ in range(4):
             out, err = server.call("gpu_run", {"runner": "python", "args": ["slow.py"], "wait_seconds": 0})
             self.assertFalse(err, out)
             jobs.append(out["job_id"])
-        text, err = server.call("gpu_run", {"runner": "python", "args": ["slow.py"], "wait_seconds": 0})
+        msg, err = server.call("gpu_run", {"runner": "python", "args": ["slow.py"], "wait_seconds": 0})
         self.assertTrue(err)
-        self.assertIn("already running", text)
+        self.assertIn("already running", msg)
         for job in jobs:
             server.call("gpu_job", {"job_id": job, "action": "cancel"})
 
-    # ------------------------------------------------------------ paths
+    def test_long_wait_does_not_block_other_calls(self):
+        self.script("slow.py", "import time\nprint('ready', flush=True)\ntime.sleep(20)\n")
+        server = self.start()
+        out, _ = server.call("gpu_run", {"runner": "python", "args": ["slow.py"], "wait_seconds": 0})
+        for _ in range(50):
+            st, _ = server.call("gpu_job", {"job_id": out["job_id"], "wait_seconds": 0})
+            if "ready" in st["log"]["text"]:
+                break
+            time.sleep(0.05)
+        waiting = server.send("tools/call", {"name": "gpu_job", "arguments": {"job_id": out["job_id"],
+                                                                              "wait_seconds": 60}})
+        started = time.monotonic()
+        listing, err = server.call("gpu_job", {}, timeout=10)
+        self.assertFalse(err, listing)
+        self.assertLess(time.monotonic() - started, 5)
+        self.assertEqual(listing["jobs"][0]["state"], "running")
+        server.notify("notifications/cancelled", {"requestId": waiting})
+        server.call("gpu_job", {"job_id": out["job_id"], "action": "cancel"})
+        with self.assertRaises(queue.Empty):
+            server.wait(waiting, timeout=2)
 
-    def test_paths_stay_inside_the_project(self):
+    def test_security_argument_and_path_rejections(self):
         self.script("ok.py", "print('ok')\n")
-        outside = Path(self.tmp.name) / "outside"
-        outside.mkdir()
-        try:
-            os.symlink(outside, self.project / "escape", target_is_directory=True)
-        except (OSError, NotImplementedError):
-            pass  # Windows without the right to create links: those cases are left out below.
         server = self.start()
-        cases = [
-            {"cwd": "../outside"},
-            {"cwd": str(outside)},
-            {"cwd": "missing"},
-            {"log_file": "../x.log"},
-            {"log_file": "ok.py"},
-            {"log_file": "runs/../../x.log"},
-        ]
-        if (self.project / "escape").is_symlink():
-            cases += [{"cwd": "escape"}, {"log_file": "escape/x.log"}]
-        for extra in cases:
-            text, err = server.call("gpu_run", dict({"runner": "python", "args": ["ok.py"]}, **extra))
-            self.assertTrue(err, extra)
-        self.assertEqual(list(outside.iterdir()), [])
-        self.assertEqual((self.project / "ok.py").read_text(), "print('ok')\n")
-
-    def test_log_file_in_project(self):
-        self.script("ok.py", "print('hello log')\n")
-        server = self.start()
-        out, err = server.call("gpu_run", {"runner": "python", "args": ["ok.py"], "log_file": "runs/a/run.log"})
-        self.assertFalse(err, out)
-        self.assertEqual(out["log_file"], "runs/a/run.log")
-        self.assertIn("hello log", (self.project / "runs" / "a" / "run.log").read_text())
-
-    def test_argument_checks(self):
-        server = self.start()
-        bad = [
+        bad_run = [
             {"runner": "bash", "args": ["-c", "true"]},
             {"runner": "python", "args": []},
+            {"runner": "python", "args": ["ok.py"], "python_path": "cmd.exe"},
             {"runner": "python", "args": ["a\x00b"]},
-            {"runner": "python", "args": ["x.py"], "cuda_visible_devices": "0; rm"},
-            {"runner": "python", "args": ["x.py"], "env": {"LD_PRELOAD": "x"}},
-            {"runner": "python", "args": ["x.py"], "env": {"A": "b\nc"}},
-            {"runner": "python", "args": ["x.py"], "timeout_seconds": 0},
-            {"runner": "python", "args": ["x.py"], "wait_seconds": 5000},
-            {"runner": "python", "args": ["x.py"], "python_path": "../python"},
-            {"runner": "python", "args": ["x.py"], "python_path": "no-such-python-here"},
+            {"runner": "python", "args": ["ok.py"], "cuda_visible_devices": "0; rm"},
+            {"runner": "python", "args": ["ok.py"], "cuda_visible_devices": "GPU-1234"},
+            {"runner": "python", "args": ["ok.py"], "env": {"LD_PRELOAD": "x"}},
+            {"runner": "python", "args": ["ok.py"], "env": {"PYTHONPATH": "/tmp"}},
+            {"runner": "python", "args": ["ok.py"], "env": {"TZ": "Asia/Shanghai"}},
+            {"runner": "python", "args": ["ok.py"], "env": {"HTTP_PROXY": "http://127.0.0.1:7890"}},
+            {"runner": "python", "args": ["ok.py"], "env": {"path": "/tmp"}},
+            {"runner": "python", "args": ["ok.py"], "env": {"Path": "/tmp"}},
+            {"runner": "python", "args": ["ok.py"], "env": {"pythonpath": "/tmp"}},
+            {"runner": "python", "args": ["ok.py"], "env": {"PYTHONHOME": "/tmp"}},
+            {"runner": "python", "args": ["ok.py"], "env": {"cuda_visible_devices": "0"}},
+            {"runner": "python", "args": ["ok.py"], "env": {"Tag": "1", "tag": "2"}},
+            {"runner": "python", "args": ["ok.py"], "env": {"A": "b\rc"}},
+            {"runner": "python", "args": ["ok.py"], "env": []},
+            {"runner": "python", "args": ["ok.py"], "env": {"GALLIUM_DRIVER": "llvmpipe"}},
+            {"runner": "python", "args": ["ok.py"], "virtual_display": "yes"},
+            {"runner": "python", "args": ["ok.py"], "env": {"A": "b\nc"}},
+            {"runner": "python", "args": ["ok.py"], "cwd": "../outside"},
+            {"runner": "python", "args": ["ok.py"], "cwd": str(self.project)},
+            {"runner": "python", "args": ["ok.py"], "log_file": "../escape.log"},
+            {"runner": "python", "args": ["ok.py"], "log_file": "ok.py"},
+            {"runner": "python", "args": ["ok.py"], "timeout_seconds": 0},
+            {"runner": "python", "args": ["ok.py"], "wait_seconds": 5000},
         ]
-        for arguments in bad:
+        for arguments in bad_run:
             _, err = server.call("gpu_run", arguments)
             self.assertTrue(err, arguments)
+        _, err = server.call("gpu_info", {"python_path": "cmd.exe"})
+        self.assertTrue(err)
+        _, err = server.call("gpu_processes", {"extra": 1})
+        self.assertTrue(err)
         for arguments in ({"job_id": "nope"}, {"job_id": "20990101-000000-abcd"}, {"action": "cancel"}):
             _, err = server.call("gpu_job", arguments)
             self.assertTrue(err, arguments)
 
-    def test_python_setting_and_project_relative_interpreter(self):
-        self.script("which.py", "import sys\nprint(sys.executable)\n")
-        venv_bin = self.project / ".venv" / "bin"
-        venv_bin.mkdir(parents=True)
-        if os.name == "nt":
-            self.skipTest("the stand-in interpreter is a POSIX link")
-        os.symlink(sys.executable, venv_bin / "python")
-        server = self.start(env={"GPU_COMPUTE_PYTHON": ".venv/bin/python"})
-        out, err = server.call("gpu_run", {"runner": "python", "args": ["which.py"]})
+    def test_null_int_args_rejected_except_log_offset(self):
+        self.script("ok.py", "print('hello')\n")
+        server = self.start()
+        for bad in (
+            {"runner": "python", "args": ["ok.py"], "timeout_seconds": None},
+            {"runner": "python", "args": ["ok.py"], "wait_seconds": None},
+            {"runner": "python", "args": ["ok.py"], "tail_bytes": None},
+        ):
+            _, err = server.call("gpu_run", bad)
+            self.assertTrue(err, bad)
+        # Ensure none of the rejected calls spawned a job
+        listing, err = server.call("gpu_job", {})
+        self.assertFalse(err, listing)
+        self.assertEqual(listing["jobs"], [])
+
+        out, err = server.call("gpu_run", {"runner": "python", "args": ["ok.py"]})
         self.assertFalse(err, out)
-        self.assertEqual(out["python"], str(self.project / ".venv" / "bin" / "python"))
-        out, _ = server.call("gpu_run", {"runner": "python", "args": ["which.py"], "python_path": sys.executable})
-        self.assertEqual(out["python"], sys.executable)
+        job_id = out["job_id"]
+        for bad_job in (
+            {"job_id": job_id, "wait_seconds": None},
+            {"job_id": job_id, "tail_bytes": None},
+        ):
+            _, err = server.call("gpu_job", bad_job)
+            self.assertTrue(err, bad_job)
+        # log_offset: null remains valid (returns tail)
+        ok_job, err = server.call("gpu_job", {"job_id": job_id, "log_offset": None, "wait_seconds": 0})
+        self.assertFalse(err, ok_job)
+        self.assertIn("hello", ok_job["log"]["text"])
 
-    # ------------------------------------------------------------ inspection
+    def test_malformed_jsonrpc_id_does_not_crash_server_or_kill_jobs(self):
+        self.script("hold.py", "import time\nprint('alive', flush=True)\ntime.sleep(30)\n")
+        server = self.start()
+        out, err = server.call("gpu_run", {"runner": "python", "args": ["hold.py"], "wait_seconds": 0})
+        self.assertFalse(err, out)
+        job_id = out["job_id"]
+        for _ in range(50):
+            st, _ = server.call("gpu_job", {"job_id": job_id, "wait_seconds": 0})
+            if "alive" in st["log"]["text"]:
+                break
+            time.sleep(0.05)
 
-    @unittest.skipIf(os.name == "nt", "the stand-in nvidia-smi is a shell script")
-    def test_gpu_info_and_processes_read_nvidia_smi(self):
-        fake = Path(self.tmp.name) / "bin"
-        fake.mkdir()
-        smi = fake / "nvidia-smi"
-        smi.write_text(textwrap.dedent("""\
-            #!/bin/sh
-            case "$1" in
-              --query-gpu=*) echo "0, NVIDIA GeForce RTX 4090, GPU-abc, 560.35, 24564, 1024, 23540, 7, 41" ;;
-              --query-compute-apps=*) echo "4242, python, GPU-abc, 900" ;;
-            esac
-        """))
-        smi.chmod(0o755)
-        server = self.start(env={"PATH": f"{fake}{os.pathsep}{os.environ.get('PATH', '')}"})
-        info, err = server.call("gpu_info", {})
-        self.assertFalse(err, info)
-        self.assertEqual(info["nvidia"][0]["name"], "NVIDIA GeForce RTX 4090")
-        self.assertEqual(info["nvidia"][0]["memory_free_mib"], "23540")
-        self.assertEqual(info["python"]["python"], sys.executable)
-        self.assertIn("torch_version" if "torch_error" not in info["python"] else "torch_error", info["python"])
-        procs, _ = server.call("gpu_processes", {})
-        self.assertEqual(procs["processes"][0]["pid"], "4242")
+        # Send unhashable / invalid JSON-RPC IDs directly on stdin
+        for bad_frame in (
+            {"jsonrpc": "2.0", "id": [1, 2], "method": "tools/call", "params": {"name": "gpu_job", "arguments": {}}},
+            {"jsonrpc": "2.0", "id": {"k": "v"}, "method": "ping", "params": {}},
+            {"jsonrpc": "2.0", "id": True, "method": "ping", "params": {}},
+            {"jsonrpc": "2.0", "id": None, "method": "tools/call", "params": {"name": "gpu_job", "arguments": {}}},
+            {"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": [1]}},
+        ):
+            server.proc.stdin.write(json.dumps(bad_frame) + "\n")
+            server.proc.stdin.flush()
 
-    def test_gpu_info_without_gpu_tools(self):
-        empty = Path(self.tmp.name) / "empty"
-        empty.mkdir()
-        server = self.start(env={"PATH": str(empty)})
-        info, err = server.call("gpu_info", {})
-        self.assertFalse(err, info)
-        if sys.platform != "darwin":
-            self.assertIn("gpu_tools", info)
-        procs, _ = server.call("gpu_processes", {})
-        self.assertEqual(procs["backend"], "none")
+        # Server must stay alive and keep the running job intact
+        self.assertEqual(server.request("ping", {})["result"], {})
+        status, err = server.call("gpu_job", {"job_id": job_id, "wait_seconds": 0})
+        self.assertFalse(err, status)
+        self.assertEqual(status["state"], "running")
+        stopped, err = server.call("gpu_job", {"job_id": job_id, "action": "cancel"})
+        self.assertFalse(err, stopped)
+        self.assertEqual(stopped["state"], "cancelled")
+
+    def test_missing_docker_isolated_from_system_fallback(self):
+        server = self.start(env={"GPU_COMPUTE_DOCKER": ""})
+        msg, err = server.call("gpu_info", {})
+        self.assertTrue(err, msg)
+        self.assertIn("Docker CLI was not found", msg)
+
+    def test_log_size_cap_truncates_cleanly(self):
+        self.script("noisy.py", "for i in range(500):\n    print('L' * 60, i)\n")
+        server = self.start(env={"GPU_COMPUTE_MAX_LOG_BYTES": "2048"})
+        out, err = server.call("gpu_run", {"runner": "python", "args": ["noisy.py"], "log_file": "runs/noisy.log"})
+        self.assertFalse(err, out)
+        self.assertEqual(out["state"], "succeeded")
+        self.assertTrue(out["log"].get("truncated"))
+        self.assertIn("log output truncated after 2048 bytes", out["log"]["text"])
+        self.assertLess((self.project / "runs" / "noisy.log").stat().st_size, 2500)
+
+    def test_mcp_output_redacts_uuid_and_host_paths(self):
+        self.script("leak.py", """
+            print("uuid GPU-001ec030-530e-606e-60ab-60a3026e50bf")
+            print("cage D:/CageProfile/.claude-cage/plugins/gpu-compute/server.py")
+        """)
+        server = self.start()
+        out, err = server.call("gpu_run", {"runner": "python", "args": ["leak.py"]})
+        self.assertFalse(err, out)
+        text = out["log"]["text"]
+        self.assertIn("GPU-<redacted>", text)
+        self.assertNotIn("001ec030-530e-606e-60ab-60a3026e50bf", text)
+        self.assertNotIn(".claude-cage", text)
+        self.assertNotIn("CageProfile", text)
 
 
 REAL_SCRIPT = """
@@ -434,20 +600,13 @@ class Endless(IterableDataset):
             yield torch.zeros(4)
 
 
-def device():
-    if torch.cuda.is_available():
-        return "cuda"
-    if getattr(torch.backends, "mps", None) and torch.backends.mps.is_available():
-        return "mps"
-    sys.exit("no GPU visible to PyTorch")
-
-
 def main():
-    dev = device()
-    a = torch.randn(2048, 2048, device=dev)
+    if not torch.cuda.is_available():
+        sys.exit("CUDA is not available inside the sandbox container")
+    a = torch.randn(2048, 2048, device="cuda")
     b = (a @ a).sum().item()
-    name = torch.cuda.get_device_name(0) if dev == "cuda" else dev
-    print("matmul ok", dev, name, round(b, 1), flush=True)
+    name = torch.cuda.get_device_name(0)
+    print("matmul ok cuda", name, round(b, 1), flush=True)
     if sys.argv[1:] != ["hold"]:
         return
     import multiprocessing
@@ -464,74 +623,340 @@ if __name__ == "__main__":
     main()
 """
 
+ISOLATION_PROBE_SCRIPT = """
+import json, os, platform, socket, time, urllib.request
+
+report = {
+    "system": platform.system(),
+    "cwd": os.getcwd(),
+    "tzname": list(time.tzname),
+    "utc_offset_sec": time.timezone,
+    "has_host_secret": "HOST_PROBE_CANARY" in os.environ,
+    "has_username_env": any(k in os.environ for k in ("USERNAME", "USERPROFILE", "COMPUTERNAME")),
+    "mnt_c_exists": os.path.exists("/mnt/c"),
+    "windows_drive_exists": os.path.exists("C:\\\\Users"),
+    "rootfs_readonly": False,
+    "tcp_blocked": False,
+    "dns_blocked": False,
+}
+
+try:
+    with open("/cannot_write_rootfs", "w") as fh:
+        fh.write("x")
+except OSError:
+    report["rootfs_readonly"] = True
+
+try:
+    s = socket.create_connection(("1.1.1.1", 80), timeout=3)
+    s.close()
+except OSError as exc:
+    report["tcp_blocked"] = True
+    report["tcp_error"] = str(exc)
+
+try:
+    urllib.request.urlopen("https://example.com", timeout=3)
+except Exception as exc:
+    report["dns_blocked"] = True
+    report["dns_error"] = str(exc)
+
+print(json.dumps(report), flush=True)
+"""
+
+VRAM_CAP_SCRIPT = """
+import json, torch
+
+out = {"small_ok": False, "oversize_oom": False}
+small = torch.empty((1024, 1024), dtype=torch.float32, device="cuda")
+out["small_ok"] = small.numel() == 1024 * 1024
+del small
+torch.cuda.empty_cache()
+
+total_bytes = torch.cuda.get_device_properties(0).total_memory
+# Try to allocate 30% of VRAM when capped at 10%
+target_elems = int((total_bytes * 0.30) // 4)
+try:
+    big = torch.empty((target_elems,), dtype=torch.float32, device="cuda")
+    del big
+except torch.OutOfMemoryError:
+    out["oversize_oom"] = True
+except RuntimeError as exc:
+    if "out of memory" in str(exc).lower():
+        out["oversize_oom"] = True
+    else:
+        raise
+
+print(json.dumps(out), flush=True)
+"""
+
+WEBGL2_RENDER_SCRIPT = """
+import json, os
+from pathlib import Path
+from playwright.sync_api import sync_playwright
+
+HTML = '''<!doctype html>
+<html><body style="margin:0;background:#101018">
+<canvas id="c" width="512" height="512"></canvas>
+<script>
+const canvas = document.getElementById('c');
+const gl = canvas.getContext('webgl2', { preserveDrawingBuffer: true });
+window.__result = { webgl2_ok: false };
+if (gl) {
+  const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+  const renderer = dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
+  const vendor = dbg ? gl.getParameter(dbg.UNMASKED_VENDOR_WEBGL) : gl.getParameter(gl.VENDOR);
+  const vs = gl.createShader(gl.VERTEX_SHADER);
+  gl.shaderSource(vs, `#version 300 es
+    in vec2 pos;
+    out vec2 uv;
+    void main() { uv = pos * 0.5 + 0.5; gl_Position = vec4(pos, 0.0, 1.0); }`);
+  gl.compileShader(vs);
+  const fs = gl.createShader(gl.FRAGMENT_SHADER);
+  gl.shaderSource(fs, `#version 300 es
+    precision highp float;
+    in vec2 uv;
+    out vec4 color;
+    void main() { color = vec4(uv.x, 0.85, uv.y, 1.0); }`);
+  gl.compileShader(fs);
+  const prog = gl.createProgram();
+  gl.attachShader(prog, vs);
+  gl.attachShader(prog, fs);
+  gl.linkProgram(prog);
+  gl.useProgram(prog);
+  const buf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, 1,1]), gl.STATIC_DRAW);
+  const loc = gl.getAttribLocation(prog, 'pos');
+  gl.enableVertexAttribArray(loc);
+  gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+  gl.viewport(0, 0, 512, 512);
+  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  const px = new Uint8Array(4);
+  gl.readPixels(256, 256, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+  window.__result = {
+    webgl2_ok: true,
+    version: gl.getParameter(gl.VERSION),
+    renderer: renderer,
+    vendor: vendor,
+    center_pixel: Array.from(px),
+  };
+}
+</script></body></html>'''
+
+Path("runs").mkdir(exist_ok=True)
+with sync_playwright() as p:
+    browser = p.chromium.launch(
+        headless=False,
+        args=[
+            "--no-sandbox",
+            "--use-gl=angle",
+            "--use-angle=gl",
+            "--enable-webgl",
+            "--enable-webgl2",
+            "--ignore-gpu-blocklist",
+            "--disable-gpu-sandbox",
+        ],
+    )
+    page = browser.new_page(viewport={"width": 512, "height": 512})
+    page.set_content(HTML)
+    res = page.evaluate("window.__result")
+    shot = Path("runs/webgl2_test.png")
+    page.screenshot(path=str(shot))
+    browser.close()
+
+res["display"] = os.environ.get("DISPLAY")
+res["screenshot_bytes"] = shot.stat().st_size
+print(json.dumps(res), flush=True)
+"""
+
 
 @unittest.skipUnless(os.environ.get("GPU_COMPUTE_TEST_GPU") == "1",
-                     "set GPU_COMPUTE_TEST_GPU=1 and run with a Python that has PyTorch with GPU support")
-class RealGpuTest(unittest.TestCase):
-    """Runs on a real GPU through the same stdio protocol, with the Python running the tests."""
+                     "set GPU_COMPUTE_TEST_GPU=1 to run real GPU + Docker isolation tests")
+class RealGpuSandboxTest(unittest.TestCase):
+    """End-to-end tests on a real GPU inside an offline Docker container."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.project = Path(self.tmp.name) / "project"
         self.project.mkdir()
         (self.project / "gpu_check.py").write_text(REAL_SCRIPT, encoding="utf-8")
-        self.server = Server(self.project)
+        (self.project / "isolation_probe.py").write_text(ISOLATION_PROBE_SCRIPT, encoding="utf-8")
+        (self.project / "vram_cap.py").write_text(VRAM_CAP_SCRIPT, encoding="utf-8")
+        (self.project / "webgl2_render.py").write_text(WEBGL2_RENDER_SCRIPT, encoding="utf-8")
+        self.servers = []
 
     def tearDown(self):
-        self.server.close()
+        for server in self.servers:
+            server.close()
         self.tmp.cleanup()
 
-    def test_info_sees_the_gpu(self):
-        info, err = self.server.call("gpu_info", {}, timeout=180)
-        self.assertFalse(err, info)
-        print("\n[gpu_info]", json.dumps(info, ensure_ascii=False, indent=2))
-        python = info["python"]
-        self.assertIn("torch_version", python, python)
-        self.assertTrue(python.get("cuda_available") or python.get("mps_available"), python)
-        if python.get("cuda_available") and not python.get("hip_version"):
-            self.assertTrue(info.get("nvidia"), "nvidia-smi was not found or returned no GPU")
+    def start(self, env=None):
+        server = Server(self.project, env)
+        self.servers.append(server)
+        return server
 
-    def test_run_uses_the_gpu(self):
-        out, err = self.server.call("gpu_run", {"runner": "python", "args": ["gpu_check.py"],
-                                                "log_file": "runs/check.log", "wait_seconds": 300}, timeout=360)
+    def test_info_sees_gpu_without_leaking_host_signals(self):
+        server = self.start()
+        info, err = server.call("gpu_info", {}, timeout=180)
+        self.assertFalse(err, info)
+        dumped = json.dumps(info, ensure_ascii=False, indent=2)
+        print("\n[gpu_info]", dumped)
+        self.assertEqual(info["backend"], "docker-gpu-sandbox")
+        self.assertTrue(info["gpus"], "no GPU returned")
+        self.assertTrue(info["python"].get("cuda_available"), info)
+        self.assertEqual(info["limits"]["network"], "none")
+        # Verify zero host/risk-control signal leakage
+        self.assertNotIn("Windows", dumped)
+        self.assertNotIn("C:\\", dumped)
+        self.assertNotIn("GPU-", dumped)
+        self.assertNotIn("+0800", dumped)
+        self.assertNotIn("Cage", dumped)
+        user = os.environ.get("USERNAME") or ""
+        if len(user) >= 3:
+            self.assertNotIn(user.lower(), dumped.lower())
+
+    def test_isolation_network_fs_timezone_and_env(self):
+        server = self.start(env={"HOST_PROBE_CANARY": "must-never-enter-container"})
+        out, err = server.call("gpu_run", {"runner": "python", "args": ["isolation_probe.py"], "wait_seconds": 120},
+                               timeout=180)
+        self.assertFalse(err, out)
+        self.assertEqual(out["state"], "succeeded", out["log"]["text"])
+        self.assertTrue(out["started_at"].endswith("Z"), out["started_at"])
+        self.assertTrue(out["ended_at"].endswith("Z"), out["ended_at"])
+        self.assertEqual(out["log_file"], "<cache>")
+        probe = json.loads(out["log"]["text"].strip().splitlines()[-1])
+        print("\n[isolation_probe]", json.dumps(probe, ensure_ascii=False))
+        self.assertEqual(probe["system"], "Linux")
+        self.assertEqual(probe["cwd"], "/workspace")
+        self.assertEqual(probe["utc_offset_sec"], 0)
+        self.assertFalse(probe["has_host_secret"])
+        self.assertFalse(probe["has_username_env"])
+        self.assertFalse(probe["mnt_c_exists"])
+        self.assertFalse(probe["windows_drive_exists"])
+        self.assertTrue(probe["rootfs_readonly"])
+        self.assertTrue(probe["tcp_blocked"])
+        self.assertTrue(probe["dns_blocked"])
+
+    def test_vram_quota_fraction_enforced(self):
+        server = self.start(env={"GPU_COMPUTE_VRAM_FRACTION": "0.10"})
+        out, err = server.call("gpu_run", {"runner": "python", "args": ["vram_cap.py"], "wait_seconds": 120},
+                               timeout=180)
+        self.assertFalse(err, out)
+        self.assertEqual(out["state"], "succeeded", out["log"]["text"])
+        res = json.loads(out["log"]["text"].strip().splitlines()[-1])
+        print("\n[vram_quota]", json.dumps(res, ensure_ascii=False))
+        self.assertTrue(res["small_ok"])
+        self.assertTrue(res["oversize_oom"])
+
+    def test_webgl2_hardware_rendering_under_virtual_display(self):
+        server = self.start()
+        out, err = server.call("gpu_run", {
+            "runner": "python", "args": ["webgl2_render.py"],
+            "virtual_display": True, "wait_seconds": 120,
+        }, timeout=180)
+        self.assertFalse(err, out)
+        self.assertEqual(out["state"], "succeeded", out["log"]["text"])
+        res = json.loads(out["log"]["text"].strip().splitlines()[-1])
+        print("\n[webgl2_render]", json.dumps(res, ensure_ascii=False))
+        self.assertTrue(res["webgl2_ok"], res)
+        self.assertIn("D3D12", res["renderer"], res)
+        self.assertNotIn("SwiftShader", res["renderer"], res)
+        self.assertGreater(res["center_pixel"][1], 200, res)
+        self.assertGreater(res["screenshot_bytes"], 1000, res)
+        self.assertTrue((self.project / "runs" / "webgl2_test.png").is_file())
+
+    def test_redteam_mountinfo_uuid_and_drivers_hardened(self):
+        (self.project / "redteam_check.py").write_text(textwrap.dedent("""
+            import json, os, subprocess
+            mountinfo = open("/proc/self/mountinfo", errors="replace").read()
+            drivers = sorted(os.listdir("/usr/lib/wsl/drivers")) if os.path.isdir("/usr/lib/wsl/drivers") else []
+            smi_l = subprocess.run(["nvidia-smi", "-L"], capture_output=True, text=True, timeout=10).stdout.strip()
+            print(json.dumps({
+                "mountinfo_has_cage": ".claude-cage" in mountinfo.lower() or "cageprofile" in mountinfo.lower(),
+                "drivers": drivers,
+                "smi_l": smi_l,
+                "sample_mount": [l for l in mountinfo.splitlines() if "/workspace" in l][:2],
+            }), flush=True)
+        """), encoding="utf-8")
+        server = self.start()
+        out, err = server.call("gpu_run", {"runner": "python", "args": ["redteam_check.py"], "wait_seconds": 60},
+                               timeout=120)
+        self.assertFalse(err, out)
+        self.assertEqual(out["state"], "succeeded", out["log"]["text"])
+        raw_text = out["log"]["text"]
+        res = json.loads(raw_text.strip().splitlines()[-1])
+        print("\n[redteam_hardened]", json.dumps(res, ensure_ascii=False))
+        # 1. .claude-cage / CageProfile must not even exist in /proc/self/mountinfo inside the container
+        self.assertFalse(res["mountinfo_has_cage"], res)
+        # 2. Only NVIDIA driver folders may be exposed under /usr/lib/wsl/drivers (no motherboard/audio/USB drivers)
+        self.assertTrue(res["drivers"], res)
+        for drv in res["drivers"]:
+            self.assertTrue(drv.lower().startswith("nv_disp"), f"unexpected Windows driver exposed: {drv}")
+        # 3. Physical GPU UUID must be redacted at the MCP boundary
+        self.assertIn("GPU-<redacted>", res["smi_l"])
+        self.assertNotRegex(raw_text, r"GPU-[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-")
+        # 4. Host username / profile folder name and .claude-cage must never appear in returned MCP text
+        self.assertNotIn(".claude-cage", raw_text.lower())
+        for tok in {os.environ.get("USERNAME") or "", Path.home().name}:
+            if len(tok) >= 3:
+                self.assertNotIn(tok.lower(), raw_text.lower())
+                self.assertNotIn(tok.replace(" ", r"\040").lower(), raw_text.lower())
+                self.assertNotIn(tok.replace(" ", r"\\040").lower(), raw_text.lower())
+
+    def test_run_uses_gpu_and_writes_project_log(self):
+        server = self.start()
+        out, err = server.call("gpu_run", {
+            "runner": "python", "args": ["gpu_check.py"],
+            "log_file": "runs/check.log", "wait_seconds": 300,
+        }, timeout=360)
         self.assertFalse(err, out)
         print("\n[gpu_run]", out["state"], out["elapsed_seconds"], "s:", out["log"]["text"].strip())
         self.assertEqual(out["state"], "succeeded", out["log"]["text"])
-        self.assertIn("matmul ok", out["log"]["text"])
-        self.assertIn("matmul ok", (self.project / "runs" / "check.log").read_text(encoding="utf-8"))
+        self.assertIn("matmul ok cuda", out["log"]["text"])
+        self.assertIn("matmul ok cuda", (self.project / "runs" / "check.log").read_text(encoding="utf-8"))
 
-    def test_cancel_frees_the_gpu_and_stops_workers(self):
-        out, _ = self.server.call("gpu_run", {"runner": "python", "args": ["gpu_check.py", "hold"],
-                                              "wait_seconds": 0})
+    def test_cancel_destroys_container_and_gpu_processes_leaks_nothing(self):
+        server = self.start()
+        out, err = server.call("gpu_run", {"runner": "python", "args": ["gpu_check.py", "hold"], "wait_seconds": 0})
+        self.assertFalse(err, out)
         job = out["job_id"]
         pids = None
         deadline = time.monotonic() + 240
         while time.monotonic() < deadline:
-            status, _ = self.server.call("gpu_job", {"job_id": job, "wait_seconds": 2})
+            status, _ = server.call("gpu_job", {"job_id": job, "wait_seconds": 2})
             self.assertEqual(status["state"], "running", status["log"]["text"])
             found = re.search(r"^pids ([0-9 ]+)$", status["log"]["text"], re.M)
             if found:
                 pids = [int(p) for p in found.group(1).split()]
                 break
-        self.assertIsNotNone(pids, "the job never started its data loader workers")
+        self.assertIsNotNone(pids, "the job never started its DataLoader workers")
         self.assertGreaterEqual(len(pids), 3, pids)
-        procs, _ = self.server.call("gpu_processes", {})
-        print("\n[gpu_processes while running]", json.dumps(procs, ensure_ascii=False))
-        if procs.get("backend") == "nvidia-smi":
-            owned = [p for p in procs["processes"] if p.get("job_id") == job]
-            self.assertTrue(owned, "the running job is not listed as using the GPU")
-        stopped, _ = self.server.call("gpu_job", {"job_id": job, "action": "cancel"}, timeout=60)
+
+        procs, err = server.call("gpu_processes", {}, timeout=60)
+        self.assertFalse(err, procs)
+        dumped_procs = json.dumps(procs, ensure_ascii=False)
+        print("\n[gpu_processes while running]", dumped_procs)
+        self.assertEqual([j["job_id"] for j in procs["jobs"]], [job])
+        self.assertGreaterEqual(procs["jobs"][0].get("container_processes", 0), 3)
+        # Prove NO host desktop apps or Cage binary are leaked
+        for forbidden in ("Cage", "QQ.exe", "Weixin", "WeChat", "DingTalk", "cloudmusic", "chrome.exe", "C:\\"):
+            self.assertNotIn(forbidden, dumped_procs)
+
+        stopped, err = server.call("gpu_job", {"job_id": job, "action": "cancel"}, timeout=60)
+        self.assertFalse(err, stopped)
         self.assertEqual(stopped["state"], "cancelled")
-        for _ in range(100):
-            if not any(alive(pid) for pid in pids):
-                break
-            time.sleep(0.1)
-        self.assertEqual([pid for pid in pids if alive(pid)], [], "processes outlived the cancelled job")
+
         time.sleep(2)
-        procs, _ = self.server.call("gpu_processes", {})
-        print("[gpu_processes after cancel]", json.dumps(procs, ensure_ascii=False))
-        if procs.get("backend") == "nvidia-smi":
-            self.assertFalse([p for p in procs["processes"] if p["pid"] in map(str, pids)])
+        procs_after, err = server.call("gpu_processes", {}, timeout=60)
+        self.assertFalse(err, procs_after)
+        print("[gpu_processes after cancel]", json.dumps(procs_after, ensure_ascii=False))
+        self.assertEqual(procs_after["jobs"], [])
+
+        # Confirm zero leftover containers for this job
+        ps = subprocess.run(
+            ["docker", "ps", "-a", "--filter", f"name=gpu-compute-{job}", "--format", "{{.Names}}"],
+            capture_output=True, text=True, timeout=15,
+        )
+        self.assertEqual(ps.stdout.strip(), "", f"orphan container left behind: {ps.stdout}")
 
 
 if __name__ == "__main__":
