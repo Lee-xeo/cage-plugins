@@ -17,6 +17,7 @@ namespace ComputerUse {
         [ThreadStatic] internal static int? Ticket;
         internal static int Epoch {get{lock(gate)return epoch;}}
         static void CheckLocked() {
+            CallDeadline.Check();
             if((Ticket.HasValue && Ticket.Value!=epoch) || Stopwatch.GetTimestamp()<until)
                 throw new Refused("The user pressed Esc. Stop working in applications and ask the user how to continue.");
         }
@@ -47,6 +48,7 @@ namespace ComputerUse {
         static long next;
         [ThreadStatic] static Activity current;
         readonly Activity previous;
+        int finished;
 
         internal static string CursorName(Map args, string inherited) {
             string s = args.Str("cursor", inherited ?? "Claude");
@@ -62,6 +64,7 @@ namespace ComputerUse {
             previous = current;
             current = this;
             DesktopEvents.Post(() => { if (Started == StopControl.Epoch) DesktopEvents.ShowActivity(this); });
+            CallDeadline.FinishOnTimeout(Finish);
         }
 
         internal static void Move(Point point) {
@@ -76,6 +79,11 @@ namespace ComputerUse {
 
         public void Dispose() {
             current = previous;
+            CallDeadline.FinishOnTimeout(null);
+            Finish();
+        }
+        void Finish() {
+            if (Interlocked.Exchange(ref finished,1)!=0) return;
             StopControl.End(Started);
             DesktopEvents.Post(() => DesktopEvents.FinishActivity(this));
         }
@@ -91,6 +99,7 @@ namespace ComputerUse {
             internal double Until = Double.PositiveInfinity;
             internal IntPtr Target;
             internal int Pid;
+            internal bool Shown;
             PointF from, to;
             double moveStart, travel, angle;
             double arrival = Double.PositiveInfinity, press, wiggle, bob, heldAt, releasedAt;
@@ -154,7 +163,8 @@ namespace ComputerUse {
 
             internal void Frame(double now) {
                 Point topLeft;
-                if (!Native.OverlayTarget(Target, Pid, out topLeft)) { art.Hide(); return; }
+                Shown=Native.OverlayTarget(Target, Pid, out topLeft);
+                if (!Shown) { art.Hide(); return; }
                 if (now >= arrival) {
                     switch (effect) {
                         case "app_click": press = arrival; ripples.Add(new ClickRipple(Target, Pid, to, arrival)); break;
@@ -181,7 +191,9 @@ namespace ComputerUse {
         [DllImport("kernel32", CharSet=CharSet.Unicode)] static extern IntPtr GetModuleHandle(string name);
 
         static readonly EscProc onKey = ObserveEsc;
-        static IntPtr keyboard;
+        static Control keyPump;
+        static ApplicationContext keyLoop;
+        static volatile bool stopKeyPump;
         static readonly Dictionary<string, PointerStatus> pointers = new Dictionary<string, PointerStatus>(StringComparer.Ordinal);
         static readonly HashSet<long> live = new HashSet<long>();
         static readonly List<ClickRipple> ripples = new List<ClickRipple>();
@@ -220,14 +232,34 @@ namespace ComputerUse {
         }
 
         static partial void StartIndicators() {
-            keyboard = SetWindowsHookEx(13, onKey, GetModuleHandle(null), 0);
-            if (keyboard == IntPtr.Zero) Console.Error.WriteLine("The desktop Esc observer is unavailable.");
+            var thread=new Thread(delegate() {
+                try {
+                    using(var window=new Control()) using(var loop=new ApplicationContext()) {
+                        var hwnd=window.Handle;
+                        IntPtr keyboard=SetWindowsHookEx(13,onKey,GetModuleHandle(null),0);
+                        if(keyboard==IntPtr.Zero)Console.Error.WriteLine("The desktop Esc observer is unavailable.");
+                        try {
+                            keyLoop=loop;keyPump=window;
+                            if(!stopKeyPump)Application.Run(loop);
+                        } finally {
+                            keyPump=null;
+                            if(keyboard!=IntPtr.Zero)UnhookWindowsHookEx(keyboard);
+                        }
+                    }
+                } catch(Exception e) {Console.Error.WriteLine(e.Message);}
+            }) {IsBackground=true};
+            thread.SetApartmentState(ApartmentState.STA);
+            thread.Start();
             timer = new System.Windows.Forms.Timer { Interval = 15 };
             timer.Tick += delegate { PaintSafely(RenderIndicators); };
         }
 
         static partial void StopIndicators() {
-            if (keyboard != IntPtr.Zero) UnhookWindowsHookEx(keyboard);
+            stopKeyPump=true;
+            try {
+                var pump=keyPump;
+                if(pump!=null)pump.BeginInvoke((Action)(()=>keyLoop.ExitThread()));
+            } catch(InvalidOperationException) { }
             if (timer != null) timer.Dispose();
             ClearPointers();
             if (banner != null) banner.Dispose();
@@ -257,11 +289,12 @@ namespace ComputerUse {
             foreach (var p in pointers.Values) p.Dispose();
             foreach (var r in ripples) r.Dispose();
             pointers.Clear(); ripples.Clear(); live.Clear();
+            TrackIndicatorWindows(false);
         }
 
-        static void ShowBanner(string caption, Color dot) {
+        static void ShowBanner(string caption, Color dot, IntPtr target) {
             if (banner == null) banner = new IndicatorWindow("Computer Use status", 2);
-            var area = Screen.PrimaryScreen.WorkingArea;
+            var area = Native.WorkingArea(target);
             bannerDpi = LayeredWindow.ScaleAt(new Point(area.Left + area.Width/2, area.Top + area.Height/2));
             using (var font = OverlayPaint.Font(13, " Medium", caption)) {
                 float width = Math.Min(OverlayPaint.Width(caption, font) + 48, area.Width / bannerDpi - 40);
@@ -294,6 +327,7 @@ namespace ComputerUse {
                     pointer.Aim(a, frame, now);
                     pointer.Latest = a.Id;
                     pointer.Frame(now);
+                    TrackIndicatorWindows(pointers.Values.Any(p=>p.Shown));
                 }
                 if (pointer != null) {
                     pointer.Live.Add(a.Id);
@@ -304,7 +338,7 @@ namespace ComputerUse {
                 string where = a.App.Length == 0 ? who : zh ? who + " 正在使用「" + a.App + "」" : who + " is using “" + a.App + "”";
                 int count = pointers.Count;
                 ShowBanner(where + " · " + Verb(a.Label, zh) + (count > 1 ? "   ·   " + count +
-                    (zh ? " 个光标在工作" : " cursors working") : "") + "   ·   " + (zh ? "按 Esc 停止" : "Press Esc to stop"), OverlayPaint.Orange);
+                    (zh ? " 个光标在工作" : " cursors working") : "") + "   ·   " + (zh ? "按 Esc 停止" : "Press Esc to stop"), OverlayPaint.Orange,a.Target);
             });
         }
 
@@ -333,8 +367,9 @@ namespace ComputerUse {
         }
 
         static void Stopped() {
+            var target=pointers.Values.OrderByDescending(p=>p.Latest).Select(p=>p.Target).FirstOrDefault();
             ClearPointers();
-            ShowBanner(Chinese ? "已让 Claude 停止操作" : "Claude was stopped", Color.FromArgb(255, 59, 48));
+            ShowBanner(Chinese ? "已让 Claude 停止操作" : "Claude was stopped", Color.FromArgb(255, 59, 48),target);
             bannerUntil = OverlayPaint.Now + 2.5;
         }
 
@@ -348,6 +383,7 @@ namespace ComputerUse {
                     pointers.Remove(pair.Key);
                 } else pair.Value.Frame(now);
             }
+            TrackIndicatorWindows(pointers.Values.Any(p=>p.Shown));
             for (int i = ripples.Count - 1; i >= 0; i--) {
                 var ripple = ripples[i];
                 Point topLeft;

@@ -17,7 +17,7 @@ powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File 
 | 工具 | Windows 行为 |
 | --- | --- |
 | `list_apps`、`open_app` | 按 exe 名、开始菜单名称或 AUMID 查找应用。列表支持按 PID 查询，`installed` 包含开始菜单和 AppsFolder。默认请求后台打开。仅在用户明确要求时使用 `open_app.foreground`。可向选定应用传入 HTTP 或 HTTPS 地址，由该应用处理。 |
-| `app_state` | 读取指定窗口的 UI Automation 树和 PNG 截图。通过 `window` 或 `window_title` 选择窗口，`query` 可搜索屏外项，`inside` 可限制子树。多次读取默认给出变化，`full` 给出完整列表。 |
+| `app_state` | 读取指定窗口的 UI Automation 树。首次读取、窗口尺寸改变或完整列表重建时默认附 JPEG，差异读取默认省略图片。用 `screenshot` 显式指定是否附图。用 `window` 或 `window_title` 选窗口，`query` 可搜索屏外项，`inside` 可限制子树。 |
 | `app_click`、`app_action` | 点击元素或截图坐标。优先使用 Invoke、Toggle、SelectionItem 或 ExpandCollapse。`app_action` 可先列出可用动作，再按返回的名称执行。 |
 | `app_set_value`、`app_select_text` | 设置文本、勾选、选择、范围值及提供程序支持的窗口属性。可选中特定文本的第几次出现，或把插入点放在文本前后。 |
 | `app_type`、`app_key` | 向指定字段或目标应用的键盘焦点输入文字，发送快捷键、重复按键或长按。支持的 Windows 编辑器直接在当前选区或插入点写入，未能确定位置时追加到文本末尾。快捷键示例包括 `Ctrl+A`、`Shift+Tab` 和 `F6`。`mod` 表示 Ctrl。 |
@@ -26,7 +26,9 @@ powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File 
 | `app_paste`、`read_clipboard`、`write_clipboard` | 粘贴纯文本、Markdown 或 HTML。独立读写工具使用 Windows 的 CF_UNICODETEXT。 |
 | `app_batch` | 顺序运行最多 20 步，支持 0–10 秒的 `wait`。遇到错误就停止，返回已执行的步骤及最后一张图片。子步骤可继承批次的光标名。 |
 
-控件编号与窗口绑定。刷新后，同一 UIA 运行时标识保留原编号。控件被重建、窗口关闭或应用重启后应重新读取。截图最长边为 1568 像素，坐标按返回图片计算。读过同一应用的多个窗口时，坐标操作要带那张图的 `snapshot`。窗口改变大小或全窗重新读取后，应使用新的图和编号。
+控件编号与窗口绑定。刷新后，同一 UIA 运行时标识保留原编号。控件被重建、窗口关闭或应用重启后应重新读取。截图按 28×28 像素格计算预算，最长边和总格数各限 1568。按返回图片计算坐标。读过同一应用的多个窗口时，坐标操作要带那张图的 `snapshot`。窗口尺寸改变后，应使用新图和编号。
+
+动作后的首次读取会探测窗口消息队列并报告等待时间。应用无响应时，约 15 秒内返回超时错误。此应用的窗口编号和快照会失效，待应用恢复后可以重新读取。
 
 ## 后台输入和前台
 

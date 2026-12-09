@@ -38,6 +38,18 @@ try {
     } finally {
         $gate.Dispose()
     }
+    foreach ($old in Get-ChildItem -LiteralPath $cache -Filter 'computer-use-*.dll' -File -ErrorAction SilentlyContinue) {
+        if ($old.FullName -eq $dll -or $old.Name -notmatch '^computer-use-[a-f0-9]{64}\.dll$') { continue }
+        $oldGate = $null
+        try {
+            $oldGate = [IO.File]::Open($old.FullName+'.lock',[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
+            [IO.File]::Delete($old.FullName)
+        } catch [IO.IOException] {
+        } catch [UnauthorizedAccessException] {
+        } finally {
+            if ($oldGate) { $oldGate.Dispose() }
+        }
+    }
     [ComputerUse.Server]::Run($PSScriptRoot)
 } catch {
     [Console]::Error.WriteLine($_.Exception.ToString())

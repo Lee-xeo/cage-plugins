@@ -1,9 +1,11 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -65,13 +67,15 @@ namespace ComputerUse {
             content.Add(new Map { {"type","text"}, {"text", reserved.Replace(message,"[redacted]")} });
             return this;
         }
-        internal void Picture(byte[] png) {
-            content.Add(new Map { {"type","image"}, {"mimeType","image/png"}, {"data",Convert.ToBase64String(png)} });
+        internal void Picture(byte[] jpeg) {
+            content.Add(new Map { {"type","image"}, {"mimeType","image/jpeg"}, {"data",Convert.ToBase64String(jpeg)} });
         }
         internal static Result Failed(string message) { return new Result { isError = true }.Say(message); }
     }
 
     public static class Server {
+        [DllImport("kernel32")] static extern IntPtr GetCurrentProcess();
+        [DllImport("kernel32")] static extern bool TerminateProcess(IntPtr process,uint code);
         internal static string Root;
         static object definitions, version;
         static HashSet<string> names;
@@ -80,13 +84,23 @@ namespace ComputerUse {
             return new JavaScriptSerializer { MaxJsonLength = 32 * 1024 * 1024, RecursionLimit = 100 };
         }
         static void Respond(object id, object value, bool error = false) {
-            string line = Json().Serialize(new Map { {"jsonrpc","2.0"}, {"id",id}, {error ? "error" : "result",value} });
+            string line;
+            try {line = Json().Serialize(new Map { {"jsonrpc","2.0"}, {"id",id}, {error ? "error" : "result",value} });}
+            catch(Exception e) {
+                Console.Error.WriteLine(e);
+                line=Json().Serialize(new {jsonrpc="2.0",id=id,error=new {code=-32603,message="The response could not be serialized."}});
+            }
             lock (writer) { Console.Out.WriteLine(line); Console.Out.Flush(); }
         }
         internal static Result Call(string name, Map a) {
+            // Batch steps have independent deadlines. Deliberate waits keep their
+            // existing limits and do not consume a later step's budget.
+            return name=="app_batch" ? Execute(name,a) : CallDeadline.Run(() => Execute(name,a));
+        }
+        static Result Execute(string name, Map a) {
             try {
                 if (name == null || !names.Contains(name)) throw new Refused("Unknown tool.");
-                return Controller.Run(name, a);
+                using (new Access.Snapshot()) return Controller.Run(name, a);
             } catch (Refused e) { return Result.Failed(e.Message); }
             catch (System.Windows.Automation.ElementNotAvailableException) { return Result.Failed("The element has gone. Read the window again."); }
             catch (Exception e) {
@@ -103,17 +117,31 @@ namespace ComputerUse {
             definitions = Json().Deserialize<Map>(File.ReadAllText(Path.Combine(Root, "tools.json")))["tools"];
             version = Json().Deserialize<Map>(File.ReadAllText(Path.Combine(Root, "plugin.json")))["version"];
             names = new HashSet<string>(((IEnumerable)definitions).Cast<Map>().Select(t => (string)t["name"]));
+            Catalog.Warm();
             DesktopEvents.Start();
-            try {using (CountdownEvent pending = new CountdownEvent(1)) {
+            var pending = new CountdownEvent(1);
+            var shutdown = new Stopwatch();
+            try {
                 string line;
                 while ((line = Console.ReadLine()) != null) {
                     Map request;
-                    try { request = Json().Deserialize<Map>(line); }
+                    try { request = Json().DeserializeObject(line) as Map; }
                     catch (Exception) { Respond(null, new { code = -32700, message = "Invalid JSON." }, true); continue; }
-                    if (request == null || !request.ContainsKey("id")) continue;
-                    object id = request["id"];
-                    Map p = request.Get("params") as Map ?? new Map();
-                    switch (request.Get("method") as string) {
+                    object id=request==null ? null : request.Get("id");
+                    bool validId=id==null || id is string || id is int || id is long || id is decimal || id is double;
+                    string method=request==null ? null : request.Get("method") as string;
+                    if(request==null || method==null || !validId || !Object.Equals(request.Get("jsonrpc"),"2.0")) {
+                        Respond(validId ? id : null,new {code=-32600,message="Invalid request."},true);
+                        continue;
+                    }
+                    if(!request.ContainsKey("id"))continue;
+                    Map p=request.Get("params") as Map;
+                    if(request.ContainsKey("params") && p==null) {
+                        Respond(id,new {code=-32602,message="Parameters must be an object."},true);
+                        continue;
+                    }
+                    p=p??new Map();
+                    switch (method) {
                     case "initialize":
                         Respond(id, new { protocolVersion = p.Get("protocolVersion") ?? "2025-06-18",
                             capabilities = new { tools = new Map() }, serverInfo = new { name = "computer-use", version = version } }); break;
@@ -128,15 +156,26 @@ namespace ComputerUse {
                                 Map args = p.Get("arguments") as Map;
                                 Respond(id, args == null && p.Get("arguments") != null ? Result.Failed("Arguments must be an object.") :
                                     Call(p.Get("name") as string, args ?? new Map()));
-                            } finally { StopControl.Ticket=null;pending.Signal(); }
+                            } catch (Exception e) {
+                                Console.Error.WriteLine(e);
+                                try {Respond(id,new {code=-32603,message="The request could not be completed."},true);}
+                                catch(IOException) { }
+                            }
+                            finally { StopControl.Ticket=null;pending.Signal(); }
                         });
                         break;
                     default: Respond(id, new { code = -32601, message = "Method not found." }, true); break;
                     }
                 }
+            } finally {
+                shutdown.Start();
                 pending.Signal();
-                pending.Wait();
-            }} finally {DesktopEvents.Stop();}
+                bool drained=pending.Wait(2000);
+                DesktopEvents.Stop((int)Math.Max(0,2000-shutdown.ElapsedMilliseconds));
+                // The PowerShell process is dedicated to this stdio server. If a
+                // provider never returned, CLR/COM shutdown can also wait on it.
+                if(!drained)TerminateProcess(GetCurrentProcess(),0);
+            }
         }
     }
 }

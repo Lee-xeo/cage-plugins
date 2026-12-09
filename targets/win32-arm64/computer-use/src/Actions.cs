@@ -20,18 +20,23 @@ namespace ComputerUse {
         internal static void InWindow(App app,View v,A e) {
             if(!app.Owns(v.Window)) throw new Refused("The target window is no longer available.");
             int provider=e.Current.ProcessId;
-            if(provider!=app.Pid && provider!=Native.Pid(v.Window) && new Protection().ProcessProtected(provider))
+            if(provider!=app.Pid && provider!=Native.Pid(v.Window) && Access.Guard.ProcessProtected(provider))
                 throw new Refused("The control is protected.");
+            int window=e.Current.NativeWindowHandle;
+            if(window!=0 && Native.GetAncestor(new IntPtr(window),2)==v.Window) {
+                StopControl.Check();
+                return;
+            }
             A root=A.FromHandle(v.Window);
             var walker=TreeWalker.RawViewWalker;
             for(int depth=0;e!=null && depth<80;depth++,e=walker.GetParent(e))
-                if(Automation.Compare(e,root)) return;
+                if(Automation.Compare(e,root)) {StopControl.Check();return;}
             throw new Refused("The element no longer belongs to the selected window.");
         }
         internal static UiNode Target(View v,Map a,bool allowFocus=false) {
             if(a.ContainsKey("element")) return v.Node(a.Int("element",0,1,Int32.MaxValue));
             if(allowFocus) {
-                var focus=v.Order.FirstOrDefault(n=>n.Element.Current.HasKeyboardFocus);
+                var focus=v.Focused();
                 if(focus!=null) return focus;
             }
             throw new Refused("Specify an element from app_state.");
@@ -39,7 +44,7 @@ namespace ComputerUse {
         internal static System.Windows.Point ScreenPoint(View v,Map a,string prefix) {
             var r=Native.Frame(v.Window);
             if(r.Size!=v.Frame.Size) throw new Refused("The window has changed size. Read it again.");
-            var size=Native.PictureSize(r);
+            var size=v.ImageSize;
             string x=prefix+"x",y=prefix+"y";
             if(!a.ContainsKey(x)||!a.ContainsKey(y)) throw new Refused("Specify both picture coordinates.");
             return new System.Windows.Point(r.Left+a.Number(x,0,0,size.Width-1)*r.Width/size.Width,

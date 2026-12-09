@@ -53,7 +53,7 @@ namespace ComputerUse {
         bool finished;
         ConsentAnswer answer;
 
-        ConsentDialog(string app, string identity, ApplicationContext context)
+        ConsentDialog(string app, string identity, IntPtr target, ApplicationContext context)
             : base("Computer Use", Protection.ConsentMark, 1, false) {
             loop = context;
             bool zh = DesktopEvents.Chinese;
@@ -83,7 +83,7 @@ namespace ComputerUse {
                 buttons[i] = new RectangleF(right, buttonTop, width, 28);
                 right -= 8;
             }
-            var area = Screen.PrimaryScreen.WorkingArea;
+            var area = Native.WorkingArea(target);
             dpi = ScaleAt(new Point(area.Left + area.Width/2, area.Top + area.Height/2));
             origin = new Point(area.Left + (int)((area.Width - extent.Width*dpi)/2), area.Top + (int)(64*dpi));
             mouseProc = MouseEvent;
@@ -218,13 +218,13 @@ namespace ComputerUse {
             base.Dispose();
         }
 
-        internal static ConsentAnswer Ask(string name, string id) {
+        internal static ConsentAnswer Ask(string name, string id, IntPtr target) {
             ConsentAnswer result = ConsentAnswer.None;
             var thread = new Thread(delegate() {
                 try {
                     Native.Dpi();
                     using (var loop = new ApplicationContext())
-                    using (var dialog = new ConsentDialog(name, id, loop)) {
+                    using (var dialog = new ConsentDialog(name, id, target, loop)) {
                         if (dialog.Open()) Application.Run(loop);
                         result = dialog.answer;
                     }

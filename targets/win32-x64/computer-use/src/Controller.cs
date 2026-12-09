@@ -8,9 +8,41 @@ using Map = System.Collections.Generic.Dictionary<string,object>;
 namespace ComputerUse {
     internal static partial class Controller {
         static readonly ConcurrentDictionary<string,Session> sessions=new ConcurrentDictionary<string,Session>();
-        internal static Session SessionFor(App app){return sessions.GetOrAdd(app.Key,key=>new Session());}
+        static void PruneSessions() {
+            foreach(var pair in sessions) {
+                var session=pair.Value;
+                if(session.Pid==0)continue;
+                var current=Native.Identify(session.Pid);
+                if(current!=null && current.Key==pair.Key)continue;
+                ((ICollection<KeyValuePair<string,Session>>)sessions).Remove(pair);
+            }
+        }
+        internal sealed class SessionLease : IDisposable {
+            internal readonly Session Value;
+            internal SessionLease(App app) {
+                string key=app.Pid==0 ? app.GrantKey : app.Key;
+                for(;;) {
+                    StopControl.Check();
+                    var candidate=sessions.GetOrAdd(key,k=>new Session(app.Pid));
+                    if(!Monitor.TryEnter(candidate,50)) continue;
+                    try {
+                        Session latest;
+                        if(sessions.TryGetValue(key,out latest) && latest==candidate) {
+                            CallDeadline.RetireOnTimeout(() => sessions.TryUpdate(key,new Session(app.Pid),candidate));
+                            Value=candidate;
+                            return;
+                        }
+                    } finally {if(Value==null)Monitor.Exit(candidate);}
+                }
+            }
+            public void Dispose() {
+                try {CallDeadline.RetireOnTimeout(null);}
+                finally {Monitor.Exit(Value);}
+            }
+        }
         internal static Result Run(string name,Map args) {
             Native.Dpi();
+            PruneSessions();
             if(name=="list_apps")return List(args);
             StopControl.Check();
             string cursor=Activity.CursorName(args,null);
@@ -22,15 +54,23 @@ namespace ComputerUse {
             string wanted=args.Str("app");
             if(Protection.Named(wanted,wanted))throw new Refused("This application is protected.");
             var apps=Native.Running(false);
-            var guard=new Protection();
+            var guard=Access.Guard;
             var app=App.Find(apps.Where(candidate=>!guard.AppProtected(candidate)).ToList(),wanted);
             if(app==null) throw new Refused("The application has no visible window.");
-            var session=SessionFor(app);
-            lock(session) {
-                StopControl.Check();Access.Admit(app);StopControl.Check();
+            using(var lease=new SessionLease(app)) {
+                var session=lease.Value;
+                StopControl.Check();
+                IntPtr target;
+                if(name=="app_state")target=args.ContainsKey("inside") ? session.Pick(app,args,false).Window : Session.Choose(app,args);
+                else {
+                    var hinted=session.Hint(args);
+                    target=hinted!=null && app.Owns(hinted.Window) ? hinted.Window : app.Windows[0];
+                }
+                Access.Admit(app,target);StopControl.Check();
                 if(name=="app_state") {
-                    var h=args.ContainsKey("inside") ? session.Pick(app,args,false).Window : Session.Choose(app,args);
+                    var h=target;
                     Access.Verify(app,name,args,h,null);
+                    StopControl.Check();
                     var frame=Native.Frame(h);
                     using(new Activity(cursor,app.DisplayName,name,new System.Drawing.Point(frame.Left+18,frame.Top+30),h))return session.State(app,args);
                 }
@@ -59,7 +99,7 @@ namespace ComputerUse {
                     case "app_drag":message=input.Pointer(args,true);break;
                     case "app_key":message=input.Keys(args);break;
                     case "app_type":
-                        if(n==null)n=v.Order.FirstOrDefault(row=>row.Element.Current.HasKeyboardFocus);
+                        if(n==null)n=v.Focused();
                         if(n!=null)Actions.InWindow(app,v,n.Element);
                         string words=Actions.Text(args);
                         if(n!=null && !args.Flag("foreground") && Actions.TypeValue(n.Element,words,v.SelectedTextElement==n.Number))
@@ -67,7 +107,7 @@ namespace ComputerUse {
                         else message=input.Type(n,words);
                         break;
                     case "app_paste":
-                        if(n==null)n=v.Order.FirstOrDefault(row=>row.Element.Current.HasKeyboardFocus);
+                        if(n==null)n=v.Focused();
                         if(n!=null)Actions.InWindow(app,v,n.Element);
                         message=Board.Paste(input,n,args,n!=null && v.SelectedTextElement==n.Number);break;
                     case "app_set_value":
@@ -120,8 +160,8 @@ namespace ComputerUse {
         static Result List(Map a) {
             string query=a.Str("query","");
             var rows=new List<string>();
-            var guard=new Protection();
-            var rules=Rules.Read();var grants=Grants.Read();
+            var guard=Access.Guard;
+            var rules=Access.Policy;var grants=Access.Permissions;
             var apps=Native.Running(a.Flag("all")).Where(candidate=>!guard.AppProtected(candidate)).ToList();
             foreach(var app in apps) {
                 if(!Tools.Has(app.DisplayName+" "+app.Exe+" "+app.Id+" "+app.Pid,query)) continue;

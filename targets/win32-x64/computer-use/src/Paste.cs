@@ -75,26 +75,87 @@ namespace ComputerUse {
     internal static partial class Board {
         [DllImport("user32")] static extern uint EnumClipboardFormats(uint format);
         [DllImport("user32",CharSet=CharSet.Unicode)] static extern uint RegisterClipboardFormat(string name);
+        [DllImport("user32")] static extern IntPtr GetClipboardOwner();
+        [DllImport("user32",EntryPoint="SendMessageTimeoutW")] static extern IntPtr CheckOwner(IntPtr h,uint msg,IntPtr w,IntPtr l,uint flags,uint timeout,out UIntPtr result);
         [DllImport("kernel32")] static extern uint GlobalFlags(IntPtr h);
-        static List<KeyValuePair<uint,byte[]>> SaveFormats() {
+        [DllImport("gdi32",CharSet=CharSet.Unicode)] static extern IntPtr CopyEnhMetaFile(IntPtr source,string path);
+        [DllImport("gdi32")] static extern bool DeleteEnhMetaFile(IntPtr handle);
+        [DllImport("gdi32")] static extern uint GetEnhMetaFileBits(IntPtr handle,uint size,byte[] bits);
+        [DllImport("gdi32")] static extern IntPtr SetEnhMetaFileBits(uint size,byte[] bits);
+        const int ClipboardLimit=32*1024*1024;
+        const uint Bitmap=2, Metafile=3, Dib=8, Palette=9, Enhanced=14, DibV5=17;
+        internal enum PasteRestore { Restored, Partial, Replaced }
+
+        static byte[] CopyFormat(uint fmt,IntPtr block,long remaining) {
+            if(block==IntPtr.Zero)return null;
+            if(fmt==Enhanced) {
+                var copy=CopyEnhMetaFile(block,null);
+                if(copy==IntPtr.Zero)return null;
+                try {
+                    uint length=GetEnhMetaFileBits(copy,0,null);
+                    if(length==0 || length>remaining)return null;
+                    var bits=new byte[length];
+                    return GetEnhMetaFileBits(copy,length,bits)==length ? bits : null;
+                } finally {DeleteEnhMetaFile(copy);}
+            }
+            if(GlobalFlags(block)==0x8000)return null;
+            ulong size=GlobalSize(block).ToUInt64();
+            if(size>(ulong)remaining)return null;
+            IntPtr p=GlobalLock(block);
+            if(p==IntPtr.Zero)return null;
+            var bytes=new byte[(int)size];
+            try {Marshal.Copy(p,bytes,0,bytes.Length);}
+            finally {GlobalUnlock(block);}
+            return bytes;
+        }
+        static List<KeyValuePair<uint,byte[]>> SaveFormats(out bool complete) {
             var saved=new List<KeyValuePair<uint,byte[]>>();long total=0;
-            for(uint fmt=EnumClipboardFormats(0);fmt!=0;fmt=EnumClipboardFormats(fmt)) {
-                // These formats use GDI or owner-managed handles, not movable global memory.
-                if(fmt==2||fmt==3||fmt==9||fmt==14||(fmt>=0x80 && fmt<0x400))
-                    throw new Refused("The current clipboard contains an object that cannot be safely restored.");
-                IntPtr block=GetClipboardData(fmt);
-                if(block==IntPtr.Zero || GlobalFlags(block)==0x8000)throw new Refused("The current clipboard cannot be saved safely.");
-                ulong size=GlobalSize(block).ToUInt64();
-                if(size>32*1024*1024 || (total+=(long)size)>32*1024*1024)throw new Refused("The clipboard is too large to save safely.");
-                byte[] data=new byte[(int)size];IntPtr p=GlobalLock(block);
-                if(p==IntPtr.Zero)throw new Refused("The current clipboard could not be copied.");
-                try{Marshal.Copy(p,data,0,data.Length);}finally{GlobalUnlock(block);}
+            var formats=new List<uint>();
+            for(uint fmt=EnumClipboardFormats(0);fmt!=0;fmt=EnumClipboardFormats(fmt))formats.Add(fmt);
+            uint bitmapFormat=formats.FirstOrDefault(f=>f==Dib || f==DibV5);
+            int unicode=formats.IndexOf(UnicodeText);
+            int enhanced=formats.IndexOf(Enhanced);
+            var owner=GetClipboardOwner();
+            var budget=System.Diagnostics.Stopwatch.StartNew();
+            complete=true;
+            for(int i=0;i<formats.Count;i++) {
+                uint fmt=formats[i];
+                if(bitmapFormat!=0 && (fmt==Bitmap || fmt==Palette || ((fmt==Dib || fmt==DibV5) && fmt!=bitmapFormat))) continue;
+                if(unicode>=0 && i>unicode && (fmt==1 || fmt==7 || fmt==16)) continue;
+                if(enhanced>=0 && i>enhanced && fmt==Metafile)continue;
+                if(fmt==Bitmap || fmt==Metafile || fmt==Palette || (fmt>=0x80 && fmt<0x400)) {complete=false;continue;}
+                StopControl.Check();
+                long remaining=1000-budget.ElapsedMilliseconds;
+                UIntPtr result;
+                if(remaining<=0 || (owner!=IntPtr.Zero && Native.Pid(owner)!=System.Diagnostics.Process.GetCurrentProcess().Id &&
+                    CheckOwner(owner,0,IntPtr.Zero,IntPtr.Zero,3,(uint)remaining,out result)==IntPtr.Zero)) {
+                    complete=false;
+                    break;
+                }
+                var data=CopyFormat(fmt,GetClipboardData(fmt),ClipboardLimit-total);
+                if(data==null || budget.ElapsedMilliseconds>1000) {complete=false;continue;}
+                total+=data.Length;
                 saved.Add(new KeyValuePair<uint,byte[]>(fmt,data));
             }
             return saved;
         }
-        static void RestoreFormats(List<KeyValuePair<uint,byte[]>> saved) {
-            Clear();foreach(var item in saved)Put(item.Key,item.Value);
+        static bool RestoreFormats(List<KeyValuePair<uint,byte[]>> saved) {
+            Clear();
+            bool complete=true;
+            foreach(var item in saved) {
+                if(item.Key==Enhanced) {
+                    IntPtr handle=SetEnhMetaFileBits((uint)item.Value.Length,item.Value);
+                    if(handle==IntPtr.Zero)complete=false;
+                    else if(SetClipboardData(item.Key,handle)==IntPtr.Zero) {
+                        DeleteEnhMetaFile(handle);
+                        complete=false;
+                    }
+                } else {
+                    try {Put(item.Key,item.Value);}
+                    catch(Refused) {complete=false;}
+                }
+            }
+            return complete;
         }
         static string FieldText(UiNode n) {
             if(n==null || n.Element.Current.IsPassword)return null;
@@ -111,23 +172,25 @@ namespace ComputerUse {
             try {for(int i=0;i<expected.Length;i++)if(Marshal.ReadByte(p,i)!=expected[i])return false;return true;}
             finally{GlobalUnlock(block);}
         }
-        internal static bool WithClipboard(PasteText text,Action deliver) {
+        internal static PasteRestore WithClipboard(PasteText text,Action deliver) {
             lock(Gate) {
                 StopControl.Check();
                 List<KeyValuePair<uint,byte[]>> saved;
+                bool complete;
                 uint? mine = null;
                 uint marker=RegisterClipboardFormat("Computer Use Paste Transaction");
                 if(marker==0)throw new Refused("The clipboard cannot track this paste.");
                 byte[] token=Guid.NewGuid().ToByteArray();
                 using(new Open()) {
-                    saved=SaveFormats();uint html=text.Html==null?0:RegisterClipboardFormat("HTML Format");
+                    saved=SaveFormats(out complete);uint html=text.Html==null?0:RegisterClipboardFormat("HTML Format");
                     if(text.Html!=null && html==0)throw new Refused("HTML clipboard format is unavailable.");
+                    StopControl.Check();
                     try {Clear();Put(UnicodeText,Encoding.Unicode.GetBytes(text.Plain+"\0"));if(html!=0)Put(html,text.CfHtml());Put(marker,token);}
                     catch{RestoreFormats(saved);throw;}
                 }
                 // Closing the publishing clipboard can synthesize other formats and increment
                 // the sequence. Reopen and verify ownership before capturing the final number.
-                bool restored=false;
+                PasteRestore restored=PasteRestore.Replaced;
                 try {
                     using(new Open()) {
                         if(!OwnPaste(marker,token))throw new Refused("The clipboard changed before pasting.");
@@ -139,7 +202,7 @@ namespace ComputerUse {
                     if(!mine.HasValue || mine.Value==GetClipboardSequenceNumber()) {
                         using(new Open()) {
                             if((!mine.HasValue || mine.Value==GetClipboardSequenceNumber()) && OwnPaste(marker,token)) {
-                                RestoreFormats(saved);restored=true;
+                                restored=RestoreFormats(saved) && complete ? PasteRestore.Restored : PasteRestore.Partial;
                             }
                         }
                     }
@@ -151,7 +214,8 @@ namespace ComputerUse {
             if(n!=null && n.Element.Current.IsPassword)throw new Refused("Pasting into password fields is unavailable.");
             var text=new PasteText(Actions.Text(args,false,32000),args.Str("format","text"));
             string before=FieldText(n);
-            bool started=false,changed=false,restored;
+            bool started=false,changed=false;
+            PasteRestore restored;
             try {
                 restored=WithClipboard(text,delegate {
                     started=true;bool asynchronous=input.Paste(n);
@@ -167,7 +231,8 @@ namespace ComputerUse {
             }
             return (changed?"The target field changed after pasting.":"Sent the paste request. Check app_state for the result.")+
                 (text.Html==null?" Supplied Unicode text.":" Supplied HTML and Unicode text.")+
-                (restored?" Restored the clipboard.":" Preserved newly copied clipboard contents.");
+                (restored==PasteRestore.Restored?" Restored the clipboard.":
+                 restored==PasteRestore.Partial?" Some previous clipboard contents were not restored.":" Preserved newly copied clipboard contents.");
         }
     }
 }

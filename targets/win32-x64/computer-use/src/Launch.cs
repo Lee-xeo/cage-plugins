@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Collections.Concurrent;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
@@ -9,7 +8,6 @@ using Map=System.Collections.Generic.Dictionary<string,object>;
 
 namespace ComputerUse {
     internal static class Launch {
-        static readonly ConcurrentDictionary<string,object> launchLocks=new ConcurrentDictionary<string,object>(StringComparer.OrdinalIgnoreCase);
         [DllImport("user32")] static extern bool SetForegroundWindow(IntPtr h);
         [ComImport,Guid("43826d1e-e718-42ee-bc55-a1e261c37bfe"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
         interface IShellItem {}
@@ -49,7 +47,7 @@ namespace ComputerUse {
             if(url!=null && (url.Length>4000 || url.Any(c=>Char.IsWhiteSpace(c) || c=='"' || c=='\\') || !Uri.TryCreate(url,UriKind.Absolute,out uri) ||
                 (uri.Scheme!="http" && uri.Scheme!="https") || String.IsNullOrEmpty(uri.Host)))throw new Refused("Supply an absolute HTTP or HTTPS address.");
             bool front=args.Flag("foreground");
-            var protection=new Protection();
+            var protection=Access.Guard;
             var running=App.Find(Native.Running(false).Where(a=>!protection.AppProtected(a)).ToList(),wanted);
             Installed item=null;App app=running;
             if(app==null) {
@@ -57,17 +55,17 @@ namespace ComputerUse {
                 if(Protection.InstalledProtected(item))throw new Refused("This application is protected.");
                 app=item.Identity();
             }
-            object gate=running==null?launchLocks.GetOrAdd(app.GrantKey,k=>new object()):Controller.SessionFor(app);
-            lock(gate) {
+            using(new Controller.SessionLease(app)) {
                 StopControl.Check();
-                Access.Admit(app);StopControl.Check();
-                using(new Activity(Activity.CursorName(args,null),app.DisplayName,"open_app",System.Windows.Forms.Cursor.Position)) {
+                IntPtr hwnd=running==null ? IntPtr.Zero : app.Windows[0];
+                Access.Admit(app,hwnd);StopControl.Check();
+                using(new Activity(Activity.CursorName(args,null),app.DisplayName,"open_app",System.Windows.Forms.Cursor.Position,hwnd)) {
                 if(running!=null && url==null) {
                     if(front && Native.GetForegroundWindow()!=app.Windows[0] && !SetForegroundWindow(app.Windows[0]))
                         throw new Refused("Windows did not permit foreground activation. Select the window on the desktop.");
                     return new Result().Say("The application is already running.");
                 }
-                if(url!=null && Rules.Read().Access(app)!="full")throw new Refused("This application is not permitted to open addresses.");
+                if(url!=null && Access.Policy.Access(app)!="full")throw new Refused("This application is not permitted to open addresses.");
                 var guard=new ForegroundGuard(app,IntPtr.Zero,!front);
                 if(url!=null && Packaged(app.Id)) Protocol(app.Id,url);
                 else {

@@ -181,6 +181,24 @@ namespace ComputerUse {
     }
 
     internal static class Access {
+        internal sealed class Snapshot : IDisposable {
+            readonly Snapshot previous;
+            internal Protection Guard;
+            internal Rules Rules;
+            internal Grants Grants;
+            internal Snapshot() {previous=current;current=this;}
+            public void Dispose() {current=previous;}
+        }
+        [ThreadStatic] static Snapshot current;
+        internal static Protection Guard {
+            get {return current==null ? new Protection() : current.Guard ?? (current.Guard=new Protection());}
+        }
+        internal static Rules Policy {
+            get {return current==null ? Rules.Read() : current.Rules ?? (current.Rules=Rules.Read());}
+        }
+        internal static Grants Permissions {
+            get {return current==null ? Grants.Read() : current.Grants ?? (current.Grants=Grants.Read());}
+        }
         static readonly object promptGate=new object(), hoursGate=new object();
         static readonly Dictionary<string,long> hours=new Dictionary<string,long>(StringComparer.OrdinalIgnoreCase);
         internal static string ConsentState(string key,Grants d) {
@@ -201,28 +219,34 @@ namespace ComputerUse {
             string state=ConsentState(app.GrantKey,grants);
             return state=="granted" ? mode : state;
         }
-        internal static void Admit(App app) {
-            if(new Protection().AppProtected(app) || Rules.Read().Access(app)=="blocked") throw new Refused("This application is protected.");
+        internal static void Admit(App app,IntPtr target) {
+            if(Guard.AppProtected(app) || Policy.Access(app)=="blocked") throw new Refused("This application is protected.");
             string key=app.GrantKey;
-            string state=ConsentState(key,Grants.Read());
+            var grants=Permissions;
+            string state=ConsentState(key,grants);
             if(state=="ask_first")lock(promptGate) {
-                state=ConsentState(key,Grants.Read());
+                StopControl.Check();
+                state=ConsentState(key,grants);
                 if(state=="ask_first") {
-                    var answer=ConsentDialog.Ask(app.DisplayName,app.Id.Length>0 ? app.Id : app.Path);
+                    var answer=CallDeadline.AwaitUser(() => ConsentDialog.Ask(app.DisplayName,app.Id.Length>0 ? app.Id : app.Path,target));
                     StopControl.Check();
                     if(answer==ConsentAnswer.None)throw new Refused("No physical approval was received. Ask the user before continuing.");
                     if(answer==ConsentAnswer.Hour)lock(hoursGate)hours[key]=Stopwatch.GetTimestamp()+3600L*Stopwatch.Frequency;
-                    else Grants.Record(key,answer==ConsentAnswer.Always);
-                    state=ConsentState(key,Grants.Read());
+                    else {
+                        bool allow=answer==ConsentAnswer.Always;
+                        Grants.Record(key,allow);
+                        (allow ? grants.Always : grants.Never).Add(key);
+                    }
+                    state=ConsentState(key,grants);
                 }
             }
             if(state!="granted")throw new Refused("The user denied permission for this application.");
         }
         internal static void Verify(App app,string name,Map a,IntPtr hwnd,View view) {
-            var protection=new Protection();
+            var protection=Guard;
             if(!app.Owns(hwnd) || protection.AppProtected(app))throw new Refused("The selected window is unavailable or protected.");
-            var rules=Rules.Read();
-            string mode=Status(app,rules,Grants.Read());
+            var rules=Policy;
+            string mode=Status(app,rules,Permissions);
             if(mode=="blocked" || mode=="refused_by_user" || mode=="ask_first")throw new Refused("This application is not authorized.");
             if(name=="app_state" || (name=="app_action" && a.Get("action")==null) ||
                 (name=="app_menu" && a.Items("path").Length==0))return;

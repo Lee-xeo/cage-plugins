@@ -13,6 +13,7 @@ namespace ComputerUse {
         static readonly Queue<KeyValuePair<long,IntPtr>> changes=new Queue<KeyValuePair<long,IntPtr>>();
         static readonly EventProc notification=OnForeground;
         static readonly EventProc indicatorNotification=OnIndicatorWindowEvent;
+        static IntPtr[] positionHooks;
         static readonly ManualResetEvent ready=new ManualResetEvent(false),closed=new ManualResetEvent(false);
         static long serial;
         static Control dispatcher;
@@ -25,16 +26,11 @@ namespace ComputerUse {
                         var handle=window.Handle;
                         dispatcher=window;context=loop;
                         IntPtr hook=SetWinEventHook(3,3,IntPtr.Zero,notification,0,0,0);
-                        var tracking=new[] {
-                            SetWinEventHook(0x8001,0x8004,IntPtr.Zero,indicatorNotification,0,0,2),
-                            SetWinEventHook(0x800B,0x800B,IntPtr.Zero,indicatorNotification,0,0,2),
-                            SetWinEventHook(0x8017,0x8018,IntPtr.Zero,indicatorNotification,0,0,2)
-                        };
                         try { StartIndicators();ready.Set();Application.Run(loop); }
                         finally {
                             StopIndicators();
                             if(hook!=IntPtr.Zero)UnhookWinEvent(hook);
-                            foreach(var tracker in tracking)if(tracker!=IntPtr.Zero)UnhookWinEvent(tracker);
+                            TrackIndicatorWindows(false);
                         }
                     }
                 } catch(Exception ex) {Console.Error.WriteLine(ex.Message);}
@@ -45,11 +41,23 @@ namespace ComputerUse {
         }
         static partial void StartIndicators();
         static partial void StopIndicators();
+        static void TrackIndicatorWindows(bool visible) {
+            if(visible && positionHooks==null) {
+                positionHooks=new[] {
+                    SetWinEventHook(0x8001,0x8004,IntPtr.Zero,indicatorNotification,0,0,2),
+                    SetWinEventHook(0x800B,0x800B,IntPtr.Zero,indicatorNotification,0,0,2),
+                    SetWinEventHook(0x8017,0x8018,IntPtr.Zero,indicatorNotification,0,0,2)
+                };
+            } else if(!visible && positionHooks!=null) {
+                foreach(var hook in positionHooks)if(hook!=IntPtr.Zero)UnhookWinEvent(hook);
+                positionHooks=null;
+            }
+        }
         internal static void Post(Action work) {
             try {var d=dispatcher;if(d!=null && d.IsHandleCreated)d.BeginInvoke(work);}
             catch(InvalidOperationException) { }
         }
-        internal static void Stop() {Post(delegate {if(context!=null)context.ExitThread();});closed.WaitOne(2000);}
+        internal static void Stop(int milliseconds = 2000) {Post(delegate {if(context!=null)context.ExitThread();});closed.WaitOne(milliseconds);}
         static void OnForeground(IntPtr hook,uint kind,IntPtr hwnd,int obj,int child,uint thread,uint time) {
             if(hwnd==IntPtr.Zero)return;
             lock(gate) {

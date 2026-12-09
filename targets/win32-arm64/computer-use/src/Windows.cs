@@ -17,6 +17,7 @@ namespace ComputerUse {
         [DllImport("user32")] internal static extern IntPtr GetForegroundWindow();
         [DllImport("user32")] internal static extern IntPtr GetAncestor(IntPtr h,uint kind);
         [DllImport("user32")] internal static extern IntPtr GetWindow(IntPtr h,uint kind);
+        [DllImport("user32",EntryPoint="GetWindowLongW")] static extern uint WindowStyle(IntPtr h,int index);
         [DllImport("user32")] internal static extern bool IsWindow(IntPtr h);
         [DllImport("user32")] internal static extern bool IsIconic(IntPtr h);
         [DllImport("user32")] internal static extern bool IsWindowVisible(IntPtr h);
@@ -35,6 +36,24 @@ namespace ComputerUse {
         [StructLayout(LayoutKind.Sequential)] internal struct Rect { internal int L,T,R,B; }
         [DllImport("user32")] static extern bool GetWindowRect(IntPtr hwnd, out Rect r);
         [DllImport("user32")] static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint flags);
+        [DllImport("user32",EntryPoint="SendMessageTimeoutW")] static extern IntPtr SendWindowProbe(IntPtr hwnd,uint msg,IntPtr w,IntPtr l,uint flags,uint timeout,out UIntPtr result);
+        [StructLayout(LayoutKind.Sequential)] struct CursorInfo {internal int Size,Flags;internal IntPtr Cursor;internal Point Position;}
+        [DllImport("user32")] static extern bool GetCursorInfo(ref CursorInfo value);
+        [DllImport("user32")] static extern IntPtr WindowFromPoint(Point point);
+        [DllImport("user32",EntryPoint="LoadCursorW")] static extern IntPtr LoadSystemCursor(IntPtr module,IntPtr id);
+        static readonly Lazy<IntPtr> waitCursor=new Lazy<IntPtr>(()=>LoadSystemCursor(IntPtr.Zero,new IntPtr(32514)));
+        static readonly Lazy<IntPtr> startingCursor=new Lazy<IntPtr>(()=>LoadSystemCursor(IntPtr.Zero,new IntPtr(32650)));
+
+        internal static bool WindowReady(IntPtr hwnd,uint milliseconds) {
+            UIntPtr result;
+            return SendWindowProbe(hwnd,0,IntPtr.Zero,IntPtr.Zero,3,milliseconds,out result)!=IntPtr.Zero;
+        }
+        internal static bool BusyCursor(IntPtr hwnd) {
+            var info=new CursorInfo {Size=Marshal.SizeOf(typeof(CursorInfo))};
+            return GetCursorInfo(ref info) && (info.Flags&1)!=0 && info.Cursor!=IntPtr.Zero &&
+                (info.Cursor==waitCursor.Value || info.Cursor==startingCursor.Value) &&
+                GetAncestor(WindowFromPoint(info.Position),2)==hwnd;
+        }
 
         internal static void Dpi() {
             SetProcessDpiAwarenessContext(new IntPtr(-4));
@@ -44,6 +63,9 @@ namespace ComputerUse {
             Rect r;
             if (!GetWindowRect(h,out r)) throw new Refused("The window has closed.");
             return Rectangle.FromLTRB(r.L,r.T,r.R,r.B);
+        }
+        internal static Rectangle WorkingArea(IntPtr h) {
+            return (h==IntPtr.Zero ? System.Windows.Forms.Screen.PrimaryScreen : System.Windows.Forms.Screen.FromHandle(h)).WorkingArea;
         }
         internal static bool OverlayTarget(IntPtr h, int pid, out Point origin) {
             origin = Point.Empty;
@@ -103,17 +125,52 @@ namespace ComputerUse {
                 string cls=Class(h);
                 if (cls=="Progman" || cls=="WorkerW" || cls.StartsWith("Shell_TrayWnd") || cls=="Shell_SecondaryTrayWnd") continue;
                 int hidden;
-                if (!all && (!IsWindowVisible(h) || Title(h).Length==0 || (DwmGetWindowAttribute(h,14,out hidden,4)==0 && hidden!=0))) continue;
+                bool visible=IsWindowVisible(h) && !(DwmGetWindowAttribute(h,14,out hidden,4)==0 && hidden!=0);
+                if(!all && !visible)continue;
+                bool untitled=Title(h).Length==0;
+                bool popup=visible && untitled && (GetWindow(h,4)!=IntPtr.Zero || cls=="#32768" || cls=="ComboLBox" ||
+                    (WindowStyle(h,-16)&0x80000000)!=0 && (WindowStyle(h,-20)&0x80)!=0);
+                if(!all && untitled && !popup)continue;
                 var app=Owner(h,cache);
                 if (app==null) continue;
                 if (app.Windows.Count==0) apps.Add(app);
                 app.Windows.Add(h);
+                if(popup)app.Popups.Add(h);
+            }
+            foreach(var app in apps.Where(a=>a.Popups.Count>0)) {
+                var ordered=app.Windows.OrderBy(h=>app.Popups.Contains(h)).ToArray();
+                app.Windows.Clear();app.Windows.AddRange(ordered);
             }
             return apps;
         }
         internal static Size PictureSize(Rectangle r) {
-            double scale = Math.Max(1.0, Math.Max(r.Width,r.Height)/1568.0);
-            return new Size(Math.Max(1,(int)Math.Round(r.Width/scale)),Math.Max(1,(int)Math.Round(r.Height/scale)));
+            return PictureSize(Math.Max(1,r.Width),Math.Max(1,r.Height));
+        }
+        static bool FitsPicture(int width,int height) {
+            double columns=Math.Ceiling(width/28.0),rows=Math.Ceiling(height/28.0);
+            return columns*28<=1568 && rows*28<=1568 && columns*rows<=1568;
+        }
+        static Size PictureSize(int width,int height) {
+            if(FitsPicture(width,height))return new Size(width,height);
+            if(height>width) {
+                var turned=PictureSize(height,width);
+                return new Size(turned.Height,turned.Width);
+            }
+            double aspect=(double)width/height;
+            int lo=1,hi=width;
+            while(lo+1<hi) {
+                int mid=lo+(hi-lo)/2;
+                if(FitsPicture(mid,Math.Max((int)Math.Round(mid/aspect),1)))lo=mid;
+                else hi=mid;
+            }
+            return new Size(lo,Math.Max((int)Math.Round(lo/aspect),1));
+        }
+        static readonly ImageCodecInfo jpegEncoder=ImageCodecInfo.GetImageEncoders().First(e=>e.FormatID==ImageFormat.Jpeg.Guid);
+        static void EncodePicture(Bitmap bitmap,Stream output) {
+            using(var encoderParams=new EncoderParameters(1)) {
+                encoderParams.Param[0]=new EncoderParameter(System.Drawing.Imaging.Encoder.Quality,80L);
+                bitmap.Save(output,jpegEncoder,encoderParams);
+            }
         }
         internal static byte[] Capture(IntPtr h, Rectangle r) {
             if (IsIconic(h) || !IsWindowVisible(h)) throw new Refused("The window is minimized or hidden.");
@@ -126,13 +183,13 @@ namespace ComputerUse {
                 }
                 var size=PictureSize(r);
                 using (var output=new MemoryStream()) {
-                    if (size==original.Size) original.Save(output,ImageFormat.Png);
+                    if (size==original.Size) EncodePicture(original,output);
                     else using (var small=new Bitmap(size.Width,size.Height,PixelFormat.Format24bppRgb)) {
                         using (var g=Graphics.FromImage(small)) {
                             g.InterpolationMode=InterpolationMode.HighQualityBicubic;
                             g.DrawImage(original,new Rectangle(Point.Empty,size));
                         }
-                        small.Save(output,ImageFormat.Png);
+                        EncodePicture(small,output);
                     }
                     return output.ToArray();
                 }
@@ -146,6 +203,7 @@ namespace ComputerUse {
         internal string Path, Id;
         string displayName;
         internal readonly List<IntPtr> Windows = new List<IntPtr>();
+        internal readonly HashSet<IntPtr> Popups = new HashSet<IntPtr>();
         internal string Exe { get { return System.IO.Path.GetFileName(Path); } }
         internal string DisplayName { get { return displayName ?? (displayName = Catalog.DisplayName(this)); } }
         internal string Key { get { return Pid + "/" + Start; } }

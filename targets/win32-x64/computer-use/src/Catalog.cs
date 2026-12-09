@@ -1,10 +1,12 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Threading;
 
 namespace ComputerUse {
     internal sealed class Installed {
@@ -18,20 +20,28 @@ namespace ComputerUse {
     }
     internal static class Catalog {
         static readonly object gate = new object();
+        static readonly ConcurrentDictionary<string,string> names=new ConcurrentDictionary<string,string>(StringComparer.OrdinalIgnoreCase);
+        static readonly List<Installed> empty=new List<Installed>();
         static List<Installed> cache;
         static DateTime expires;
+        static bool refreshing;
         static void Release(object o) { if (o!=null && Marshal.IsComObject(o)) Marshal.FinalReleaseComObject(o); }
         internal static string DisplayName(App app) {
+            bool packaged=app.Id.IndexOf('!')>=0;
+            string key=packaged ? app.Id : app.Path;
+            string name;
+            if(names.TryGetValue(key,out name))return name;
+            var entries=All(false);
+            name=FindDisplayName(app,entries,packaged);
+            // A cold-start fallback is provisional until the name database arrives.
+            if(Object.ReferenceEquals(entries,empty))return name;
+            return names.GetOrAdd(key,name);
+        }
+        static string FindDisplayName(App app,List<Installed> entries,bool packaged) {
             Installed entry = null;
-            try {
-                var items = All().Where(item => !String.IsNullOrWhiteSpace(item.Name));
-                if (app.Id.IndexOf('!') >= 0)
-                    entry = items.FirstOrDefault(item => SameName(item.Id, app.Id));
-                else
-                    entry = items.FirstOrDefault(item => item.Link != null && SameName(item.File, app.Path));
-            } catch (COMException) {
-                // The shell catalog may be unavailable from a non-interactive desktop.
-            }
+            var items=entries.Where(item=>!String.IsNullOrWhiteSpace(item.Name));
+            if(packaged)entry=items.FirstOrDefault(item=>SameName(item.Id,app.Id));
+            else entry=items.FirstOrDefault(item=>item.Link!=null && SameName(item.File,app.Path));
             if (entry != null) return Tools.OneLine(entry.Name.Trim());
 
             if (Path.IsPathRooted(app.Path)) {
@@ -48,9 +58,38 @@ namespace ComputerUse {
 
         static bool SameName(string a, string b) { return String.Equals(a, b, StringComparison.OrdinalIgnoreCase); }
 
-        internal static List<Installed> All() {
+        internal static void Warm() {All(false);}
+        internal static List<Installed> All(bool waitForFirst=true) {
             lock (gate) {
-                if (cache!=null && DateTime.UtcNow<expires) return cache;
+                if(!refreshing && DateTime.UtcNow>=expires) {
+                    refreshing=true;
+                    var worker=new Thread(Refresh) {IsBackground=true};
+                    worker.SetApartmentState(ApartmentState.MTA);
+                    worker.Start();
+                }
+                while(waitForFirst && cache==null && refreshing) {
+                    CallDeadline.Check();
+                    Monitor.Wait(gate,100);
+                }
+                return cache??empty;
+            }
+        }
+        static void Refresh() {
+            List<Installed> items=null;
+            try {
+                Native.Dpi();
+                items=Scan();
+            } catch(Exception ex) {Console.Error.WriteLine("Installed applications: "+ex.Message);}
+            finally {
+                lock(gate) {
+                    if(items!=null)cache=items;
+                    expires=DateTime.UtcNow.AddSeconds(items==null ? 10 : 60);
+                    refreshing=false;
+                    Monitor.PulseAll(gate);
+                }
+            }
+        }
+        static List<Installed> Scan() {
                 var items=new List<Installed>();
                 dynamic shell=null, folder=null, entries=null, links=null;
                 try {
@@ -81,8 +120,7 @@ namespace ComputerUse {
                         }
                     }
                 } finally { Release(links); Release(entries); Release(folder); Release(shell); }
-                cache=items; expires=DateTime.UtcNow.AddMinutes(1); return cache;
-            }
+                return items;
         }
         static List<string> Shortcuts(string root) {
             var result=new List<string>();

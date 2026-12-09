@@ -2994,7 +2994,7 @@
     },
     {
       "name": "computer-use",
-      "version": "0.2.7",
+      "version": "0.2.8",
       "description": "Sees and works the apps of this computer in the background, asking the user before each app, without changing the app in front.",
       "permissions": [
         "screen",
@@ -3096,9 +3096,9 @@
       "target": "win32-arm64",
       "runtime": "powershell",
       "icon": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/plugins/computer-use/icon.svg",
-      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/computer-use-0.2.7-win32-arm64.tar.gz",
-      "sha256": "702d9a35da80a87379150bf92f46c5aed6685afcff160b29eaa281275e98cd19",
-      "bytes": 66164
+      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/computer-use-0.2.8-win32-arm64.tar.gz",
+      "sha256": "2b0edee5913088c01e5fcad31ac92ed7015b83cd36a80aba560c89d5fc714de8",
+      "bytes": 73879
     },
     {
       "name": "desktop-control",
@@ -3381,7 +3381,7 @@
     },
     {
       "name": "computer-use",
-      "version": "0.2.7",
+      "version": "0.2.8",
       "description": "Sees and works the apps of this computer in the background, asking the user before each app, without changing the app in front.",
       "permissions": [
         "screen",
@@ -3483,9 +3483,9 @@
       "target": "win32-x64",
       "runtime": "powershell",
       "icon": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/plugins/computer-use/icon.svg",
-      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/computer-use-0.2.7-win32-x64.tar.gz",
-      "sha256": "702d9a35da80a87379150bf92f46c5aed6685afcff160b29eaa281275e98cd19",
-      "bytes": 66164
+      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/computer-use-0.2.8-win32-x64.tar.gz",
+      "sha256": "2b0edee5913088c01e5fcad31ac92ed7015b83cd36a80aba560c89d5fc714de8",
+      "bytes": 73879
     },
     {
       "name": "desktop-control",

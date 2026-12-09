@@ -33,7 +33,7 @@ namespace ComputerUse {
                 if(Input()!=input || !Native.IsWindow(original) || Native.Pid(original)!=originalPid)return;
                 IntPtr front=Native.GetForegroundWindow();
                 if(Jumped(front)) {
-                    if(new Protection().WindowProtected(original))return;
+                    if(Access.Guard.WindowProtected(original))return;
                     if(Input()!=input || Native.GetForegroundWindow()!=front || DesktopEvents.OtherForeground(sequence,original,Jumped))return;
                     attempted=true;
                     if(!SetForegroundWindow(original)) {

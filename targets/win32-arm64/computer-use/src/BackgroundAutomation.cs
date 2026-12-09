@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows.Automation;
@@ -16,6 +17,10 @@ namespace ComputerUse {
         void _VtblGap3_34();
         int GetAutoSetFocus();
         void SetAutoSetFocus(int enabled);
+        uint GetConnectionTimeout();
+        void SetConnectionTimeout(uint milliseconds);
+        uint GetTransactionTimeout();
+        void SetTransactionTimeout(uint milliseconds);
     }
 
     [ComImport, Guid("d22108aa-8ac5-49a5-837b-37bbb3d7591e"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
@@ -67,12 +72,16 @@ namespace ComputerUse {
 
     internal static class BackgroundAutomation {
         [ThreadStatic] static IAutomation2 client;
+        static readonly ConditionalWeakTable<AutomationElement,UiNode> snapshotNodes=new ConditionalWeakTable<AutomationElement,UiNode>();
+        internal static void Remember(UiNode node) {snapshotNodes.GetValue(node.Element,element=>node);}
         static IAutomation2 Client {
             get {
                 if(client==null) {
                     var type=Type.GetTypeFromCLSID(new Guid("e22ad333-b25f-460c-83d0-0581107395c9"), true);
                     var instance=(IAutomation2)Activator.CreateInstance(type);
                     instance.SetAutoSetFocus(0);
+                    instance.SetConnectionTimeout(5000);
+                    instance.SetTransactionTimeout(12000);
                     if(instance.GetAutoSetFocus()!=0) throw new Refused("Automatic focus could not be disabled.");
                     client=instance;
                 }
@@ -86,12 +95,16 @@ namespace ComputerUse {
             }
             throw new Refused("The control has no native window.");
         }
-        static INativeElement Resolve(AutomationElement element) {
+        static IntPtr Scope(AutomationElement element,UiNode node) {
+            if(node!=null && node.ScopeWindow!=IntPtr.Zero && Native.IsWindow(node.ScopeWindow))return node.ScopeWindow;
+            return NearestWindow(element);
+        }
+        static INativeElement Resolve(AutomationElement element,UiNode node) {
             // A virtual item may only have an HWND on one of its ancestors. The runtime ID
             // must still match inside that native subtree, including for overlapping windows.
-            int[] id=element.GetRuntimeId();
+            int[] id=node==null || node.RuntimeId==null ? element.GetRuntimeId() : node.RuntimeId;
             var automation=Client;
-            var root=automation.ElementFromHandle(NearestWindow(element));
+            var root=automation.ElementFromHandle(Scope(element,node));
             var current=root;
             if(!root.GetRuntimeId().SequenceEqual(id)) {
                 var condition=automation.CreatePropertyCondition(AutomationElement.RuntimeIdProperty.Id,id);
@@ -102,13 +115,29 @@ namespace ComputerUse {
             return current;
         }
         internal static T Pattern<T>(AutomationElement element, AutomationPattern pattern) where T:class {
+            UiNode node;
+            snapshotNodes.TryGetValue(element,out node);
             if((pattern==InvokePattern.Pattern || pattern==ExpandCollapsePattern.Pattern) && element.Current.ControlType==ControlType.MenuItem) {
-                var h=NearestWindow(element);
+                var h=Scope(element,node);
                 if(Native.Class(h).StartsWith("WindowsForms10.",StringComparison.OrdinalIgnoreCase) &&
                    Native.GetAncestor(h,3)!=Native.GetForegroundWindow())
                     throw new Refused("Use app_menu with the menu path for this background menu.");
             }
-            var action=Resolve(element).GetCurrentPattern(pattern.Id) as T;
+            T action=null;
+            if(node!=null && node.NativeElement!=null) {
+                try {action=node.NativeElement.GetCurrentPattern(pattern.Id) as T;}
+                catch(COMException error) {
+                    const int unavailable=unchecked((int)0x80040201), disconnected=unchecked((int)0x80010108);
+                    if(error.ErrorCode!=unavailable && error.ErrorCode!=disconnected)throw;
+                }
+                if(action==null)node.NativeElement=null;
+            }
+            if(action==null) {
+                var native=Resolve(element,node);
+                action=native.GetCurrentPattern(pattern.Id) as T;
+                if(node!=null && action!=null)node.NativeElement=native;
+            }
+            StopControl.Check();
             if(action==null) throw new Refused("The native control does not offer the requested pattern.");
             return action;
         }
@@ -189,10 +218,12 @@ namespace ComputerUse {
             return true;
         }
         internal static void Invoke(AutomationElement e) {
+            StopControl.Check();
             if(ClassicButtonAction(e))return;
             Pattern<IInvoke>(e,InvokePattern.Pattern).Invoke();
         }
         internal static void Toggle(AutomationElement e) {
+            StopControl.Check();
             if(!ClassicButtonAction(e)) Pattern<IToggle>(e,TogglePattern.Pattern).Toggle();
         }
     }
