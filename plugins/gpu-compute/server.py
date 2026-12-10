@@ -54,6 +54,7 @@ PROBE_TIMEOUT = 120
 DOCKER_OP_TIMEOUT = 30
 
 # Host-only settings injected via plugin.json / environment (never settable by caller).
+WORKSPACE_SETTING = "GPU_COMPUTE_WORKSPACE"
 IMAGE_SETTING = "GPU_COMPUTE_IMAGE"
 CPUS_SETTING = "GPU_COMPUTE_CPUS"
 MEMORY_SETTING = "GPU_COMPUTE_MEMORY"
@@ -326,14 +327,44 @@ def parse_config() -> Dict[str, Any]:
     }
 
 
+def resolve_workspace(default_project: Path) -> Path:
+    """Resolve optional host-configured GPU_COMPUTE_WORKSPACE override, or fall back to default_project."""
+    raw = os.environ.get(WORKSPACE_SETTING, "").strip()
+    if not raw:
+        return default_project
+    if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in ("'", '"'):
+        raw = raw[1:-1].strip()
+    if not raw:
+        return default_project
+    if len(raw) > 1000 or has_control_chars(raw) or "\x00" in raw:
+        raise ToolError("Configured GPU_COMPUTE_WORKSPACE is not a valid folder path.")
+    candidate = Path(os.path.expanduser(raw))
+    if not candidate.is_absolute():
+        raise ToolError(
+            "Configured GPU_COMPUTE_WORKSPACE must be an absolute folder path "
+            "(or leave empty to use the active project)."
+        )
+    try:
+        real = Path(os.path.realpath(candidate))
+        if not real.is_dir():
+            raise OSError("not a folder")
+    except OSError:
+        raise ToolError(
+            "Configured GPU_COMPUTE_WORKSPACE does not point to an existing folder. "
+            "Update the Workspace directory setting or leave it empty."
+        )
+    return real
+
+
 # ---------------------------------------------------------------- the server
 
 class Job:
-    def __init__(self, job_id: str, container_name: str, display_command: List[str], cwd: Path,
+    def __init__(self, job_id: str, container_name: str, display_command: List[str], project: Path, cwd: Path,
                  log_path: Path, log_shown: str, timeout: int):
         self.id = job_id
         self.container_name = container_name
         self.display_command = display_command
+        self.project = project
         self.cwd = cwd
         self.log_path = log_path
         self.log_shown = log_shown
@@ -354,7 +385,11 @@ class Job:
 
 class GpuServer:
     def __init__(self, project: Path, tools: List[Dict[str, Any]], log_dir: Optional[Path] = None):
-        self.project = project
+        self.default_project = project
+        try:
+            self.project = resolve_workspace(project)
+        except ToolError:
+            self.project = project
         self.tools = tools
         self.log_dir = log_dir or cache_dir()
         self.server_nonce = secrets.token_hex(4)
@@ -362,6 +397,11 @@ class GpuServer:
         self.order: List[str] = []
         self.lock = threading.Lock()
         self.closing = threading.Event()
+
+    def active_project(self) -> Path:
+        project = resolve_workspace(self.default_project)
+        self.project = project
+        return project
 
     # -- sanitization & paths
 
@@ -375,6 +415,8 @@ class GpuServer:
             (str(self.log_dir), "<cache>"),
             (str(HERE), "<plugin>"),
         ]
+        if self.default_project != self.project:
+            replacements.insert(1, (str(self.default_project), "/workspace"))
         try:
             home = str(Path.home())
             if home:
@@ -421,54 +463,59 @@ class GpuServer:
         """Strip host absolute paths and sensitive signals from any host-side diagnostic."""
         return self.redact_text(text).strip()
 
-    def project_path(self, value: Any, field: str) -> Path:
+    def project_path(self, value: Any, field: str, project: Optional[Path] = None) -> Path:
         """A path given relative to the project root that stays inside it."""
+        root = project or self.project
         text = plain_string(value, field)
         candidate = Path(text)
         if candidate.is_absolute() or candidate.drive or text.startswith(("/", "\\")):
             raise ToolError(f"{field} must be relative to the project root, for example src or runs/train.log.")
         if ".." in re.split(r"[\\/]", text):
             raise ToolError(f"{field} must not contain '..'.")
-        return self.project / candidate
+        return root / candidate
 
-    def checked_inside(self, path: Path, field: str) -> Path:
+    def checked_inside(self, path: Path, field: str, project: Optional[Path] = None) -> Path:
+        root = project or self.project
         real = Path(os.path.realpath(path))
-        if not same_or_inside(real, self.project):
+        if not same_or_inside(real, root):
             raise ToolError(f"{field} points outside the project.")
         return real
 
-    def log_in_project(self, value: Any) -> Path:
-        path = self.project_path(value, "log_file")
+    def log_in_project(self, value: Any, project: Optional[Path] = None) -> Path:
+        root = project or self.project
+        path = self.project_path(value, "log_file", root)
         if path.suffix.lower() not in (".log", ".txt"):
             raise ToolError("log_file must end in .log or .txt.")
         existing = path.parent
         while not existing.exists():
             existing = existing.parent
-        self.checked_inside(existing, "log_file")
+        self.checked_inside(existing, "log_file", root)
         path.parent.mkdir(parents=True, exist_ok=True)
-        target = self.checked_inside(path.parent, "log_file") / path.name
+        target = self.checked_inside(path.parent, "log_file", root) / path.name
         if target.is_symlink() or target.is_dir():
             raise ToolError("log_file must name a plain file in the project.")
         return target
 
-    def resolve_cwd(self, value: Any) -> Path:
+    def resolve_cwd(self, value: Any, project: Optional[Path] = None) -> Path:
+        root = project or self.project
         if value is None or value == "" or value == ".":
-            return self.project
-        real = self.checked_inside(self.project_path(value, "cwd"), "cwd")
+            return root
+        real = self.checked_inside(self.project_path(value, "cwd", root), "cwd", root)
         if not real.is_dir():
             raise ToolError(f"cwd is not a folder in the project: {value}")
         return real
 
-    def shown_path(self, path: Path) -> str:
+    def shown_path(self, path: Path, project: Optional[Path] = None) -> str:
         """Project-relative path for display; never expose host paths outside the project."""
+        root = project or self.project
         real = Path(os.path.realpath(path))
-        if same_or_inside(real, self.project):
-            rel = os.path.relpath(real, self.project)
+        if same_or_inside(real, root):
+            rel = os.path.relpath(real, root)
             return "." if rel == "." else Path(rel).as_posix()
         return "<cache>"
 
-    def container_workdir(self, cwd: Path) -> str:
-        rel = self.shown_path(cwd)
+    def container_workdir(self, cwd: Path, project: Optional[Path] = None) -> str:
+        rel = self.shown_path(cwd, project)
         return "/workspace" if rel == "." else f"/workspace/{rel}"
 
     def require_docker(self) -> str:
@@ -488,6 +535,7 @@ class GpuServer:
         devices: Optional[str],
         extra_env: Dict[str, str],
         inner_command: List[str],
+        project: Optional[Path] = None,
     ) -> List[str]:
         """Construct a hardened offline GPU container invocation."""
         cmd: List[str] = [
@@ -515,7 +563,7 @@ class GpuServer:
         ]
 
         if mount_project:
-            cmd += ["--mount", bind_mount_arg(self.project, "/workspace", readonly=False)]
+            cmd += ["--mount", bind_mount_arg(project or self.project, "/workspace", readonly=False)]
         if IS_WINDOWS and os.environ.get("GPU_COMPUTE_D3D12", "1") != "0":
             # Minimal read-only mount: only WSL2 GPU runtime libs + NVIDIA driver directory
             # (never the full Windows DriverStore) plus /dev/dri for Mesa D3D12 acceleration.
@@ -577,6 +625,7 @@ class GpuServer:
             raise ToolError(f"gpu_info does not accept arguments: {', '.join(unknown)}.")
         docker = self.require_docker()
         config = parse_config()
+        project = self.active_project()
 
         # Run both GPU metrics and PyTorch CUDA probe INSIDE an isolated, network-disabled container
         # using the read-only mounted helper /opt/gpu-sandbox/probe.py.
@@ -619,6 +668,7 @@ class GpuServer:
                 "shm_size": config["shm_size"],
                 "pids_limit": config["pids_limit"],
                 "vram_fraction": config["vram_fraction"],
+                "workspace_override": project != self.default_project,
             },
         }
 
@@ -679,7 +729,7 @@ class GpuServer:
                 "job_id": job.id,
                 "state": state,
                 "elapsed_seconds": round(time.monotonic() - job.started_mono, 1),
-                "cwd": self.shown_path(job.cwd),
+                "cwd": self.shown_path(job.cwd, job.project),
                 "command": job.display_command,
             }
             count = self.count_container_processes(docker, job.container_name)
@@ -714,7 +764,8 @@ class GpuServer:
         if runner in ("python", "uv") and not args:
             raise ToolError(f"args must name what {runner} should run, for example [\"train.py\"].")
 
-        cwd = self.resolve_cwd(arguments.get("cwd"))
+        project = self.active_project()
+        cwd = self.resolve_cwd(arguments.get("cwd"), project)
         timeout = int_arg(arguments, "timeout_seconds", DEFAULT_TIMEOUT, 1, MAX_TIMEOUT)
         wait = int_arg(arguments, "wait_seconds", DEFAULT_WAIT, 0, MAX_WAIT)
         tail = int_arg(arguments, "tail_bytes", DEFAULT_TAIL, MIN_TAIL, MAX_TAIL)
@@ -777,7 +828,7 @@ class GpuServer:
 
         log_value = arguments.get("log_file")
         if log_value:
-            log_path = self.log_in_project(log_value)
+            log_path = self.log_in_project(log_value, project)
         else:
             self.log_dir.mkdir(parents=True, exist_ok=True)
             with self.lock:
@@ -791,14 +842,15 @@ class GpuServer:
             config=config,
             container_name=container_name,
             job_id=job_id,
-            workdir=self.container_workdir(cwd),
+            workdir=self.container_workdir(cwd, project),
             mount_project=True,
             devices=devices,
             extra_env=extra_env,
             inner_command=inner_command,
+            project=project,
         )
 
-        job = Job(job_id, container_name, display_command, cwd, log_path, self.shown_path(log_path), timeout)
+        job = Job(job_id, container_name, display_command, project, cwd, log_path, self.shown_path(log_path, project), timeout)
         popen: Dict[str, Any] = {"stdin": subprocess.DEVNULL, "stdout": subprocess.PIPE,
                                  "stderr": subprocess.STDOUT, "bufsize": 0, "shell": False}
         if IS_WINDOWS:
@@ -1036,7 +1088,7 @@ class GpuServer:
             "exit_code": exit_code,
             "started_at": iso_utc(job.started),
             "elapsed_seconds": elapsed,
-            "cwd": self.shown_path(job.cwd),
+            "cwd": self.shown_path(job.cwd, job.project),
             "command": job.display_command,
             "log_file": job.log_shown,
         }

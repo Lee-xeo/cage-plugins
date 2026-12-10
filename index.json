@@ -1594,6 +1594,13 @@
         ],
         "settings": [
           {
+            "id": "workspace-dir",
+            "title": "Workspace directory",
+            "description": "Optional host folder path mounted as /workspace inside the GPU container (for example D:\\MV or /home/user/project). Leave empty to use the active project folder.",
+            "type": "string",
+            "env": "GPU_COMPUTE_WORKSPACE"
+          },
+          {
             "id": "image",
             "title": "Container image",
             "description": "Docker image with Python, CUDA/PyTorch, and optional Mesa D3D12 + Chromium for offline GPU compute and WebGL2 rendering.",
@@ -1645,8 +1652,8 @@
       "runtime": "python3",
       "icon": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/plugins/gpu-compute/icon.svg",
       "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/gpu-compute-0.3.0.tar.gz",
-      "sha256": "e01bc73a04d4f977b43d28a31ce259334ffdaf9e26837cd099398988c2ce13b2",
-      "bytes": 37445
+      "sha256": "23a813267e639a0897db5c3ea61f021c57bc63b3ec8fe4b7e6290278f7ddcd49",
+      "bytes": 38844
     },
     {
       "name": "host-latex",

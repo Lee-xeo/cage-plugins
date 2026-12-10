@@ -187,7 +187,7 @@ class Server:
         self.cache = tempfile.TemporaryDirectory()
         full_env = dict(os.environ, XDG_CACHE_HOME=self.cache.name, LOCALAPPDATA=self.cache.name)
         for key in (
-            "GPU_COMPUTE_IMAGE", "GPU_COMPUTE_CPUS", "GPU_COMPUTE_MEMORY",
+            "GPU_COMPUTE_WORKSPACE", "GPU_COMPUTE_IMAGE", "GPU_COMPUTE_CPUS", "GPU_COMPUTE_MEMORY",
             "GPU_COMPUTE_SHM_SIZE", "GPU_COMPUTE_VRAM_FRACTION", "GPU_COMPUTE_PIDS_LIMIT",
             "GPU_COMPUTE_PYTHON", "GPU_COMPUTE_DOCKER",
         ):
@@ -311,6 +311,7 @@ class GpuComputeUnitTest(unittest.TestCase):
         self.assertEqual(info["limits"]["cpus"], "6")
         self.assertEqual(info["limits"]["memory"], "8g")
         self.assertEqual(info["limits"]["vram_fraction"], 0.5)
+        self.assertFalse(info["limits"]["workspace_override"])
 
         # Verify actual docker flags written by fake docker
         recorded = list(self.fake.state_dir.glob("gpu-compute-probe-*.json"))
@@ -476,6 +477,7 @@ class GpuComputeUnitTest(unittest.TestCase):
             {"runner": "python", "args": ["ok.py"], "env": {"A": "b\rc"}},
             {"runner": "python", "args": ["ok.py"], "env": []},
             {"runner": "python", "args": ["ok.py"], "env": {"GALLIUM_DRIVER": "llvmpipe"}},
+            {"runner": "python", "args": ["ok.py"], "env": {"GPU_COMPUTE_WORKSPACE": "/tmp"}},
             {"runner": "python", "args": ["ok.py"], "virtual_display": "yes"},
             {"runner": "python", "args": ["ok.py"], "env": {"A": "b\nc"}},
             {"runner": "python", "args": ["ok.py"], "cwd": "../outside"},
@@ -586,6 +588,53 @@ class GpuComputeUnitTest(unittest.TestCase):
         self.assertNotIn("001ec030-530e-606e-60ab-60a3026e50bf", text)
         self.assertNotIn(".claude-cage", text)
         self.assertNotIn("CageProfile", text)
+
+    def test_workspace_override_mounts_configured_folder_and_validates(self):
+        alt = Path(self.tmp.name) / "target_mv"
+        (alt / "sub").mkdir(parents=True)
+        (alt / "sub" / "hello.py").write_text(
+            "from pathlib import Path\n"
+            "print('marker', (Path('..') / 'flag.txt').read_text(encoding='utf-8').strip())\n"
+            "print('raw_alt', str(Path.cwd()))\n",
+            encoding="utf-8",
+        )
+        (alt / "flag.txt").write_text("from-target-mv\n", encoding="utf-8")
+
+        # Quoted host path (e.g. Windows Copy as path) works seamlessly
+        server = self.start(env={"GPU_COMPUTE_WORKSPACE": f'"{alt}"'})
+        info, err = server.call("gpu_info", {})
+        self.assertFalse(err, info)
+        self.assertTrue(info["limits"]["workspace_override"])
+        self.assertNotIn(str(alt), json.dumps(info))
+
+        out, err = server.call("gpu_run", {
+            "runner": "python", "args": ["hello.py"], "cwd": "sub", "log_file": "runs/mv.log",
+        })
+        self.assertFalse(err, out)
+        self.assertEqual(out["state"], "succeeded")
+        self.assertEqual(out["cwd"], "sub")
+        self.assertEqual(out["log_file"], "runs/mv.log")
+        self.assertIn("marker from-target-mv", out["log"]["text"])
+        self.assertNotIn(str(alt), out["log"]["text"])
+        self.assertTrue((alt / "runs" / "mv.log").is_file())
+        self.assertFalse((self.project / "runs" / "mv.log").exists())
+
+        # Verify docker --mount pointed at alt, not self.project
+        job_record = self.fake.state_dir / f"gpu-compute-{out['job_id']}.json"
+        self.assertTrue(job_record.is_file())
+        opts = json.loads(job_record.read_text(encoding="utf-8"))
+        self.assertTrue(any("dst=/workspace" in m and os.path.realpath(alt) in m for m in opts["mounts"]), opts["mounts"])
+
+        # Invalid overrides fail cleanly without crashing MCP or leaking host paths
+        missing = Path(self.tmp.name) / "secret_missing_dir"
+        bad_file = alt / "flag.txt"
+        for bad_value in ("relative/dir", str(missing), str(bad_file)):
+            bad_server = self.start(env={"GPU_COMPUTE_WORKSPACE": bad_value})
+            msg, is_err = bad_server.call("gpu_run", {"runner": "python", "args": ["hello.py"]})
+            self.assertTrue(is_err, bad_value)
+            self.assertIn("GPU_COMPUTE_WORKSPACE", msg)
+            self.assertNotIn("secret_missing_dir", msg)
+            self.assertNotIn(str(alt), msg)
 
 
 REAL_SCRIPT = """

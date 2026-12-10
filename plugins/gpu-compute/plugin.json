@@ -15,6 +15,13 @@
     ],
     "settings": [
       {
+        "id": "workspace-dir",
+        "title": "Workspace directory",
+        "description": "Optional host folder path mounted as /workspace inside the GPU container (for example D:\\MV or /home/user/project). Leave empty to use the active project folder.",
+        "type": "string",
+        "env": "GPU_COMPUTE_WORKSPACE"
+      },
+      {
         "id": "image",
         "title": "Container image",
         "description": "Docker image with Python, CUDA/PyTorch, and optional Mesa D3D12 + Chromium for offline GPU compute and WebGL2 rendering.",
