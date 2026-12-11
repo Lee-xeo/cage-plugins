@@ -2114,6 +2114,121 @@
       "bytes": 27747
     },
     {
+      "name": "slay-the-spire",
+      "version": "0.1.0",
+      "description": "Read game state, play cards, and navigate game menus through MCPTheSpire.",
+      "permissions": [
+        "network"
+      ],
+      "author": {
+        "name": "EnderBull"
+      },
+      "i18n": {
+        "zh-CN": {
+          "displayName": "杀戮尖塔",
+          "description": "通过 MCPTheSpire 读取游戏状态、出牌和操作游戏菜单。"
+        },
+        "zh-TW": {
+          "displayName": "殺戮尖塔",
+          "description": "透過 MCPTheSpire 讀取遊戲狀態、出牌及操作遊戲選單。"
+        },
+        "ru": {
+          "displayName": "Slay the Spire",
+          "description": "Читайте состояние игры, разыгрывайте карты и управляйте меню через MCPTheSpire."
+        },
+        "ar": {
+          "displayName": "Slay the Spire",
+          "description": "اقرأ حالة اللعبة والعب البطاقات وتنقّل في قوائم اللعبة عبر MCPTheSpire."
+        },
+        "fa": {
+          "displayName": "Slay the Spire",
+          "description": "با MCPTheSpire وضعیت بازی را بخوانید، کارت بازی کنید و در منوهای بازی جابه‌جا شوید."
+        },
+        "ko": {
+          "displayName": "Slay the Spire",
+          "description": "MCPTheSpire를 통해 게임 상태를 읽고, 카드를 사용하고, 게임 메뉴를 조작합니다."
+        },
+        "es": {
+          "displayName": "Slay the Spire",
+          "description": "Consulta el estado de la partida, juega cartas y navega por los menús con MCPTheSpire."
+        },
+        "my": {
+          "displayName": "Slay the Spire",
+          "description": "MCPTheSpire ဖြင့် ဂိမ်းအခြေအနေကို ဖတ်ရှုနိုင်ပြီး ကတ်များကစားကာ ဂိမ်းမီနူးများကို အသုံးပြုနိုင်သည်။"
+        },
+        "be": {
+          "displayName": "Slay the Spire",
+          "description": "Чытайце стан гульні, разыгрывайце карты і кіруйце меню праз MCPTheSpire."
+        },
+        "ps": {
+          "displayName": "Slay the Spire",
+          "description": "د MCPTheSpire له لارې د لوبې حالت وګورئ، کارتونه ولوبوئ او د لوبې مېنو وکاروئ."
+        },
+        "prs": {
+          "displayName": "Slay the Spire",
+          "description": "با MCPTheSpire وضعیت بازی را بخوانید، کارت بازی کنید و از منوهای بازی استفاده کنید."
+        },
+        "am": {
+          "displayName": "Slay the Spire",
+          "description": "በMCPTheSpire የጨዋታውን ሁኔታ ይመልከቱ፣ ካርዶችን ይጫወቱ እና የጨዋታውን ምናሌዎች ይጠቀሙ።"
+        },
+        "so": {
+          "displayName": "Slay the Spire",
+          "description": "Akhri xaaladda ciyaarta, ciyaar kaararka oo isticmaal liisaska ciyaarta adigoo adeegsanaya MCPTheSpire."
+        },
+        "ti": {
+          "displayName": "Slay the Spire",
+          "description": "ብMCPTheSpire ኩነታት ጸወታ ኣንብብ፣ ካርድታት ተጻወት፣ መምረጺታት ጸወታ ድማ ተጠቐም።"
+        },
+        "fr": {
+          "displayName": "Slay the Spire",
+          "description": "Consultez l’état de la partie, jouez des cartes et parcourez les menus via MCPTheSpire."
+        }
+      },
+      "displayName": "Slay the Spire",
+      "platforms": [
+        "windows"
+      ],
+      "categories": [
+        "desktop"
+      ],
+      "kind": "host",
+      "engines": {
+        "cage": ">=0.2.0"
+      },
+      "contributes": {
+        "mcpServers": [
+          {
+            "id": "spire",
+            "command": [
+              "node",
+              "server.mjs"
+            ]
+          }
+        ],
+        "settings": [
+          {
+            "id": "port",
+            "title": "MCPTheSpire port",
+            "description": "The port set in the mod's config.properties. The host is fixed to 127.0.0.1.",
+            "type": "string",
+            "env": "MCPTHE_SPIRE_PORT",
+            "default": "8080"
+          }
+        ]
+      },
+      "runtime": "node",
+      "source": {
+        "project": "ifree/MCPTheSpire",
+        "version": "1.0.2",
+        "license": "MIT",
+        "url": "https://github.com/ifree/MCPTheSpire"
+      },
+      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/slay-the-spire-0.1.0.tar.gz",
+      "sha256": "666a87fb258903b413a7b1086e2e4f4fbe878f5c7738c503299780ae9545506d",
+      "bytes": 5240
+    },
+    {
       "name": "sqlite",
       "version": "0.1.1",
       "description": "Queries and manages local SQLite databases: SELECT and write SQL statements, create tables, inspect schemas and record analysis notes.",

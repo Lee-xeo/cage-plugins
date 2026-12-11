@@ -1,0 +1,24 @@
+{
+  "name": "slay-the-spire",
+  "displayName": "Slay the Spire",
+  "version": "0.1.0",
+  "description": "Read game state, play cards, and navigate game menus through MCPTheSpire.",
+  "engines": { "cage": ">=0.2.0" },
+  "kind": "host",
+  "platforms": ["windows"],
+  "permissions": ["network"],
+  "categories": ["desktop"],
+  "contributes": {
+    "mcpServers": [{ "id": "spire", "command": ["node", "server.mjs"] }],
+    "settings": [
+      {
+        "id": "port",
+        "title": "MCPTheSpire port",
+        "description": "The port set in the mod's config.properties. The host is fixed to 127.0.0.1.",
+        "type": "string",
+        "env": "MCPTHE_SPIRE_PORT",
+        "default": "8080"
+      }
+    ]
+  }
+}
