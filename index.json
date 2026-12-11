@@ -2225,8 +2225,8 @@
         "url": "https://github.com/ifree/MCPTheSpire"
       },
       "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/slay-the-spire-0.1.0.tar.gz",
-      "sha256": "93bd64d2ebec785973c637e2ea258ed8fc0aa901b62912f7dfeac0d9c8c98927",
-      "bytes": 4646
+      "sha256": "666a87fb258903b413a7b1086e2e4f4fbe878f5c7738c503299780ae9545506d",
+      "bytes": 5240
     },
     {
       "name": "sqlite",
