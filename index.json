@@ -1494,6 +1494,168 @@
       "bytes": 20521
     },
     {
+      "name": "gpu-compute",
+      "version": "0.3.0",
+      "description": "Runs Python training, test, and GPU-accelerated WebGL2/OpenGL rendering jobs inside an offline GPU container in the open project after you approve, and returns sanitized logs and results.",
+      "permissions": [
+        "commands",
+        "files"
+      ],
+      "author": {
+        "name": "Miyako-kawaii"
+      },
+      "i18n": {
+        "zh-CN": {
+          "displayName": "本地 GPU 计算",
+          "description": "查看本机显卡状态与显存占用；经你确认后，在完全断网的隔离 GPU 容器中调用本机显卡运行 Python 训练、测试或 WebGL2 渲染任务，并返回脱敏日志与结果。"
+        },
+        "zh-TW": {
+          "displayName": "本機 GPU 運算",
+          "description": "查看本機顯示卡狀態與顯示記憶體使用量；經你確認後，在完全斷網的隔離 GPU 容器中調用本機顯示卡執行 Python 訓練、測試或 WebGL2 渲染工作，並回傳脫敏記錄與結果。"
+        },
+        "ru": {
+          "displayName": "Локальные GPU-вычисления",
+          "description": "Показывает состояние видеокарт, память и ускорение графики; после подтверждения запускает обучение, тесты Python и рендеринг WebGL2/OpenGL в изолированном офлайн-контейнере GPU и возвращает очищенные журналы и результаты."
+        },
+        "ar": {
+          "displayName": "حوسبة GPU المحلية",
+          "description": "يعرض حالة بطاقات الرسوميات والذاكرة وتسريع الرسوم؛ بعد موافقتك يشغّل مهام تدريب واختبار Python وتصيير WebGL2/OpenGL داخل حاوية GPU معزولة بدون شبكة ويعيد السجلات المنقحة والنتائج."
+        },
+        "fa": {
+          "displayName": "محاسبات GPU محلی",
+          "description": "وضعیت کارت گرافیک، حافظه و شتاب گرافیکی را نمایش می‌دهد؛ پس از تأیید شما آموزش، آزمون Python و رندر WebGL2/OpenGL را در ظرف GPU ایزوله و آفلاین اجرا کرده و گزارش‌های پاکسازی‌شده و نتایج را برمی‌گرداند."
+        },
+        "ko": {
+          "displayName": "로컬 GPU 연산",
+          "description": "로컬 GPU 상태, 메모리 및 그래픽 가속을 확인하고 승인 후 네트워크가 차단된 격리 GPU 컨테이너에서 Python 학습, 테스트, WebGL2/OpenGL 렌더링을 실행해 정제된 로그와 결과를 반환합니다."
+        },
+        "es": {
+          "displayName": "Cómputo GPU local",
+          "description": "Muestra el estado de las GPU, la memoria y la aceleración gráfica; tras tu aprobación, ejecuta entrenamiento y pruebas de Python o renderizado WebGL2/OpenGL en un contenedor GPU aislado sin red y devuelve registros depurados y resultados."
+        },
+        "my": {
+          "displayName": "စက်တွင်း GPU တွက်ချက်မှု",
+          "description": "GPU အခြေအနေ၊ မှတ်ဉာဏ်နှင့် ဂရပ်ဖစ်အရှိန်မြှင့်မှုကို ပြသပြီး သင်အတည်ပြုပြီးနောက် ကွန်ရက်ဖြတ်တောက်ထားသော သီးခြား GPU ကွန်တိန်နာအတွင်း Python လေ့ကျင့်မှု၊ စမ်းသပ်မှုနှင့် WebGL2/OpenGL ရုပ်ပုံထုတ်လုပ်မှုများကို လုပ်ဆောင်ကာ သန့်စင်ထားသော မှတ်တမ်းနှင့် ရလဒ်များကို ပြန်ပေးသည်။"
+        },
+        "be": {
+          "displayName": "Лакальныя GPU-вылічэнні",
+          "description": "Паказвае стан відэакарт, памяць і паскарэнне графікі; пасля пацвярджэння запускае навучанне, тэсты Python і рэндэрынг WebGL2/OpenGL у ізаляваным афлайн-кантэйнеры GPU і вяртае ачышчаныя журналы і вынікі."
+        },
+        "ps": {
+          "displayName": "سیمه ییز GPU محاسبه",
+          "description": "د GPU حالت، حافظه او ګرافیک چټکتیا ښيي؛ ستاسو له تایید وروسته په جلا او بې شبکې GPU کانټینر کې د Python روزنه، ازموینه او WebGL2/OpenGL رینډر چلوي او پاک شوي لاګونه او پایلې بیرته ورکوي."
+        },
+        "prs": {
+          "displayName": "محاسبات GPU محلی",
+          "description": "وضعیت GPU، حافظه و شتاب گرافیکی را نشان می‌دهد؛ پس از تأیید شما آموزش، آزمایش Python و رندر WebGL2/OpenGL را در ظرف GPU ایزوله و بدون شبکه اجرا کرده و گزارش‌های پاکسازی‌شده و نتایج را برمی‌گرداند."
+        },
+        "am": {
+          "displayName": "የአካባቢ GPU ስሌት",
+          "description": "የGPU ሁኔታን፣ ማህደረ ትውስታን እና የግራፊክስ ፍጥነትን ያሳያል፤ ካጸደቁ በኋላ ከአውታረ መረብ በተለየ GPU ኮንቴይነር ውስጥ የPython ስልጠና፣ ሙከራ እና WebGL2/OpenGL ሬንደሪንግን ያሂዳል እንዲሁም የተጸዱ መዝገቦችንና ውጤቶችን ይመልሳል።"
+        },
+        "so": {
+          "displayName": "Xisaabinta GPU Maxalliga",
+          "description": "Wuxuu muujiyaa xaaladda GPU, xusuusta iyo dardargelinta garaafyada; markaad oggolaato kadib wuxuu ku socodsiiyaa tababarka iyo tijaabada Python ama sawiridda WebGL2/OpenGL gudaha weel GPU oo go'doonsan oo aan shabakad lahayn, wuxuuna soo celiyaa diiwaanno nadiif ah iyo natiijooyin."
+        },
+        "ti": {
+          "displayName": "ከባቢያዊ GPU ሕሳብ",
+          "description": "ኩነታት GPU፣ ዝኽሪን ፍጥነት ግራፊክስን የርኢ፤ ድሕሪ ፍቓድካ ካብ መርበብ ኣብ ዝተፈለየ GPU ኮንቴይነር ናይ Python ስልጠና፣ ፈተናን WebGL2/OpenGL ሬንደሪንግን የካይድ፣ ዝጸረዩ መዝገባትን ውጽኢታትን ይመልስ።"
+        },
+        "fr": {
+          "displayName": "Calcul GPU local",
+          "description": "Affiche l'état des GPU, la mémoire et l'accélération graphique ; après votre accord, exécute l'entraînement, les tests Python et le rendu WebGL2/OpenGL dans un conteneur GPU isolé hors ligne et renvoie les journaux nettoyés et les résultats."
+        }
+      },
+      "displayName": "GPU Compute",
+      "platforms": [
+        "linux",
+        "windows"
+      ],
+      "categories": [
+        "developer",
+        "system"
+      ],
+      "kind": "host",
+      "engines": {
+        "cage": ">=0.2.0"
+      },
+      "contributes": {
+        "mcpServers": [
+          {
+            "id": "gpu",
+            "command": [
+              "python3",
+              "-I",
+              "-B",
+              "server.py",
+              "${PROJECT_DIR}"
+            ]
+          }
+        ],
+        "settings": [
+          {
+            "id": "workspace-dir",
+            "title": "Workspace directory",
+            "description": "Optional host folder path mounted as /workspace inside the GPU container (for example D:\\MV or /home/user/project). Leave empty to use the active project folder.",
+            "type": "string",
+            "env": "GPU_COMPUTE_WORKSPACE"
+          },
+          {
+            "id": "image",
+            "title": "Container image",
+            "description": "Docker image with Python, CUDA/PyTorch, and optional Mesa D3D12 + Chromium for offline GPU compute and WebGL2 rendering.",
+            "type": "string",
+            "env": "GPU_COMPUTE_IMAGE",
+            "default": "gpu-compute-sandbox:latest"
+          },
+          {
+            "id": "cpus",
+            "title": "CPU limit",
+            "description": "Maximum CPU cores allocated to each GPU job container (for example 4).",
+            "type": "string",
+            "env": "GPU_COMPUTE_CPUS",
+            "default": "4"
+          },
+          {
+            "id": "memory",
+            "title": "Memory limit",
+            "description": "Maximum RAM allocated to each GPU job container (for example 12g).",
+            "type": "string",
+            "env": "GPU_COMPUTE_MEMORY",
+            "default": "12g"
+          },
+          {
+            "id": "shm-size",
+            "title": "Shared memory size",
+            "description": "Size of /dev/shm inside each GPU job container for DataLoader workers (for example 2g).",
+            "type": "string",
+            "env": "GPU_COMPUTE_SHM_SIZE",
+            "default": "2g"
+          },
+          {
+            "id": "vram-fraction",
+            "title": "VRAM quota fraction",
+            "description": "Optional per-process PyTorch CUDA VRAM cap between 0.05 and 1.0 (for example 0.5 limits each process to 50% of VRAM). Leave empty for no extra cap.",
+            "type": "string",
+            "env": "GPU_COMPUTE_VRAM_FRACTION"
+          },
+          {
+            "id": "pids-limit",
+            "title": "Process limit",
+            "description": "Maximum number of processes inside each GPU job container (for example 256).",
+            "type": "string",
+            "env": "GPU_COMPUTE_PIDS_LIMIT",
+            "default": "256"
+          }
+        ]
+      },
+      "runtime": "python3",
+      "icon": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/plugins/gpu-compute/icon.svg",
+      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/gpu-compute-0.3.0.tar.gz",
+      "sha256": "029b935e90437703099f05c54de36f6793c866c0c8270afbe96b46343d83fd86",
+      "bytes": 45569
+    },
+    {
       "name": "host-latex",
       "version": "0.2.0",
       "description": "Uses TeX Live already installed on this computer to turn your project's LaTeX files into PDFs and saves them in the project.",
