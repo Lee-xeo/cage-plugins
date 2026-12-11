@@ -10,18 +10,22 @@ at `/workspace`. No host paths, host OS details, host timezone, host env vars,
 GPU hardware UUIDs, or unrelated host processes are exposed to callers.
 """
 
+import codecs
+import csv
+import io
 import json
 import os
 import re
 import secrets
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import threading
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, BinaryIO, Dict, List, Optional, Tuple
 
 SERVER_NAME = "gpu-compute"
 SERVER_VERSION = "0.3.0"
@@ -67,18 +71,25 @@ MAX_LOG_SETTING = "GPU_COMPUTE_MAX_LOG_BYTES"
 
 HERE = Path(__file__).resolve().parent
 TOOLS_PATH = HERE / "tools.json"
-SANDBOX_SITE = HERE / "sandbox_site"
+PROBE_PATH = HERE / "sandbox_site" / "probe.py"
 
-ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
-GPU_INDEXES = re.compile(r"^[0-9]+(,[0-9]+)*$")
-JOB_ID = re.compile(r"^[0-9]{8}-[0-9]{6}-[0-9a-f]{4}$")
-IMAGE_REF = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,255}$")
-MEM_LIMIT = re.compile(r"^[1-9][0-9]{0,5}[mMgG]$")
-PYTHON_BIN = re.compile(r"^(/[A-Za-z0-9._/-]+/)?python[0-9.]*$")
+ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}\Z")
+GPU_INDEXES = re.compile(r"^[0-9]+(,[0-9]+)*\Z")
+JOB_ID = re.compile(r"^[0-9]{8}-[0-9]{6}-[0-9a-f]{4}\Z")
+IMAGE_REF = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,255}\Z")
+MEM_LIMIT = re.compile(r"^[1-9][0-9]{0,5}[mMgG]\Z")
+PYTHON_BIN = re.compile(r"^(/[A-Za-z0-9._/-]+/)?python[0-9.]*\Z")
 ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]")
-GPU_UUID_RE = re.compile(r"\bGPU-[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b")
+GPU_UUID_RE = re.compile(r"GPU-[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
 CAGE_PATH_RE = re.compile(r"(?:[A-Za-z]:[\\/]|/)?[^\s\"'<>|,;]*?(?:\.claude-cage|CageProfile)[^\s\"'<>|,;]*", re.IGNORECASE)
-WSL_DRIVER_NAME = re.compile(r"^nv_disp[A-Za-z0-9._-]+$", re.IGNORECASE)
+WSL_DRIVER_NAME = re.compile(r"^nv_disp[A-Za-z0-9._-]+\Z", re.IGNORECASE)
+WINDOWS_RESERVED_NAMES = {
+    "CON", "PRN", "AUX", "NUL",
+    *(f"COM{i}" for i in range(1, 10)),
+    *(f"LPT{i}" for i in range(1, 10)),
+}
+FILE_ATTRIBUTE_DIRECTORY = 0x10
+FILE_ATTRIBUTE_REPARSE_POINT = 0x0400
 
 FORBIDDEN_ENV_PREFIXES = (
     "LD_", "DYLD_", "PYTHON", "DOCKER_", "NVIDIA_", "GPU_COMPUTE_", "MESA_", "GALLIUM_", "LIBGL_",
@@ -105,8 +116,21 @@ class ToolError(Exception):
 
 # ---------------------------------------------------------------- helpers
 
-def has_control_chars(text: str) -> bool:
-    return any((ord(ch) < 32 and ch not in "\t\n\r") or ord(ch) == 127 for ch in text)
+def has_control_chars(text: str, allow_newlines: bool = False) -> bool:
+    allowed = "\t\n\r" if allow_newlines else "\t"
+    return any((ord(ch) < 32 and ch not in allowed) or ord(ch) == 127 for ch in text)
+
+
+def has_windows_reserved_name(parts: List[str]) -> bool:
+    for part in parts:
+        if not part:
+            continue
+        if part.endswith((" ", ".")):
+            return True
+        stem = part.split(".", 1)[0].rstrip(" ").upper()
+        if stem in WINDOWS_RESERVED_NAMES:
+            return True
+    return False
 
 
 def plain_string(value: Any, field: str, limit: int = 500) -> str:
@@ -150,6 +174,68 @@ def same_or_inside(path: Path, root: Path) -> bool:
         return False
 
 
+def same_path(a: Path, b: Path) -> bool:
+    return os.path.normcase(os.path.normpath(str(a))) == os.path.normcase(os.path.normpath(str(b)))
+
+
+def paths_overlap(a: Path, b: Path) -> bool:
+    return same_or_inside(a, b) or same_or_inside(b, a)
+
+
+def is_reparse_or_link(st: os.stat_result) -> bool:
+    if stat.S_ISLNK(st.st_mode):
+        return True
+    return bool(getattr(st, "st_file_attributes", 0) & FILE_ATTRIBUTE_REPARSE_POINT)
+
+
+def verify_windows_handle_inside(fd: int, root: Path) -> None:
+    """Verify an already-open Windows file descriptor resolves to a plain file inside root."""
+    import ctypes
+    from ctypes import wintypes
+    import msvcrt
+
+    class BY_HANDLE_FILE_INFORMATION(ctypes.Structure):
+        _fields_ = [
+            ("dwFileAttributes", wintypes.DWORD),
+            ("ftCreationTime", wintypes.FILETIME),
+            ("ftLastAccessTime", wintypes.FILETIME),
+            ("ftLastWriteTime", wintypes.FILETIME),
+            ("dwVolumeSerialNumber", wintypes.DWORD),
+            ("nFileSizeHigh", wintypes.DWORD),
+            ("nFileSizeLow", wintypes.DWORD),
+            ("nNumberOfLinks", wintypes.DWORD),
+            ("nFileIndexHigh", wintypes.DWORD),
+            ("nFileIndexLow", wintypes.DWORD),
+        ]
+
+    handle = wintypes.HANDLE(msvcrt.get_osfhandle(fd))
+    kernel32 = ctypes.windll.kernel32
+    info = BY_HANDLE_FILE_INFORMATION()
+    if not kernel32.GetFileInformationByHandle(handle, ctypes.byref(info)):
+        raise ToolError("log_file handle could not be verified.")
+    if info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT):
+        raise ToolError("log_file must name a plain file in the project.")
+
+    buf_len = 4096
+    buf = ctypes.create_unicode_buffer(buf_len)
+    needed = kernel32.GetFinalPathNameByHandleW(handle, buf, buf_len, 0)
+    if needed == 0:
+        raise ToolError("log_file path could not be verified.")
+    if needed >= buf_len:
+        buf = ctypes.create_unicode_buffer(needed + 1)
+        needed = kernel32.GetFinalPathNameByHandleW(handle, buf, needed + 1, 0)
+        if needed == 0:
+            raise ToolError("log_file path could not be verified.")
+    final_str = buf.value
+    if final_str.startswith("\\\\?\\UNC\\"):
+        raise ToolError("log_file points outside the project.")
+    if final_str.startswith("\\\\?\\"):
+        final_str = final_str[4:]
+    final_path = Path(os.path.realpath(final_str))
+    if not same_or_inside(final_path, root):
+        raise ToolError("log_file points outside the project.")
+
+
 def iso_utc(ts: Optional[float]) -> Optional[str]:
     """Always format timestamps in UTC so the host timezone is never exposed."""
     if ts is None:
@@ -189,14 +275,26 @@ def prune_logs(folder: Path, keep: int = MAX_KEPT_LOGS, protect: Optional[set] =
             pass
 
 
-def run_quick(cmd: List[str], timeout: int = DOCKER_OP_TIMEOUT) -> Dict[str, Any]:
+def run_quick(cmd: List[str], timeout: float = DOCKER_OP_TIMEOUT, stdin_text: Optional[str] = None) -> Dict[str, Any]:
     """Run a short host command without a shell and capture its output."""
     kwargs: Dict[str, Any] = {}
     if IS_WINDOWS:
         kwargs["creationflags"] = CREATE_NO_WINDOW
     try:
-        proc = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8",
-                              errors="replace", timeout=timeout, shell=False, **kwargs)
+        run_kwargs: Dict[str, Any] = {
+            "capture_output": True,
+            "text": True,
+            "encoding": "utf-8",
+            "errors": "replace",
+            "timeout": timeout,
+            "shell": False,
+            **kwargs,
+        }
+        if stdin_text is not None:
+            run_kwargs["input"] = stdin_text
+        else:
+            run_kwargs["stdin"] = subprocess.DEVNULL
+        proc = subprocess.run(cmd, **run_kwargs)
         return {"code": proc.returncode, "out": proc.stdout, "err": proc.stderr}
     except subprocess.TimeoutExpired:
         return {"code": None, "out": "", "err": f"{Path(cmd[0]).name} did not answer within {timeout}s."}
@@ -259,24 +357,31 @@ def csv_rows(text: str) -> List[List[str]]:
 
 
 def bind_mount_arg(src: Path, dst: str, readonly: bool = False) -> str:
-    """Build a Docker --mount bind spec safely even when src contains spaces or commas."""
+    """Build an RFC 4180 CSV Docker --mount bind spec (as parsed by Docker CLI's Go encoding/csv)."""
     src_text = str(src)
-    if "," in src_text:
-        src_spec = f'"{src_text}"'
-    else:
-        src_spec = src_text
-    spec = f"type=bind,src={src_spec},dst={dst}"
+    if has_control_chars(src_text) or "\x00" in src_text:
+        raise ToolError("Mounted host path must not contain control characters or line breaks.")
+    fields = ["type=bind", f"src={src_text}", f"dst={dst}"]
     if readonly:
-        spec += ",readonly"
-    return spec
+        fields.append("readonly")
+    buf = io.StringIO()
+    csv.writer(buf, lineterminator="").writerow(fields)
+    return buf.getvalue()
+
+
+def read_env_setting(name: str, default: str = "") -> str:
+    raw = os.environ.get(name, "")
+    if has_control_chars(raw) or "\x00" in raw:
+        raise ToolError(f"Configured {name} must not contain control characters or line breaks.")
+    return raw.strip() or default
 
 
 def parse_config() -> Dict[str, Any]:
-    image = os.environ.get(IMAGE_SETTING, "").strip() or DEFAULT_IMAGE
+    image = read_env_setting(IMAGE_SETTING, DEFAULT_IMAGE)
     if not IMAGE_REF.match(image) or ".." in image:
         raise ToolError("Configured GPU_COMPUTE_IMAGE is not a valid container image reference.")
 
-    cpus_raw = os.environ.get(CPUS_SETTING, "").strip() or DEFAULT_CPUS
+    cpus_raw = read_env_setting(CPUS_SETTING, DEFAULT_CPUS)
     try:
         cpus_val = float(cpus_raw)
         if not (0.1 <= cpus_val <= 256.0):
@@ -285,15 +390,15 @@ def parse_config() -> Dict[str, Any]:
     except ValueError:
         raise ToolError("Configured GPU_COMPUTE_CPUS must be a number between 0.1 and 256.")
 
-    memory = os.environ.get(MEMORY_SETTING, "").strip() or DEFAULT_MEMORY
+    memory = read_env_setting(MEMORY_SETTING, DEFAULT_MEMORY)
     if not MEM_LIMIT.match(memory):
         raise ToolError("Configured GPU_COMPUTE_MEMORY must look like 8g, 12g or 4096m.")
 
-    shm_size = os.environ.get(SHM_SETTING, "").strip() or DEFAULT_SHM_SIZE
+    shm_size = read_env_setting(SHM_SETTING, DEFAULT_SHM_SIZE)
     if not MEM_LIMIT.match(shm_size):
         raise ToolError("Configured GPU_COMPUTE_SHM_SIZE must look like 1g, 2g or 512m.")
 
-    pids_raw = os.environ.get(PIDS_SETTING, "").strip() or str(DEFAULT_PIDS_LIMIT)
+    pids_raw = read_env_setting(PIDS_SETTING, str(DEFAULT_PIDS_LIMIT))
     try:
         pids_limit = int(pids_raw)
         if not (16 <= pids_limit <= 4096):
@@ -301,7 +406,7 @@ def parse_config() -> Dict[str, Any]:
     except ValueError:
         raise ToolError("Configured GPU_COMPUTE_PIDS_LIMIT must be an integer between 16 and 4096.")
 
-    vram_raw = os.environ.get(VRAM_FRACTION_SETTING, "").strip()
+    vram_raw = read_env_setting(VRAM_FRACTION_SETTING, "")
     vram_fraction: Optional[float] = None
     if vram_raw:
         try:
@@ -312,7 +417,7 @@ def parse_config() -> Dict[str, Any]:
         except ValueError:
             raise ToolError("Configured GPU_COMPUTE_VRAM_FRACTION must be a number between 0.05 and 1.0.")
 
-    python_bin = os.environ.get(PYTHON_SETTING, "").strip() or DEFAULT_PYTHON
+    python_bin = read_env_setting(PYTHON_SETTING, DEFAULT_PYTHON)
     if not PYTHON_BIN.match(python_bin) or ".." in python_bin:
         raise ToolError("Configured GPU_COMPUTE_PYTHON must name a container Python binary such as python or python3.")
 
@@ -327,21 +432,96 @@ def parse_config() -> Dict[str, Any]:
     }
 
 
-def resolve_workspace(default_project: Path) -> Path:
+def is_dangerous_workspace(real: Path, log_dir: Optional[Path] = None) -> bool:
+    """Reject root directories, UNC paths, home/system folders, and anything overlapping plugin/cache/cage state."""
+    if str(real).startswith(("\\\\", "//")):
+        return True
+    if real == real.parent:
+        return True
+    if any(part.lower() == ".claude-cage" for part in real.parts):
+        return True
+    try:
+        if (real / ".claude-cage").exists():
+            return True
+    except OSError:
+        pass
+
+    protected_overlap: List[Path] = [Path(os.path.realpath(HERE))]
+    try:
+        protected_overlap.append(Path(os.path.realpath(log_dir or cache_dir())))
+    except OSError:
+        pass
+    try:
+        home = Path(os.path.realpath(Path.home()))
+        if same_path(real, home):
+            return True
+        protected_overlap.append(home / ".claude-cage")
+    except OSError:
+        pass
+
+    for protected in protected_overlap:
+        if paths_overlap(real, protected):
+            return True
+
+    if IS_WINDOWS:
+        win_trees = [
+            os.environ.get("SystemRoot") or r"C:\Windows",
+            os.environ.get("ProgramFiles") or r"C:\Program Files",
+            os.environ.get("ProgramFiles(x86)") or r"C:\Program Files (x86)",
+            os.environ.get("ProgramData") or r"C:\ProgramData",
+        ]
+        for raw_dir in win_trees:
+            if raw_dir:
+                try:
+                    sys_path = Path(os.path.realpath(raw_dir))
+                    if same_or_inside(real, sys_path):
+                        return True
+                except OSError:
+                    pass
+        for env_key in ("APPDATA", "LOCALAPPDATA"):
+            val = os.environ.get(env_key)
+            if val:
+                try:
+                    if same_path(real, Path(os.path.realpath(val))):
+                        return True
+                except OSError:
+                    pass
+    else:
+        posix_trees = ("/etc", "/proc", "/sys", "/dev", "/boot", "/root", "/bin", "/sbin",
+                       "/lib", "/lib64", "/usr", "/run", "/System", "/Library",
+                       "/var/lib", "/var/log", "/var/run", "/var/spool", "/var/cache")
+        for raw_dir in posix_trees:
+            sys_path = Path(raw_dir)
+            if same_or_inside(real, sys_path):
+                return True
+        posix_exact = ("/var", "/opt", "/home", "/Users")
+        for raw_dir in posix_exact:
+            if same_path(real, Path(raw_dir)):
+                return True
+    return False
+
+
+def resolve_workspace(default_project: Path, log_dir: Optional[Path] = None) -> Path:
     """Resolve optional host-configured GPU_COMPUTE_WORKSPACE override, or fall back to default_project."""
-    raw = os.environ.get(WORKSPACE_SETTING, "").strip()
+    raw = os.environ.get(WORKSPACE_SETTING, "")
+    if len(raw) > 1000 or has_control_chars(raw) or "\x00" in raw:
+        raise ToolError("Configured GPU_COMPUTE_WORKSPACE is not a valid folder path.")
+    raw = raw.strip()
     if not raw:
         return default_project
     if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in ("'", '"'):
         raw = raw[1:-1].strip()
     if not raw:
         return default_project
-    if len(raw) > 1000 or has_control_chars(raw) or "\x00" in raw:
-        raise ToolError("Configured GPU_COMPUTE_WORKSPACE is not a valid folder path.")
-    candidate = Path(os.path.expanduser(raw))
-    if not candidate.is_absolute():
+    if raw.startswith(("\\\\", "//")):
+        raise ToolError("Configured GPU_COMPUTE_WORKSPACE must be a local folder path, not a network or device path.")
+    expanded = os.path.expanduser(raw)
+    if expanded.startswith(("\\\\", "//")):
+        raise ToolError("Configured GPU_COMPUTE_WORKSPACE must be a local folder path, not a network or device path.")
+    candidate = Path(expanded)
+    if not candidate.is_absolute() or candidate.drive.startswith("\\\\"):
         raise ToolError(
-            "Configured GPU_COMPUTE_WORKSPACE must be an absolute folder path "
+            "Configured GPU_COMPUTE_WORKSPACE must be an absolute local folder path "
             "(or leave empty to use the active project)."
         )
     try:
@@ -352,6 +532,11 @@ def resolve_workspace(default_project: Path) -> Path:
         raise ToolError(
             "Configured GPU_COMPUTE_WORKSPACE does not point to an existing folder. "
             "Update the Workspace directory setting or leave it empty."
+        )
+    if is_dangerous_workspace(real, log_dir=log_dir):
+        raise ToolError(
+            "Configured GPU_COMPUTE_WORKSPACE points to a restricted root, system, home, or plugin folder. "
+            "Choose a specific project subfolder instead."
         )
     return real
 
@@ -386,12 +571,12 @@ class Job:
 class GpuServer:
     def __init__(self, project: Path, tools: List[Dict[str, Any]], log_dir: Optional[Path] = None):
         self.default_project = project
+        self.log_dir = log_dir or cache_dir()
         try:
-            self.project = resolve_workspace(project)
+            self.project = resolve_workspace(project, log_dir=self.log_dir)
         except ToolError:
             self.project = project
         self.tools = tools
-        self.log_dir = log_dir or cache_dir()
         self.server_nonce = secrets.token_hex(4)
         self.jobs: Dict[str, Job] = {}
         self.order: List[str] = []
@@ -399,7 +584,7 @@ class GpuServer:
         self.closing = threading.Event()
 
     def active_project(self) -> Path:
-        project = resolve_workspace(self.default_project)
+        project = resolve_workspace(self.default_project, log_dir=self.log_dir)
         self.project = project
         return project
 
@@ -428,16 +613,25 @@ class GpuServer:
                 continue
             posix = raw.replace("\\", "/")
             variants = {raw, posix}
+            if "\\" in raw:
+                variants.add(raw.replace("\\", "\\\\"))
             # Also match 9p mountinfo drive-stripped, octal-space, and JSON-escaped forms (/Users/Foo\040Bar/...)
+            # Never strip into "/" or a short single-segment path like "/MV" which would corrupt ordinary log text.
             if len(posix) >= 3 and posix[1:3] == ":/":
                 no_drive = posix[2:]
-                variants.add(no_drive)
-                variants.add(no_drive.replace(" ", r"\040"))
-                variants.add(no_drive.replace(" ", r"\\040"))
+                segments = [seg for seg in no_drive.split("/") if seg]
+                if len(segments) >= 2 and len(no_drive) >= 8:
+                    variants.add(no_drive)
+                    variants.add(no_drive.replace(" ", r"\040"))
+                    variants.add(no_drive.replace(" ", r"\\040"))
             variants.add(posix.replace(" ", r"\040"))
             variants.add(posix.replace(" ", r"\\040"))
             for variant in sorted(variants, key=len, reverse=True):
-                if variant:
+                if not variant or variant in ("/", "\\"):
+                    continue
+                if IS_WINDOWS:
+                    out = re.sub(re.escape(variant), lambda _m, m=mask: m, out, flags=re.IGNORECASE)
+                else:
                     out = out.replace(variant, mask)
         user_tokens = set()
         for candidate in (os.environ.get("USERNAME"), os.environ.get("USER")):
@@ -470,8 +664,11 @@ class GpuServer:
         candidate = Path(text)
         if candidate.is_absolute() or candidate.drive or text.startswith(("/", "\\")):
             raise ToolError(f"{field} must be relative to the project root, for example src or runs/train.log.")
-        if ".." in re.split(r"[\\/]", text):
+        parts = [p for p in re.split(r"[\\/]", text) if p]
+        if ".." in parts:
             raise ToolError(f"{field} must not contain '..'.")
+        if has_windows_reserved_name(parts):
+            raise ToolError(f"{field} uses a reserved device name or trailing dot/space.")
         return root / candidate
 
     def checked_inside(self, path: Path, field: str, project: Optional[Path] = None) -> Path:
@@ -481,20 +678,83 @@ class GpuServer:
             raise ToolError(f"{field} points outside the project.")
         return real
 
-    def log_in_project(self, value: Any, project: Optional[Path] = None) -> Path:
-        root = project or self.project
-        path = self.project_path(value, "log_file", root)
+    def open_safe_project_log(self, value: Any, project: Path) -> Tuple[BinaryIO, str]:
+        """Validate log_file and open a single write-only handle inside project without following
+        symlinks or Windows reparse points/junctions. Never reopened by path or read back by host."""
+        path = self.project_path(value, "log_file", project)
         if path.suffix.lower() not in (".log", ".txt"):
             raise ToolError("log_file must end in .log or .txt.")
-        existing = path.parent
-        while not existing.exists():
-            existing = existing.parent
-        self.checked_inside(existing, "log_file", root)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        target = self.checked_inside(path.parent, "log_file", root) / path.name
-        if target.is_symlink() or target.is_dir():
+        rel_parts = [p for p in Path(plain_string(value, "log_file")).parts if p not in ("", ".")]
+        if not rel_parts:
             raise ToolError("log_file must name a plain file in the project.")
-        return target
+        shown = Path(*rel_parts).as_posix()
+
+        if not IS_WINDOWS:
+            o_nofollow = getattr(os, "O_NOFOLLOW", 0)
+            o_directory = getattr(os, "O_DIRECTORY", 0)
+            dir_fd = os.open(str(project), os.O_RDONLY | o_directory)
+            try:
+                for seg in rel_parts[:-1]:
+                    try:
+                        os.mkdir(seg, 0o755, dir_fd=dir_fd)
+                    except FileExistsError:
+                        pass
+                    try:
+                        next_fd = os.open(seg, os.O_RDONLY | o_directory | o_nofollow, dir_fd=dir_fd)
+                    except OSError:
+                        raise ToolError("log_file parent must be a real folder inside the project.")
+                    os.close(dir_fd)
+                    dir_fd = next_fd
+                flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | o_nofollow
+                try:
+                    fd = os.open(rel_parts[-1], flags, 0o600, dir_fd=dir_fd)
+                except OSError:
+                    raise ToolError("log_file must name a plain file in the project.")
+                try:
+                    if not stat.S_ISREG(os.fstat(fd).st_mode):
+                        raise ToolError("log_file must name a plain file in the project.")
+                except Exception:
+                    os.close(fd)
+                    raise
+                return os.fdopen(fd, "wb"), shown
+            finally:
+                os.close(dir_fd)
+
+        # Windows: walk each segment checking reparse points/junctions, open WITHOUT O_TRUNC,
+        # verify the OS handle's final kernel path is strictly inside project, then truncate.
+        cur = project
+        for seg in rel_parts[:-1]:
+            cur = cur / seg
+            try:
+                st = os.lstat(cur)
+                if is_reparse_or_link(st) or not stat.S_ISDIR(st.st_mode):
+                    raise ToolError("log_file parent must be a real folder inside the project.")
+            except FileNotFoundError:
+                try:
+                    os.mkdir(cur)
+                except OSError:
+                    raise ToolError("log_file parent folder could not be created.")
+                st = os.lstat(cur)
+                if is_reparse_or_link(st) or not stat.S_ISDIR(st.st_mode):
+                    raise ToolError("log_file parent must be a real folder inside the project.")
+        target = cur / rel_parts[-1]
+        try:
+            st = os.lstat(target)
+            if is_reparse_or_link(st) or not stat.S_ISREG(st.st_mode):
+                raise ToolError("log_file must name a plain file in the project.")
+        except FileNotFoundError:
+            pass
+        try:
+            fd = os.open(str(target), os.O_WRONLY | os.O_CREAT | getattr(os, "O_BINARY", 0))
+        except OSError:
+            raise ToolError("log_file could not be opened safely in the project.")
+        try:
+            verify_windows_handle_inside(fd, project)
+            os.ftruncate(fd, 0)
+        except Exception:
+            os.close(fd)
+            raise
+        return os.fdopen(fd, "wb"), shown
 
     def resolve_cwd(self, value: Any, project: Optional[Path] = None) -> Path:
         root = project or self.project
@@ -536,14 +796,17 @@ class GpuServer:
         extra_env: Dict[str, str],
         inner_command: List[str],
         project: Optional[Path] = None,
+        interactive: bool = False,
     ) -> List[str]:
         """Construct a hardened offline GPU container invocation."""
         cmd: List[str] = [
-            docker, "run", "--rm", "--init",
+            docker, "run", "--rm", "--init", "--pull=never", "--log-driver=none",
             "--name", container_name,
             "--label", "gpu-compute.managed=1",
             "--label", f"gpu-compute.server={self.server_nonce}",
         ]
+        if interactive:
+            cmd.append("-i")
         if job_id:
             cmd += ["--label", f"gpu-compute.job={job_id}"]
 
@@ -561,6 +824,8 @@ class GpuServer:
             "--memory", config["memory"],
             "--pids-limit", str(config["pids_limit"]),
         ]
+        if not IS_WINDOWS and hasattr(os, "getuid") and hasattr(os, "getgid"):
+            cmd += ["--user", f"{os.getuid()}:{os.getgid()}"]
 
         if mount_project:
             cmd += ["--mount", bind_mount_arg(project or self.project, "/workspace", readonly=False)]
@@ -627,9 +892,14 @@ class GpuServer:
         config = parse_config()
         project = self.active_project()
 
-        # Run both GPU metrics and PyTorch CUDA probe INSIDE an isolated, network-disabled container
-        # using the read-only mounted helper /opt/gpu-sandbox/probe.py.
-        # Notice: no GPU hardware UUID, no host OS/release, no host project path, no host Python path.
+        # Run GPU metrics and PyTorch/OpenGL probe INSIDE an isolated, network-disabled container
+        # by streaming the read-only probe script via stdin (works with both the bundled Dockerfile
+        # image and official PyTorch images, without bind-mounting host plugin files).
+        try:
+            probe_script = PROBE_PATH.read_text(encoding="utf-8")
+        except OSError as exc:
+            raise ToolError(f"GPU probe script is missing: {self.sanitize_error(str(exc))}")
+
         probe_name = f"gpu-compute-probe-{self.server_nonce}-{secrets.token_hex(3)}"
         cmd = self.build_docker_run(
             docker=docker,
@@ -640,12 +910,19 @@ class GpuServer:
             mount_project=False,
             devices=None,
             extra_env={},
-            inner_command=[config["python"], "/opt/gpu-sandbox/probe.py"],
+            inner_command=[config["python"], "-"],
+            interactive=True,
         )
-        res = run_quick(cmd, timeout=PROBE_TIMEOUT)
+        res = run_quick(cmd, timeout=PROBE_TIMEOUT, stdin_text=probe_script)
         if res["code"] != 0:
             self.remove_container(probe_name, timeout=10)
-            detail = self.sanitize_error((res["err"] or res["out"])[-1500:])
+            raw_err = (res["err"] or res["out"])[-1500:]
+            detail = self.sanitize_error(raw_err)
+            if "unable to find image" in raw_err.lower() or "no such image" in raw_err.lower():
+                raise ToolError(
+                    f"Configured container image '{config['image']}' is not present locally "
+                    f"(--pull=never is enforced for offline isolation). Build or load it locally first. Detail: {detail}"
+                )
             raise ToolError(f"GPU container probe failed: {detail}")
         lines = res["out"].strip().splitlines()
         if not lines:
@@ -655,12 +932,20 @@ class GpuServer:
         except ValueError:
             raise ToolError(f"GPU container probe returned unreadable output: {self.sanitize_error(res['out'][-500:])}")
 
+        py_info = dict(payload.get("python", {})) if isinstance(payload.get("python"), dict) else {}
+        if isinstance(py_info.get("torch_error"), str):
+            py_info["torch_error"] = self.redact_text(py_info["torch_error"])
+        gfx_info = dict(payload["graphics"]) if isinstance(payload.get("graphics"), dict) else None
+        if gfx_info is not None and isinstance(gfx_info.get("gl_error"), str):
+            gfx_info["gl_error"] = self.redact_text(gfx_info["gl_error"])
+        gpu_error = self.redact_text(payload["gpu_error"]) if isinstance(payload.get("gpu_error"), str) else None
+
         return {
             "backend": "docker-gpu-sandbox",
             "gpus": payload.get("gpus", []),
-            **({"gpu_error": payload["gpu_error"]} if "gpu_error" in payload else {}),
-            "python": payload.get("python", {}),
-            **({"graphics": payload["graphics"]} if "graphics" in payload else {}),
+            **({"gpu_error": gpu_error} if gpu_error is not None else {}),
+            "python": py_info,
+            **({"graphics": gfx_info} if gfx_info is not None else {}),
             "limits": {
                 "network": "none",
                 "cpus": config["cpus"],
@@ -759,7 +1044,7 @@ class GpuServer:
         args = arguments.get("args")
         if not isinstance(args, list) or len(args) > 64 or not all(isinstance(a, str) for a in args):
             raise ToolError("args must be a list of at most 64 strings.")
-        if any(has_control_chars(a) or "\x00" in a or len(a) > 1000 for a in args):
+        if any(has_control_chars(a, allow_newlines=True) or "\x00" in a or len(a) > 1000 for a in args):
             raise ToolError("args must not contain control characters or items over 1000 characters.")
         if runner in ("python", "uv") and not args:
             raise ToolError(f"args must name what {runner} should run, for example [\"train.py\"].")
@@ -775,22 +1060,23 @@ class GpuServer:
             if not isinstance(devices, str) or len(devices) > 64 or not GPU_INDEXES.match(devices):
                 raise ToolError("cuda_visible_devices must be comma-separated GPU indexes such as '0' or '0,1'.")
 
-        extra_raw = arguments.get("env")
-        if extra_raw is None:
-            extra_raw = {}
+        if "env" not in arguments:
+            extra_raw: Any = {}
+        else:
+            extra_raw = arguments["env"]
         if not isinstance(extra_raw, dict) or len(extra_raw) > 32:
             raise ToolError("env must be an object with at most 32 variables.")
         extra_env: Dict[str, str] = {}
         seen_upper = set()
         for key, value in extra_raw.items():
             upper = key.upper() if isinstance(key, str) else ""
-            if (not isinstance(key, str) or not ENV_NAME.match(key)
+            if (not isinstance(key, str) or "\n" in key or "\r" in key or not ENV_NAME.match(key)
                     or upper in FORBIDDEN_ENV_EXACT
                     or upper.startswith(FORBIDDEN_ENV_PREFIXES)):
                 raise ToolError(f"env variable name {key!r} is not allowed.")
             if upper in seen_upper:
                 raise ToolError(f"env variable name {key!r} conflicts case-insensitively with another variable.")
-            if not isinstance(value, str) or len(value) > 1000 or has_control_chars(value) or "\n" in value or "\r" in value:
+            if not isinstance(value, str) or len(value) > 1000 or has_control_chars(value):
                 raise ToolError(f"env variable {key} must be a single-line string of at most 1000 characters.")
             seen_upper.add(upper)
             extra_env[key] = value
@@ -818,25 +1104,42 @@ class GpuServer:
             ] + inner_command
             display_command = ["xvfb-run"] + display_command
 
-        with self.lock:
-            running = sum(1 for job in self.jobs.values() if job.state == "running")
-            if running >= MAX_RUNNING:
-                raise ToolError(f"{running} jobs are already running; wait for one or cancel it with gpu_job.")
-            job_id = time.strftime("%Y%m%d-%H%M%S", time.gmtime()) + "-" + secrets.token_hex(2)
-            while job_id in self.jobs:
-                job_id = time.strftime("%Y%m%d-%H%M%S", time.gmtime()) + "-" + secrets.token_hex(2)
+        mirror_fh: Optional[BinaryIO] = None
+        log_shown = "<cache>"
+        if "log_file" in arguments:
+            if arguments["log_file"] is None:
+                raise ToolError("log_file must be a project-relative .log or .txt path.")
+            mirror_fh, log_shown = self.open_safe_project_log(arguments["log_file"], project)
 
-        log_value = arguments.get("log_file")
-        if log_value:
-            log_path = self.log_in_project(log_value, project)
-        else:
+        try:
             self.log_dir.mkdir(parents=True, exist_ok=True)
             with self.lock:
+                if self.closing.is_set():
+                    raise ToolError("The server is shutting down.")
+                running = sum(1 for j in self.jobs.values() if j.state == "running")
+                if running >= MAX_RUNNING:
+                    raise ToolError(f"{running} jobs are already running; wait for one or cancel it with gpu_job.")
+                job_id = time.strftime("%Y%m%d-%H%M%S", time.gmtime()) + "-" + secrets.token_hex(2)
+                while job_id in self.jobs:
+                    job_id = time.strftime("%Y%m%d-%H%M%S", time.gmtime()) + "-" + secrets.token_hex(2)
                 active_logs = {os.path.normcase(str(j.log_path)) for j in self.jobs.values() if j.state == "running"}
+                private_log_path = self.log_dir / f"{job_id}.log"
+                active_logs.add(os.path.normcase(str(private_log_path)))
+                container_name = f"gpu-compute-{job_id}"
+                job = Job(job_id, container_name, display_command, project, cwd, private_log_path, log_shown, timeout)
+                # Reserve the job slot atomically before Popen so MAX_RUNNING and stop_all() cannot race.
+                self.jobs[job_id] = job
+                self.order.append(job_id)
+                self.forget_old_jobs()
             prune_logs(self.log_dir, protect=active_logs)
-            log_path = self.log_dir / f"{job_id}.log"
+        except Exception:
+            if mirror_fh is not None:
+                try:
+                    mirror_fh.close()
+                except OSError:
+                    pass
+            raise
 
-        container_name = f"gpu-compute-{job_id}"
         docker_cmd = self.build_docker_run(
             docker=docker,
             config=config,
@@ -850,7 +1153,6 @@ class GpuServer:
             project=project,
         )
 
-        job = Job(job_id, container_name, display_command, project, cwd, log_path, self.shown_path(log_path, project), timeout)
         popen: Dict[str, Any] = {"stdin": subprocess.DEVNULL, "stdout": subprocess.PIPE,
                                  "stderr": subprocess.STDOUT, "bufsize": 0, "shell": False}
         if IS_WINDOWS:
@@ -858,22 +1160,41 @@ class GpuServer:
         else:
             popen["start_new_session"] = True
         try:
-            # Touch the log file before starting the container so immediate reads succeed.
-            with open(log_path, "wb"):
+            # Touch the private authoritative log file before starting the container so immediate reads succeed.
+            with open(private_log_path, "wb"):
                 pass
-            job.proc = subprocess.Popen(docker_cmd, **popen)
+            proc = subprocess.Popen(docker_cmd, **popen)
         except OSError as exc:
+            if mirror_fh is not None:
+                try:
+                    mirror_fh.close()
+                except OSError:
+                    pass
+            with self.lock:
+                self.jobs.pop(job_id, None)
+                if job_id in self.order:
+                    self.order.remove(job_id)
             raise ToolError(f"Could not start container runtime: {self.sanitize_error(str(exc))}")
 
+        with self.lock:
+            job.proc = proc
+            shutting_down = self.closing.is_set()
+        if shutting_down:
+            if mirror_fh is not None:
+                try:
+                    mirror_fh.close()
+                except OSError:
+                    pass
+            self.stop(job)
+            with self.lock:
+                job.state = "cancelled"
+            job.done.set()
+            raise ToolError("The server is shutting down.")
+
         job.log_thread = threading.Thread(
-            target=self.pump_log, args=(job, max_log_bytes()), name=f"log-{job_id}", daemon=True,
+            target=self.pump_log, args=(job, max_log_bytes(), mirror_fh), name=f"log-{job_id}", daemon=True,
         )
         job.log_thread.start()
-
-        with self.lock:
-            self.jobs[job_id] = job
-            self.order.append(job_id)
-            self.forget_old_jobs()
         threading.Thread(target=self.watch, args=(job,), name=f"job-{job_id}", daemon=True).start()
 
         self.wait_for(job, wait, cancel)
@@ -920,41 +1241,102 @@ class GpuServer:
 
     # -- jobs
 
-    def pump_log(self, job: Job, limit: int) -> None:
-        """Stream container output to disk up to `limit` bytes, then drain remaining bytes
+    def pump_log(self, job: Job, limit: int, mirror_fh: Optional[BinaryIO] = None) -> None:
+        """Stream container output through redaction to the private log file (and optional
+        pre-opened project mirror handle) up to `limit` bytes, then drain remaining bytes
         without blocking the child process."""
         proc = job.proc
         if proc is None or proc.stdout is None:
+            if mirror_fh is not None:
+                try:
+                    mirror_fh.close()
+                except OSError:
+                    pass
             return
         written = 0
         truncated = False
+        decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+        buf = ""
+
+        def emit_text(fh: BinaryIO, text: str) -> None:
+            nonlocal written, truncated, mirror_fh
+            if not text or truncated:
+                return
+            data = self.redact_text(text).encode("utf-8", errors="replace")
+            remaining = limit - written
+            if remaining > 0:
+                to_write = data[:remaining]
+                fh.write(to_write)
+                if mirror_fh is not None:
+                    try:
+                        mirror_fh.write(to_write)
+                    except OSError:
+                        try:
+                            mirror_fh.close()
+                        except OSError:
+                            pass
+                        mirror_fh = None
+                written += len(to_write)
+                if len(to_write) < len(data):
+                    marker = f"\n[gpu-compute] log output truncated after {limit} bytes\n".encode("utf-8")
+                    fh.write(marker)
+                    if mirror_fh is not None:
+                        try:
+                            mirror_fh.write(marker)
+                        except OSError:
+                            pass
+                    truncated = True
+                    with self.lock:
+                        job.log_truncated = True
+                fh.flush()
+                if mirror_fh is not None:
+                    try:
+                        mirror_fh.flush()
+                    except OSError:
+                        pass
+            else:
+                marker = f"\n[gpu-compute] log output truncated after {limit} bytes\n".encode("utf-8")
+                fh.write(marker)
+                fh.flush()
+                if mirror_fh is not None:
+                    try:
+                        mirror_fh.write(marker)
+                        mirror_fh.flush()
+                    except OSError:
+                        pass
+                truncated = True
+                with self.lock:
+                    job.log_truncated = True
+
         try:
             with open(job.log_path, "wb") as fh:
                 while True:
                     chunk = proc.stdout.read(8192)
                     if not chunk:
                         break
-                    if not truncated:
-                        remaining = limit - written
-                        if remaining > 0:
-                            to_write = chunk[:remaining]
-                            fh.write(to_write)
-                            written += len(to_write)
-                            if len(to_write) < len(chunk):
-                                fh.write(f"\n[gpu-compute] log output truncated after {limit} bytes\n".encode("utf-8"))
-                                truncated = True
-                                with self.lock:
-                                    job.log_truncated = True
-                            fh.flush()
-                        else:
-                            fh.write(f"\n[gpu-compute] log output truncated after {limit} bytes\n".encode("utf-8"))
-                            fh.flush()
-                            truncated = True
-                            with self.lock:
-                                job.log_truncated = True
+                    if truncated:
+                        continue
+                    buf += decoder.decode(chunk, final=False)
+                    cut = max(buf.rfind("\n"), buf.rfind("\r"))
+                    if cut >= 0:
+                        emit_text(fh, buf[:cut + 1])
+                        buf = buf[cut + 1:]
+                    elif len(buf) > 16384:
+                        # Keep a 512-char overlap so long single-line tokens (UUID/path) are never split.
+                        emit_text(fh, buf[:-512])
+                        buf = buf[-512:]
+                if not truncated:
+                    buf += decoder.decode(b"", final=True)
+                    if buf:
+                        emit_text(fh, buf)
         except OSError:
             pass
         finally:
+            if mirror_fh is not None:
+                try:
+                    mirror_fh.close()
+                except OSError:
+                    pass
             try:
                 proc.stdout.close()
             except OSError:
@@ -1037,9 +1419,12 @@ class GpuServer:
             return
         docker = find_docker()
         if docker:
-            # Remove every running container in one batched call to fit inside Cage's ~2s stop budget.
+            # Remove every running container in one batched call to fit inside the ~2s stop budget.
             names = [job.container_name for job in running]
-            run_quick([docker, "rm", "-f"] + names, timeout=max(1, int(SHUTDOWN_BUDGET)))
+            res = run_quick([docker, "rm", "-f"] + names, timeout=SHUTDOWN_BUDGET)
+            if res["code"] != 0:
+                for name in names:
+                    run_quick([docker, "rm", "-f", name], timeout=0.5)
         for job in running:
             proc = job.proc
             if proc is not None and proc.poll() is None:
@@ -1231,13 +1616,22 @@ class Connection:
             self.reply(req_id, result)
 
     def serve(self, stdin) -> None:
-        for raw in stdin:
+        while True:
+            try:
+                raw = stdin.readline()
+            except UnicodeDecodeError as exc:
+                self.error(None, -32700, f"Decode error: {exc}")
+                continue
+            except OSError:
+                break
+            if raw == "":
+                break
             line = raw.strip()
             if not line:
                 continue
             try:
                 msg = json.loads(line)
-            except ValueError as exc:
+            except (ValueError, RecursionError) as exc:
                 self.error(None, -32700, f"Parse error: {exc}")
                 continue
             try:
@@ -1265,29 +1659,38 @@ def main() -> None:
         sys.exit(2)
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
-        sys.stdin.reconfigure(encoding="utf-8")
+        sys.stdin.reconfigure(encoding="utf-8", errors="replace")
     server = GpuServer(project, load_tools())
     connection = Connection(server)
 
     shutdown_started = threading.Event()
 
-    def shutdown(*_args: Any) -> None:
+    def shutdown() -> None:
         if shutdown_started.is_set():
             return
         shutdown_started.set()
         server.stop_all()
-        sys.stdout.flush()
+        try:
+            sys.stdout.flush()
+        except OSError:
+            pass
         os._exit(0)
 
+    def handle_signal(*_args: Any) -> None:
+        # Avoid acquiring locks inside a POSIX signal handler; interrupt main loop so finally runs shutdown().
+        server.closing.set()
+        raise SystemExit(0)
+
     if not IS_WINDOWS:
-        signal.signal(signal.SIGTERM, shutdown)
-        signal.signal(signal.SIGHUP, shutdown)
+        signal.signal(signal.SIGTERM, handle_signal)
+        signal.signal(signal.SIGHUP, handle_signal)
     try:
         connection.serve(sys.stdin)
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, SystemExit):
         pass
-    # The client closed the connection: containers it can no longer follow are removed.
-    shutdown()
+    finally:
+        # The client closed the connection or signaled exit: remove containers it can no longer follow.
+        shutdown()
 
 
 if __name__ == "__main__":

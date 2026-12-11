@@ -9,54 +9,54 @@
   },
   "ru": {
     "displayName": "Локальные GPU-вычисления",
-    "description": "Показывает состояние видеокарт и занятость видеопамяти этого компьютера; после вашего подтверждения запускает обучение или тесты на Python на локальном GPU в текущем проекте и возвращает журнал и результаты."
+    "description": "Показывает состояние видеокарт, память и ускорение графики; после подтверждения запускает обучение, тесты Python и рендеринг WebGL2/OpenGL в изолированном офлайн-контейнере GPU и возвращает очищенные журналы и результаты."
   },
   "ar": {
     "displayName": "حوسبة GPU المحلية",
-    "description": "يعرض حالة بطاقات الرسوميات واستخدام ذاكرتها على هذا الكمبيوتر، وبعد موافقتك يشغّل مهام تدريب أو اختبار بلغة Python على وحدة GPU المحلية داخل المشروع الحالي ويعيد السجلات والنتائج."
+    "description": "يعرض حالة بطاقات الرسوميات والذاكرة وتسريع الرسوم؛ بعد موافقتك يشغّل مهام تدريب واختبار Python وتصيير WebGL2/OpenGL داخل حاوية GPU معزولة بدون شبكة ويعيد السجلات المنقحة والنتائج."
   },
   "fa": {
     "displayName": "محاسبات GPU محلی",
-    "description": "وضعیت کارت‌های گرافیک و مصرف حافظهٔ آن‌ها را در این رایانه نشان می‌دهد و پس از تأیید شما، کارهای آموزش یا آزمون پایتون را با GPU محلی در پروژهٔ فعلی اجرا می‌کند و گزارش‌ها و نتایج را برمی‌گرداند."
+    "description": "وضعیت کارت گرافیک، حافظه و شتاب گرافیکی را نمایش می‌دهد؛ پس از تأیید شما آموزش، آزمون Python و رندر WebGL2/OpenGL را در ظرف GPU ایزوله و آفلاین اجرا کرده و گزارش‌های پاکسازی‌شده و نتایج را برمی‌گرداند."
   },
   "ko": {
     "displayName": "로컬 GPU 연산",
-    "description": "이 컴퓨터의 GPU 상태와 메모리 사용량을 확인하고, 승인을 받은 뒤 현재 프로젝트에서 로컬 GPU로 Python 학습 또는 테스트 작업을 실행하여 로그와 결과를 돌려줍니다."
+    "description": "로컬 GPU 상태, 메모리 및 그래픽 가속을 확인하고 승인 후 네트워크가 차단된 격리 GPU 컨테이너에서 Python 학습, 테스트, WebGL2/OpenGL 렌더링을 실행해 정제된 로그와 결과를 반환합니다."
   },
   "es": {
     "displayName": "Cómputo GPU local",
-    "description": "Muestra el estado de las GPU de este equipo y el uso de su memoria; tras tu aprobación, ejecuta trabajos de entrenamiento o pruebas en Python con la GPU local dentro del proyecto actual y devuelve los registros y resultados."
+    "description": "Muestra el estado de las GPU, la memoria y la aceleración gráfica; tras tu aprobación, ejecuta entrenamiento y pruebas de Python o renderizado WebGL2/OpenGL en un contenedor GPU aislado sin red y devuelve registros depurados y resultados."
   },
   "my": {
     "displayName": "စက်တွင်း GPU တွက်ချက်မှု",
-    "description": "ဤကွန်ပျူတာရှိ GPU အခြေအနေနှင့် မှတ်ဉာဏ်အသုံးပြုမှုကို ပြသပြီး၊ သင်အတည်ပြုပြီးနောက် လက်ရှိပရောဂျက်တွင် စက်တွင်း GPU ဖြင့် Python လေ့ကျင့်မှု သို့မဟုတ် စမ်းသပ်မှုအလုပ်များကို လုပ်ဆောင်ကာ မှတ်တမ်းနှင့် ရလဒ်များကို ပြန်ပေးသည်။"
+    "description": "GPU အခြေအနေ၊ မှတ်ဉာဏ်နှင့် ဂရပ်ဖစ်အရှိန်မြှင့်မှုကို ပြသပြီး သင်အတည်ပြုပြီးနောက် ကွန်ရက်ဖြတ်တောက်ထားသော သီးခြား GPU ကွန်တိန်နာအတွင်း Python လေ့ကျင့်မှု၊ စမ်းသပ်မှုနှင့် WebGL2/OpenGL ရုပ်ပုံထုတ်လုပ်မှုများကို လုပ်ဆောင်ကာ သန့်စင်ထားသော မှတ်တမ်းနှင့် ရလဒ်များကို ပြန်ပေးသည်။"
   },
   "be": {
     "displayName": "Лакальныя GPU-вылічэнні",
-    "description": "Паказвае стан відэакарт і занятасць відэапамяці гэтага камп'ютара; пасля вашага пацвярджэння запускае навучанне або тэсты на Python на лакальным GPU у бягучым праекце і вяртае журнал і вынікі."
+    "description": "Паказвае стан відэакарт, памяць і паскарэнне графікі; пасля пацвярджэння запускае навучанне, тэсты Python і рэндэрынг WebGL2/OpenGL у ізаляваным афлайн-кантэйнеры GPU і вяртае ачышчаныя журналы і вынікі."
   },
   "ps": {
     "displayName": "سیمه ییز GPU محاسبه",
-    "description": "د دې کمپیوټر د GPU حالت او د حافظې کارونه ښيي، او ستاسو له تایید وروسته په اوسني پروژه کې د ځایي GPU سره د Python روزنې یا ازموینې دندې چلوي او لاګونه او پایلې بیرته ورکوي."
+    "description": "د GPU حالت، حافظه او ګرافیک چټکتیا ښيي؛ ستاسو له تایید وروسته په جلا او بې شبکې GPU کانټینر کې د Python روزنه، ازموینه او WebGL2/OpenGL رینډر چلوي او پاک شوي لاګونه او پایلې بیرته ورکوي."
   },
   "prs": {
     "displayName": "محاسبات GPU محلی",
-    "description": "وضعیت GPU و مصرف حافظهٔ آن را در این کمپیوتر نشان می‌دهد و پس از تأیید شما، کارهای آموزش یا آزمایش پایتون را با GPU محلی در پروژهٔ فعلی اجرا کرده و گزارش‌ها و نتایج را برمی‌گرداند."
+    "description": "وضعیت GPU، حافظه و شتاب گرافیکی را نشان می‌دهد؛ پس از تأیید شما آموزش، آزمایش Python و رندر WebGL2/OpenGL را در ظرف GPU ایزوله و بدون شبکه اجرا کرده و گزارش‌های پاکسازی‌شده و نتایج را برمی‌گرداند."
   },
   "am": {
     "displayName": "የአካባቢ GPU ስሌት",
-    "description": "የዚህን ኮምፒውተር GPU ሁኔታ እና የማህደረ ትውስታ አጠቃቀም ያሳያል፤ ካጸደቁ በኋላ አሁን ባለው ፕሮጀክት ውስጥ በአካባቢው GPU የPython ስልጠና ወይም ሙከራ ሥራዎችን ያሂዳል፣ መዝገቦችንና ውጤቶችን ይመልሳል።"
+    "description": "የGPU ሁኔታን፣ ማህደረ ትውስታን እና የግራፊክስ ፍጥነትን ያሳያል፤ ካጸደቁ በኋላ ከአውታረ መረብ በተለየ GPU ኮንቴይነር ውስጥ የPython ስልጠና፣ ሙከራ እና WebGL2/OpenGL ሬንደሪንግን ያሂዳል እንዲሁም የተጸዱ መዝገቦችንና ውጤቶችን ይመልሳል።"
   },
   "so": {
     "displayName": "Xisaabinta GPU Maxalliga",
-    "description": "Wuxuu muujiyaa xaaladda GPU-yada kombiyuutarkan iyo isticmaalka xusuustooda; markaad oggolaato kadib, wuxuu mashruuca hadda furan ku socodsiiyaa hawlaha tababarka ama tijaabada Python isagoo adeegsanaya GPU-ga maxalliga ah, wuxuuna soo celiyaa diiwaannada iyo natiijooyinka."
+    "description": "Wuxuu muujiyaa xaaladda GPU, xusuusta iyo dardargelinta garaafyada; markaad oggolaato kadib wuxuu ku socodsiiyaa tababarka iyo tijaabada Python ama sawiridda WebGL2/OpenGL gudaha weel GPU oo go'doonsan oo aan shabakad lahayn, wuxuuna soo celiyaa diiwaanno nadiif ah iyo natiijooyin."
   },
   "ti": {
     "displayName": "ከባቢያዊ GPU ሕሳብ",
-    "description": "ኩነታት GPU ናይዚ ኮምፒዩተርን ኣጠቓቕማ ዝኽሩን የርኢ፤ ድሕሪ ፍቓድካ ኣብቲ ሕጂ ዘሎ ፕሮጀክት ብከባቢያዊ GPU ናይ Python ስልጠና ወይ ፈተና ስራሓት የካይድ፣ መዝገባትን ውጽኢታትን ይመልስ።"
+    "description": "ኩነታት GPU፣ ዝኽሪን ፍጥነት ግራፊክስን የርኢ፤ ድሕሪ ፍቓድካ ካብ መርበብ ኣብ ዝተፈለየ GPU ኮንቴይነር ናይ Python ስልጠና፣ ፈተናን WebGL2/OpenGL ሬንደሪንግን የካይድ፣ ዝጸረዩ መዝገባትን ውጽኢታትን ይመልስ።"
   },
   "fr": {
     "displayName": "Calcul GPU local",
-    "description": "Affiche l'état des GPU de cet ordinateur et l'occupation de leur mémoire ; après votre accord, lance des entraînements ou des tests Python sur le GPU local dans le projet ouvert et renvoie les journaux et les résultats."
+    "description": "Affiche l'état des GPU, la mémoire et l'accélération graphique ; après votre accord, exécute l'entraînement, les tests Python et le rendu WebGL2/OpenGL dans un conteneur GPU isolé hors ligne et renvoie les journaux nettoyés et les résultats."
   }
 }

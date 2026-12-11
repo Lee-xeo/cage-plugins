@@ -44,7 +44,7 @@ class FakeDockerHarness:
         self.state_dir.mkdir(parents=True, exist_ok=True)
         self.py_script = tmpdir / "fake_docker.py"
         self.py_script.write_text(textwrap.dedent(r"""
-            import json, os, signal, subprocess, sys, time
+            import csv, io, json, os, signal, subprocess, sys, time
             from pathlib import Path
 
             STATE = Path(os.environ["FAKE_DOCKER_STATE"])
@@ -59,11 +59,11 @@ class FakeDockerHarness:
                 while i < len(argv):
                     a = argv[i]
                     if a in ("--rm", "--init", "--read-only", "--network=none", "--cap-drop=ALL",
-                             "--security-opt=no-new-privileges:true"):
+                             "--security-opt=no-new-privileges:true", "--pull=never", "--log-driver=none", "-i"):
                         opts["flags"].append(a)
                         i += 1
                     elif a in ("--name", "--gpus", "--shm-size", "--cpus", "--memory", "--pids-limit",
-                               "--workdir", "--tmpfs", "--label", "--mount", "-v", "--device", "-e"):
+                               "--workdir", "--tmpfs", "--label", "--mount", "-v", "--device", "-e", "--user"):
                         val = argv[i + 1]
                         if a in ("--mount", "-v"):
                             opts["mounts"].append(val)
@@ -95,7 +95,10 @@ class FakeDockerHarness:
                 if cmd and cmd[0] == "nvidia-smi":
                     print("0, 1200, 15176, 16376", flush=True)
                     sys.exit(0)
-                if cmd and cmd[0] == "python" and len(cmd) >= 2 and cmd[1] == "/opt/gpu-sandbox/probe.py":
+                if cmd and cmd[0] == "python" and len(cmd) >= 2 and cmd[1] == "-":
+                    script_text = sys.stdin.read()
+                    if "probe_graphics" not in script_text:
+                        sys.exit(3)
                     print(json.dumps({
                         "gpus": [{
                             "index": "0", "name": "NVIDIA GeForce RTX 4080 SUPER",
@@ -107,18 +110,20 @@ class FakeDockerHarness:
                             "python_version": "3.11.9", "torch_version": "2.6.0+cu126",
                             "cuda_available": True, "cuda_version": "12.6",
                             "hip_version": None, "cudnn_version": 90501,
-                            "devices": ["NVIDIA GeForce RTX 4080 SUPER"]
+                            "devices": ["NVIDIA GeForce RTX 4080 SUPER"],
+                            "vram_hook_available": True,
                         }
                     }), flush=True)
                     sys.exit(0)
 
-                # Translate /workspace mount back to host project folder for local fake execution
+                # Translate /workspace mount back to host project folder using strict RFC 4180 CSV (matching Docker CLI)
                 project = None
                 for m in opts["mounts"]:
-                    if "dst=/workspace" in m:
-                        for part in m.split(","):
-                            if part.startswith("src="):
-                                project = part[4:].strip('"')
+                    if m.startswith("type=bind"):
+                        row = next(csv.reader(io.StringIO(m), strict=True))
+                        kv = dict(field.split("=", 1) for field in row if "=" in field)
+                        if kv.get("dst") == "/workspace":
+                            project = kv.get("src")
                 wd = opts.get("workdir", "/workspace")
                 if project and wd.startswith("/workspace"):
                     rel = wd[len("/workspace"):].lstrip("/")
@@ -317,8 +322,8 @@ class GpuComputeUnitTest(unittest.TestCase):
         recorded = list(self.fake.state_dir.glob("gpu-compute-probe-*.json"))
         self.assertTrue(recorded)
         opts = json.loads(recorded[0].read_text(encoding="utf-8"))
-        for req_flag in ("--rm", "--init", "--network=none", "--cap-drop=ALL",
-                         "--security-opt=no-new-privileges:true", "--read-only"):
+        for req_flag in ("--rm", "--init", "--pull=never", "--log-driver=none", "--network=none",
+                         "--cap-drop=ALL", "--security-opt=no-new-privileges:true", "--read-only", "-i"):
             self.assertIn(req_flag, opts["flags"])
         self.assertEqual(opts["env"]["TZ"], "UTC")
         self.assertEqual(opts["env"]["HF_HUB_OFFLINE"], "1")
@@ -478,6 +483,15 @@ class GpuComputeUnitTest(unittest.TestCase):
             {"runner": "python", "args": ["ok.py"], "env": []},
             {"runner": "python", "args": ["ok.py"], "env": {"GALLIUM_DRIVER": "llvmpipe"}},
             {"runner": "python", "args": ["ok.py"], "env": {"GPU_COMPUTE_WORKSPACE": "/tmp"}},
+            {"runner": "python", "args": ["ok.py"], "env": {"PATH\n": "/tmp"}},
+            {"runner": "python", "args": ["ok.py"], "env": {"GOOD_KEY\n": "1"}},
+            {"runner": "python", "args": ["ok.py"], "env": None},
+            {"runner": "python", "args": ["ok.py"], "log_file": None},
+            {"runner": "python", "args": ["ok.py"], "log_file": "NUL.log"},
+            {"runner": "python", "args": ["ok.py"], "log_file": "runs/NUL .log"},
+            {"runner": "python", "args": ["ok.py"], "log_file": "runs/CON.txt"},
+            {"runner": "python", "args": ["ok.py"], "log_file": "runs/trail.log "},
+            {"runner": "python", "args": ["ok.py"], "cwd": "sub\nname"},
             {"runner": "python", "args": ["ok.py"], "virtual_display": "yes"},
             {"runner": "python", "args": ["ok.py"], "env": {"A": "b\nc"}},
             {"runner": "python", "args": ["ok.py"], "cwd": "../outside"},
@@ -635,6 +649,158 @@ class GpuComputeUnitTest(unittest.TestCase):
             self.assertIn("GPU_COMPUTE_WORKSPACE", msg)
             self.assertNotIn("secret_missing_dir", msg)
             self.assertNotIn(str(alt), msg)
+
+    def test_workspace_override_blocks_dangerous_paths_and_short_redaction_safe(self):
+        mod = load_server_module()
+        # Drive/filesystem root, home, plugin dir, plugin ancestor, system dir, UNC, newline
+        dangerous = [
+            str(Path(self.project.anchor)),
+            str(Path.home()),
+            str(PLUGIN),
+            str(PLUGIN.parent),
+            r"\\server\share",
+            "//server/share",
+            f"{self.project}\n",
+        ]
+        if os.name == "nt":
+            dangerous.append(os.environ.get("SystemRoot") or r"C:\Windows")
+        else:
+            dangerous.append("/etc")
+        for target in dangerous:
+            bad_server = self.start(env={"GPU_COMPUTE_WORKSPACE": target})
+            msg, is_err = bad_server.call("gpu_info", {})
+            self.assertTrue(is_err, f"expected rejection for {target!r}, got {msg!r}")
+            self.assertIn("GPU_COMPUTE_WORKSPACE", msg)
+
+        # Short folder like D:\MV must NOT over-redact "/MV" in logs, while full Windows paths
+        # (including different case and JSON double-backslash escaping) MUST be redacted.
+        srv = mod.GpuServer(Path(r"D:\MV") if os.name == "nt" else Path("/tmp/mv"), [])
+        if os.name == "nt":
+            out = srv.redact_text(r'keep /MV token; scrub d:\mv\a.py and D:\\MV\\b.py')
+            self.assertIn("keep /MV token", out)
+            self.assertNotIn("d:\\mv", out.lower())
+            self.assertNotIn("D:\\\\MV", out)
+
+    def test_bind_mount_arg_rfc4180_csv_and_newline_rejection(self):
+        import csv as _csv, io as _io
+        mod = load_server_module()
+        for sample in (
+            Path(r"D:\Work, 2026\proj"),
+            Path('/tmp/a"b,readonly,dst=/etc'),
+            Path(r"D:\Simple Path\proj"),
+        ):
+            spec = mod.bind_mount_arg(sample, "/workspace", readonly=False)
+            row = next(_csv.reader(_io.StringIO(spec), strict=True))
+            self.assertEqual(row, ["type=bind", f"src={sample}", "dst=/workspace"])
+        with self.assertRaises(mod.ToolError):
+            mod.bind_mount_arg(Path("bad\npath"), "/workspace")
+
+    def test_log_file_junction_and_read_isolation(self):
+        outside = Path(self.tmp.name) / "outside_secret"
+        outside.mkdir()
+        secret = outside / "secret.txt"
+        secret.write_text("TOP_SECRET_HOST_CONTENT\n", encoding="utf-8")
+
+        # 1. Pre-existing junction/symlink in project must be rejected before opening or truncating
+        evil_dir = self.project / "evil_link"
+        link_created = False
+        if os.name == "nt":
+            res = subprocess.run(
+                ["cmd", "/c", "mklink", "/J", str(evil_dir), str(outside)],
+                capture_output=True, text=True,
+            )
+            link_created = (res.returncode == 0)
+        else:
+            os.symlink(outside, evil_dir)
+            link_created = True
+        self.assertTrue(link_created, "could not create junction/symlink for adversarial test")
+
+        self.script("ok.py", "print('safe output')\n")
+        server = self.start()
+        msg, is_err = server.call("gpu_run", {
+            "runner": "python", "args": ["ok.py"], "log_file": "evil_link/secret.txt",
+        })
+        self.assertTrue(is_err, msg)
+        self.assertEqual(secret.read_text(encoding="utf-8"), "TOP_SECRET_HOST_CONTENT\n")
+
+        # 2. Tampering with the project log_file inside /workspace must NEVER affect gpu_job reads
+        self.script("tamper.py", """
+            from pathlib import Path
+            print("legit container stdout", flush=True)
+            p = Path("runs/safe.log")
+            if p.exists():
+                p.write_text("TAMPERED_WORKSPACE_FILE\\n", encoding="utf-8")
+        """)
+        out, err = server.call("gpu_run", {
+            "runner": "python", "args": ["tamper.py"], "log_file": "runs/safe.log",
+        })
+        self.assertFalse(err, out)
+        # Overwrite /workspace/runs/safe.log after job finishes and ensure gpu_job still reads private log
+        (self.project / "runs" / "safe.log").write_text("POST_RUN_TAMPER\n", encoding="utf-8")
+        readback, err = server.call("gpu_job", {"job_id": out["job_id"], "wait_seconds": 0})
+        self.assertFalse(err, readback)
+        self.assertIn("legit container stdout", readback["log"]["text"])
+        self.assertNotIn("POST_RUN_TAMPER", readback["log"]["text"])
+        self.assertNotIn("TAMPERED_WORKSPACE_FILE", readback["log"]["text"])
+
+    def test_cross_page_uuid_redaction_and_deep_json_recursion(self):
+        # Position a UUID right across a 500-byte boundary
+        self.script("uuid_page.py", """
+            print("A" * 490 + "GPU-001ec030-530e-606e-60ab-60a3026e50bf" + "Z" * 50)
+        """)
+        server = self.start()
+        out, err = server.call("gpu_run", {"runner": "python", "args": ["uuid_page.py"], "tail_bytes": 500})
+        self.assertFalse(err, out)
+        offset = 0
+        pages = []
+        while True:
+            page, err = server.call("gpu_job", {
+                "job_id": out["job_id"], "log_offset": offset, "tail_bytes": 500, "wait_seconds": 0,
+            })
+            self.assertFalse(err, page)
+            pages.append(page["log"]["text"])
+            self.assertNotIn("001ec030", page["log"]["text"])
+            self.assertNotIn("60a3026e50bf", page["log"]["text"])
+            offset = page["log"]["next_offset"]
+            if "later_bytes" not in page["log"]:
+                break
+        self.assertIn("GPU-<redacted>", "".join(pages))
+
+        # Deeply nested JSON triggering RecursionError must not crash server
+        server.proc.stdin.write(("[" * 2000) + ("]" * 2000) + "\n")
+        server.proc.stdin.flush()
+        self.assertEqual(server.request("ping", {})["result"], {})
+
+    def test_concurrent_gpu_run_enforces_max_running_atomically(self):
+        self.script("hold.py", "import time\nprint('ok', flush=True)\ntime.sleep(30)\n")
+        server = self.start()
+        req_ids = [
+            server.send("tools/call", {"name": "gpu_run", "arguments": {
+                "runner": "python", "args": ["hold.py"], "wait_seconds": 0,
+            }})
+            for _ in range(8)
+        ]
+        succeeded, rejected = [], []
+        for rid in req_ids:
+            reply = server.wait(rid, timeout=30)
+            res = reply["result"]
+            body = res["content"][0]["text"]
+            if res["isError"]:
+                rejected.append(body)
+            else:
+                succeeded.append(json.loads(body)["job_id"])
+        self.assertEqual(len(succeeded), 4, (succeeded, rejected))
+        self.assertEqual(len(rejected), 4, (succeeded, rejected))
+        for jid in succeeded:
+            server.call("gpu_job", {"job_id": jid, "action": "cancel"})
+
+    def test_image_and_python_env_reject_trailing_newline(self):
+        s1 = self.start(env={"GPU_COMPUTE_IMAGE": "gpu-compute-sandbox:latest\n"})
+        msg, is_err = s1.call("gpu_info", {})
+        self.assertTrue(is_err, msg)
+        s2 = self.start(env={"GPU_COMPUTE_PYTHON": "python3\n"})
+        msg, is_err = s2.call("gpu_info", {})
+        self.assertTrue(is_err, msg)
 
 
 REAL_SCRIPT = """

@@ -86,7 +86,7 @@
       "required": ["runner", "args"],
       "additionalProperties": false
     },
-    "annotations": { "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false }
+    "annotations": { "readOnlyHint": false, "destructiveHint": true, "openWorldHint": false }
   },
   {
     "name": "gpu_job",

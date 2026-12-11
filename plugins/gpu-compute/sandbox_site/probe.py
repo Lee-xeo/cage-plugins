@@ -7,6 +7,7 @@ Never reports host OS, host paths, or usernames.
 
 import importlib.util
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -71,7 +72,10 @@ def main() -> None:
     else:
         out["gpu_error"] = "nvidia-smi not found inside GPU container"
 
-    py = {"python_version": sys.version.split()[0]}
+    py = {
+        "python_version": sys.version.split()[0],
+        "vram_hook_available": os.path.isfile("/opt/gpu-sandbox/sitecustomize.py"),
+    }
     try:
         import torch  # type: ignore
 

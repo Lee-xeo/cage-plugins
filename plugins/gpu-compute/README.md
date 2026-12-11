@@ -9,9 +9,9 @@ Runs Python training, tests, and GPU-accelerated OpenGL/WebGL2 rendering jobs on
 1. **虚拟化 GPU 透传（CUDA + 图形双管线）**：
    - **CUDA 计算**：通过 WSL2 GPU-PV（`/dev/dxg`）与 `--gpus all` 使用本机 NVIDIA 显卡进行 PyTorch、CUDA C++、OptiX、Blender Cycles 等高算力任务，不抢占宿主机显示。
    - **OpenGL / WebGL2 硬件加速渲染**：只读挂载 WSL2 图形运行库 `/usr/lib/wsl/lib`，配合容器内 **Mesa D3D12（`GALLIUM_DRIVER=d3d12`）** 驱动无头或虚拟显示（`Xvfb`）下的 Chromium / Playwright / Three.js / OpenGL 渲染，硬件加速直达本机显卡而非 CPU 软渲染。
-2. **内核级彻底断网（`--network=none`）**：每个任务容器只有回环网卡 `lo`，Python、C/C++ 扩展与容器内浏览器均无法访问外网或泄露宿主机真实 IP。
-3. **最小文件系统挂载**：仅将目标项目目录挂载为 `/workspace`（默认跟随当前活动项目目录，也可在宿主机插件设置 **Workspace directory** / `GPU_COMPUTE_WORKSPACE` 中指定要挂载的宿主机绝对目录，留空则恢复默认）；容器根文件系统为只读（`--read-only`），加上 `--cap-drop=ALL` 与 `--security-opt=no-new-privileges:true`，宿主机用户目录、系统配置及其他应用完全不可见。
-4. **资源配额限制**：支持通过宿主机插件设置限制 CPU（`GPU_COMPUTE_CPUS`）、内存（`GPU_COMPUTE_MEMORY`）、`/dev/shm`（`GPU_COMPUTE_SHM_SIZE`）、最大进程数（`GPU_COMPUTE_PIDS_LIMIT`）及 PyTorch 单进程显存比例（`GPU_COMPUTE_VRAM_FRACTION`）。
+2. **内核级彻底断网（`--network=none` + `--pull=never`）**：每个任务容器只有回环网卡 `lo`，并强制禁止 Docker 后台拉取远端镜像（`--pull=never`）与关闭守护进程日志落盘（`--log-driver=none`），确保无任何隐式联网行为且不占满宿主机 Docker 数据盘。
+3. **最小文件系统挂载与宿主机路径护栏**：仅将目标项目目录挂载为 `/workspace`（默认跟随当前活动项目目录，也可在宿主机插件设置 **Workspace directory** / `GPU_COMPUTE_WORKSPACE` 中指定要挂载的宿主机绝对目录，留空则恢复默认；自动拒绝盘符/根目录、用户主目录、系统目录、UNC 网络路径及与插件/日志缓存/配置目录重叠的高危路径）；容器根文件系统为只读（`--read-only`），加上 `--cap-drop=ALL`、`--security-opt=no-new-privileges:true`（Linux 下并自动以当前宿主机 UID:GID 运行），宿主机用户目录、系统配置及其他应用完全不可见。Windows 下仅只读挂载 `/usr/lib/wsl/lib` 与最多 4 个 NVIDIA `nv_disp*` 驱动目录，不暴露其他系统驱动。
+4. **日志防符号链接逃逸与资源配额限制**：权威日志始终写入容器不可见的宿主机私有缓存目录，且在写入前逐行完成脱敏（跨分页不拆分泄露）；写入项目内 `log_file` 时仅在启动容器前一次性以防符号链接/Windows 重解析点方式安全打开句柄，不再按路径重开或回读 `/workspace`。支持通过宿主机插件设置限制 CPU（`GPU_COMPUTE_CPUS`）、内存（`GPU_COMPUTE_MEMORY`）、`/dev/shm`（`GPU_COMPUTE_SHM_SIZE`）、最大进程数（`GPU_COMPUTE_PIDS_LIMIT`）及 PyTorch 单进程显存比例（`GPU_COMPUTE_VRAM_FRACTION`）。
 5. **零宿主机指纹与风控信号脱敏**：
    - 容器内固定 `TZ=UTC`，全部时间戳为 UTC（`Z`），不泄露宿主机本地时区；
    - 零宿主机环境变量继承；
@@ -32,7 +32,7 @@ Runs Python training, tests, and GPU-accelerated OpenGL/WebGL2 rendering jobs on
 docker build -t gpu-compute-sandbox:latest .
 ```
 
-如仅需纯 CUDA 计算，也可以在插件设置的 **Container image**（`GPU_COMPUTE_IMAGE`）中直接填写 `pytorch/pytorch:2.6.0-cuda12.6-cudnn9-runtime`。
+如仅需纯 CUDA 计算，也可先在本地拉取 `pytorch/pytorch:2.6.0-cuda12.6-cudnn9-runtime` 后在 **Container image**（`GPU_COMPUTE_IMAGE`）中填写该镜像名：`gpu_info`（通过标准输入流式探针执行）与纯 Python/CUDA `gpu_run` 可直接使用；但 `GPU_COMPUTE_VRAM_FRACTION` 显存比例钩子（`/opt/gpu-sandbox/sitecustomize.py`）、`pytest` 及 WebGL2/Xvfb 有头渲染（`virtual_display: true`）需使用上述 `Dockerfile` 构建的镜像。若需使用 `runner: "uv"`，请在所用镜像中预装 `uv`。因强制启用 `--pull=never`，所有镜像须提前在本地构建或导入。
 
 ## 工具
 
