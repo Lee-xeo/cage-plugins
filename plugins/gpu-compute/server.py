@@ -123,8 +123,10 @@ def has_control_chars(text: str, allow_newlines: bool = False) -> bool:
 
 def has_windows_reserved_name(parts: List[str]) -> bool:
     for part in parts:
-        if not part:
+        if not part or part == ".":
             continue
+        if ":" in part:
+            return True
         if part.endswith((" ", ".")):
             return True
         stem = part.split(".", 1)[0].rstrip(" ").upper()
@@ -507,12 +509,16 @@ def resolve_workspace(default_project: Path, log_dir: Optional[Path] = None) -> 
     if len(raw) > 1000 or has_control_chars(raw) or "\x00" in raw:
         raise ToolError("Configured GPU_COMPUTE_WORKSPACE is not a valid folder path.")
     raw = raw.strip()
-    if not raw:
-        return default_project
     if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in ("'", '"'):
         raw = raw[1:-1].strip()
     if not raw:
-        return default_project
+        real_default = Path(os.path.realpath(default_project))
+        if is_dangerous_workspace(real_default, log_dir=log_dir):
+            raise ToolError(
+                "Active project folder points to a restricted root, system, home, or plugin folder. "
+                "Open a specific project subfolder or configure GPU_COMPUTE_WORKSPACE instead."
+            )
+        return real_default
     if raw.startswith(("\\\\", "//")):
         raise ToolError("Configured GPU_COMPUTE_WORKSPACE must be a local folder path, not a network or device path.")
     expanded = os.path.expanduser(raw)
@@ -570,12 +576,12 @@ class Job:
 
 class GpuServer:
     def __init__(self, project: Path, tools: List[Dict[str, Any]], log_dir: Optional[Path] = None):
-        self.default_project = project
+        self.default_project = Path(os.path.realpath(project))
         self.log_dir = log_dir or cache_dir()
         try:
-            self.project = resolve_workspace(project, log_dir=self.log_dir)
+            self.project = resolve_workspace(self.default_project, log_dir=self.log_dir)
         except ToolError:
-            self.project = project
+            self.project = self.default_project
         self.tools = tools
         self.server_nonce = secrets.token_hex(4)
         self.jobs: Dict[str, Job] = {}
@@ -668,7 +674,7 @@ class GpuServer:
         if ".." in parts:
             raise ToolError(f"{field} must not contain '..'.")
         if has_windows_reserved_name(parts):
-            raise ToolError(f"{field} uses a reserved device name or trailing dot/space.")
+            raise ToolError(f"{field} uses a reserved device name, colon, or trailing dot/space.")
         return root / candidate
 
     def checked_inside(self, path: Path, field: str, project: Optional[Path] = None) -> Path:
@@ -690,22 +696,29 @@ class GpuServer:
         shown = Path(*rel_parts).as_posix()
 
         if not IS_WINDOWS:
+            import fcntl
             o_nofollow = getattr(os, "O_NOFOLLOW", 0)
             o_directory = getattr(os, "O_DIRECTORY", 0)
-            dir_fd = os.open(str(project), os.O_RDONLY | o_directory)
+            o_nonblock = getattr(os, "O_NONBLOCK", 0)
+            try:
+                dir_fd = os.open(str(project), os.O_RDONLY | o_directory)
+            except OSError:
+                raise ToolError("log_file parent must be a real folder inside the project.")
             try:
                 for seg in rel_parts[:-1]:
                     try:
                         os.mkdir(seg, 0o755, dir_fd=dir_fd)
                     except FileExistsError:
                         pass
+                    except OSError:
+                        raise ToolError("log_file parent folder could not be created.")
                     try:
                         next_fd = os.open(seg, os.O_RDONLY | o_directory | o_nofollow, dir_fd=dir_fd)
                     except OSError:
                         raise ToolError("log_file parent must be a real folder inside the project.")
                     os.close(dir_fd)
                     dir_fd = next_fd
-                flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | o_nofollow
+                flags = os.O_WRONLY | os.O_CREAT | o_nofollow | o_nonblock
                 try:
                     fd = os.open(rel_parts[-1], flags, 0o600, dir_fd=dir_fd)
                 except OSError:
@@ -713,9 +726,16 @@ class GpuServer:
                 try:
                     if not stat.S_ISREG(os.fstat(fd).st_mode):
                         raise ToolError("log_file must name a plain file in the project.")
-                except Exception:
+                    os.ftruncate(fd, 0)
+                    if o_nonblock:
+                        cur_flags = fcntl.fcntl(fd, fcntl.F_GETFL)
+                        fcntl.fcntl(fd, fcntl.F_SETFL, cur_flags & ~o_nonblock)
+                except ToolError:
                     os.close(fd)
                     raise
+                except OSError:
+                    os.close(fd)
+                    raise ToolError("log_file must name a plain file in the project.")
                 return os.fdopen(fd, "wb"), shown
             finally:
                 os.close(dir_fd)
@@ -953,7 +973,7 @@ class GpuServer:
                 "shm_size": config["shm_size"],
                 "pids_limit": config["pids_limit"],
                 "vram_fraction": config["vram_fraction"],
-                "workspace_override": project != self.default_project,
+                "workspace_override": not same_path(project, self.default_project),
             },
         }
 
@@ -1104,80 +1124,92 @@ class GpuServer:
             ] + inner_command
             display_command = ["xvfb-run"] + display_command
 
-        mirror_fh: Optional[BinaryIO] = None
-        log_shown = "<cache>"
-        if "log_file" in arguments:
+        has_log_file = "log_file" in arguments
+        if has_log_file:
             if arguments["log_file"] is None:
                 raise ToolError("log_file must be a project-relative .log or .txt path.")
-            mirror_fh, log_shown = self.open_safe_project_log(arguments["log_file"], project)
+            # Validate syntax/extension before reserving a slot without touching disk yet.
+            log_candidate = self.project_path(arguments["log_file"], "log_file", project)
+            if log_candidate.suffix.lower() not in (".log", ".txt"):
+                raise ToolError("log_file must end in .log or .txt.")
 
+        with self.lock:
+            if self.closing.is_set():
+                raise ToolError("The server is shutting down.")
+            running = sum(1 for j in self.jobs.values() if j.state == "running")
+            if running >= MAX_RUNNING:
+                raise ToolError(f"{running} jobs are already running; wait for one or cancel it with gpu_job.")
+            job_id = time.strftime("%Y%m%d-%H%M%S", time.gmtime()) + "-" + secrets.token_hex(2)
+            while job_id in self.jobs:
+                job_id = time.strftime("%Y%m%d-%H%M%S", time.gmtime()) + "-" + secrets.token_hex(2)
+            active_logs = {os.path.normcase(str(j.log_path)) for j in self.jobs.values() if j.state == "running"}
+            private_log_path = self.log_dir / f"{job_id}.log"
+            active_logs.add(os.path.normcase(str(private_log_path)))
+            container_name = f"gpu-compute-{job_id}"
+            job = Job(job_id, container_name, display_command, project, cwd, private_log_path, "<cache>", timeout)
+            # Reserve the job slot atomically before opening logs or Popen so MAX_RUNNING and stop_all() cannot race.
+            self.jobs[job_id] = job
+            self.order.append(job_id)
+
+        mirror_fh: Optional[BinaryIO] = None
+        private_log_created = False
         try:
             self.log_dir.mkdir(parents=True, exist_ok=True)
-            with self.lock:
-                if self.closing.is_set():
-                    raise ToolError("The server is shutting down.")
-                running = sum(1 for j in self.jobs.values() if j.state == "running")
-                if running >= MAX_RUNNING:
-                    raise ToolError(f"{running} jobs are already running; wait for one or cancel it with gpu_job.")
-                job_id = time.strftime("%Y%m%d-%H%M%S", time.gmtime()) + "-" + secrets.token_hex(2)
-                while job_id in self.jobs:
-                    job_id = time.strftime("%Y%m%d-%H%M%S", time.gmtime()) + "-" + secrets.token_hex(2)
-                active_logs = {os.path.normcase(str(j.log_path)) for j in self.jobs.values() if j.state == "running"}
-                private_log_path = self.log_dir / f"{job_id}.log"
-                active_logs.add(os.path.normcase(str(private_log_path)))
-                container_name = f"gpu-compute-{job_id}"
-                job = Job(job_id, container_name, display_command, project, cwd, private_log_path, log_shown, timeout)
-                # Reserve the job slot atomically before Popen so MAX_RUNNING and stop_all() cannot race.
-                self.jobs[job_id] = job
-                self.order.append(job_id)
-                self.forget_old_jobs()
             prune_logs(self.log_dir, protect=active_logs)
+            if has_log_file:
+                mirror_fh, log_shown = self.open_safe_project_log(arguments["log_file"], project)
+                with self.lock:
+                    job.log_shown = log_shown
+
+            docker_cmd = self.build_docker_run(
+                docker=docker,
+                config=config,
+                container_name=container_name,
+                job_id=job_id,
+                workdir=self.container_workdir(cwd, project),
+                mount_project=True,
+                devices=devices,
+                extra_env=extra_env,
+                inner_command=inner_command,
+                project=project,
+            )
+
+            popen: Dict[str, Any] = {"stdin": subprocess.DEVNULL, "stdout": subprocess.PIPE,
+                                     "stderr": subprocess.STDOUT, "bufsize": 0, "shell": False}
+            if IS_WINDOWS:
+                popen["creationflags"] = CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW
+            else:
+                popen["start_new_session"] = True
+            if self.closing.is_set():
+                raise ToolError("The server is shutting down.")
+            try:
+                # Touch the private authoritative log file before starting the container so immediate reads succeed.
+                with open(private_log_path, "wb"):
+                    pass
+                private_log_created = True
+                proc = subprocess.Popen(docker_cmd, **popen)
+            except OSError as exc:
+                raise ToolError(f"Could not start container runtime: {self.sanitize_error(str(exc))}")
         except Exception:
             if mirror_fh is not None:
                 try:
                     mirror_fh.close()
                 except OSError:
                     pass
-            raise
-
-        docker_cmd = self.build_docker_run(
-            docker=docker,
-            config=config,
-            container_name=container_name,
-            job_id=job_id,
-            workdir=self.container_workdir(cwd, project),
-            mount_project=True,
-            devices=devices,
-            extra_env=extra_env,
-            inner_command=inner_command,
-            project=project,
-        )
-
-        popen: Dict[str, Any] = {"stdin": subprocess.DEVNULL, "stdout": subprocess.PIPE,
-                                 "stderr": subprocess.STDOUT, "bufsize": 0, "shell": False}
-        if IS_WINDOWS:
-            popen["creationflags"] = CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW
-        else:
-            popen["start_new_session"] = True
-        try:
-            # Touch the private authoritative log file before starting the container so immediate reads succeed.
-            with open(private_log_path, "wb"):
-                pass
-            proc = subprocess.Popen(docker_cmd, **popen)
-        except OSError as exc:
-            if mirror_fh is not None:
+            if private_log_created:
                 try:
-                    mirror_fh.close()
+                    private_log_path.unlink(missing_ok=True)
                 except OSError:
                     pass
             with self.lock:
                 self.jobs.pop(job_id, None)
                 if job_id in self.order:
                     self.order.remove(job_id)
-            raise ToolError(f"Could not start container runtime: {self.sanitize_error(str(exc))}")
+            raise
 
         with self.lock:
             job.proc = proc
+            self.forget_old_jobs()
             shutting_down = self.closing.is_set()
         if shutting_down:
             if mirror_fh is not None:
@@ -1258,11 +1290,12 @@ class GpuServer:
         decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
         buf = ""
 
-        def emit_text(fh: BinaryIO, text: str) -> None:
+        def emit_text(fh: BinaryIO, text: str, already_redacted: bool = False) -> None:
             nonlocal written, truncated, mirror_fh
             if not text or truncated:
                 return
-            data = self.redact_text(text).encode("utf-8", errors="replace")
+            redacted = text if already_redacted else self.redact_text(text)
+            data = redacted.encode("utf-8", errors="replace")
             remaining = limit - written
             if remaining > 0:
                 to_write = data[:remaining]
@@ -1322,9 +1355,12 @@ class GpuServer:
                         emit_text(fh, buf[:cut + 1])
                         buf = buf[cut + 1:]
                     elif len(buf) > 16384:
-                        # Keep a 512-char overlap so long single-line tokens (UUID/path) are never split.
-                        emit_text(fh, buf[:-512])
-                        buf = buf[-512:]
+                        # Redact the full buffer before slicing so long single-line tokens (UUID/path)
+                        # straddling the -512 cut point are replaced intact instead of split.
+                        buf = self.redact_text(buf)
+                        if len(buf) > 512:
+                            emit_text(fh, buf[:-512], already_redacted=True)
+                            buf = buf[-512:]
                 if not truncated:
                     buf += decoder.decode(b"", final=True)
                     if buf:
@@ -1410,6 +1446,7 @@ class GpuServer:
 
     def stop_all(self) -> None:
         """Clean up all running containers within a tight ~2s shutdown budget."""
+        deadline = time.monotonic() + SHUTDOWN_BUDGET
         self.closing.set()
         with self.lock:
             running = [job for job in self.jobs.values() if job.state == "running"]
@@ -1421,10 +1458,17 @@ class GpuServer:
         if docker:
             # Remove every running container in one batched call to fit inside the ~2s stop budget.
             names = [job.container_name for job in running]
-            res = run_quick([docker, "rm", "-f"] + names, timeout=SHUTDOWN_BUDGET)
-            if res["code"] != 0:
-                for name in names:
-                    run_quick([docker, "rm", "-f", name], timeout=0.5)
+            remaining = deadline - time.monotonic()
+            if remaining > 0.05:
+                res = run_quick([docker, "rm", "-f"] + names, timeout=remaining)
+                # Fall back to per-container rm only if batch failed quickly with budget remaining;
+                # never stack extra waits after a timeout (res["code"] is None).
+                if res["code"] is not None and res["code"] != 0 and len(names) > 1:
+                    for name in names:
+                        rem = deadline - time.monotonic()
+                        if rem <= 0.05:
+                            break
+                        run_quick([docker, "rm", "-f", name], timeout=min(0.5, rem))
         for job in running:
             proc = job.proc
             if proc is not None and proc.poll() is None:
@@ -1467,6 +1511,7 @@ class GpuServer:
             state = job.state
             exit_code = job.exit_code
             elapsed = job.elapsed if job.elapsed is not None else round(time.monotonic() - job.started_mono, 1)
+            log_shown = job.log_shown
         return {
             "job_id": job.id,
             "state": state,
@@ -1475,7 +1520,7 @@ class GpuServer:
             "elapsed_seconds": elapsed,
             "cwd": self.shown_path(job.cwd, job.project),
             "command": job.display_command,
-            "log_file": job.log_shown,
+            "log_file": log_shown,
         }
 
     def report(self, job: Job, offset: Optional[int], limit: int) -> Dict[str, Any]:

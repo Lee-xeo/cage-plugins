@@ -1652,8 +1652,8 @@
       "runtime": "python3",
       "icon": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/plugins/gpu-compute/icon.svg",
       "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/gpu-compute-0.3.0.tar.gz",
-      "sha256": "029b935e90437703099f05c54de36f6793c866c0c8270afbe96b46343d83fd86",
-      "bytes": 45569
+      "sha256": "8f5c409d795a9837c905f6822552f1b39f2bae943f6f3f6c4ae3c1dce293d32e",
+      "bytes": 48521
     },
     {
       "name": "host-latex",

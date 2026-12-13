@@ -48,27 +48,30 @@ def main() -> None:
     out = {}
     smi = shutil.which("nvidia-smi")
     if smi:
-        proc = subprocess.run(
-            [
-                smi,
-                "--query-gpu=index,name,driver_version,memory.total,memory.used,memory.free,"
-                "utilization.gpu,temperature.gpu",
-                "--format=csv,noheader,nounits",
-            ],
-            capture_output=True,
-            text=True,
-            timeout=15,
-        )
-        if proc.returncode == 0:
-            keys = (
-                "index", "name", "driver_version",
-                "memory_total_mib", "memory_used_mib", "memory_free_mib",
-                "utilization_gpu_pct", "temperature_c",
+        try:
+            proc = subprocess.run(
+                [
+                    smi,
+                    "--query-gpu=index,name,driver_version,memory.total,memory.used,memory.free,"
+                    "utilization.gpu,temperature.gpu",
+                    "--format=csv,noheader,nounits",
+                ],
+                capture_output=True,
+                text=True,
+                timeout=15,
             )
-            rows = [[c.strip() for c in line.split(",")] for line in proc.stdout.splitlines() if line.strip()]
-            out["gpus"] = [dict(zip(keys, r)) for r in rows if len(r) >= len(keys)]
-        else:
-            out["gpu_error"] = (proc.stderr or proc.stdout).strip()[:1000]
+            if proc.returncode == 0:
+                keys = (
+                    "index", "name", "driver_version",
+                    "memory_total_mib", "memory_used_mib", "memory_free_mib",
+                    "utilization_gpu_pct", "temperature_c",
+                )
+                rows = [[c.strip() for c in line.split(",")] for line in proc.stdout.splitlines() if line.strip()]
+                out["gpus"] = [dict(zip(keys, r)) for r in rows if len(r) >= len(keys)]
+            else:
+                out["gpu_error"] = (proc.stderr or proc.stdout).strip()[:1000]
+        except (subprocess.TimeoutExpired, OSError) as exc:
+            out["gpu_error"] = f"{type(exc).__name__}: {exc}"[:1000]
     else:
         out["gpu_error"] = "nvidia-smi not found inside GPU container"
 

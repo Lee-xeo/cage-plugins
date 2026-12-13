@@ -802,6 +802,222 @@ class GpuComputeUnitTest(unittest.TestCase):
         msg, is_err = s2.call("gpu_info", {})
         self.assertTrue(is_err, msg)
 
+    def test_dot_relative_paths_allowed_and_colon_ads_rejected(self):
+        self.script("src/dot_ok.py", "print('dot_ok_ran')\n")
+        server = self.start()
+        out, err = server.call("gpu_run", {
+            "runner": "python",
+            "args": ["dot_ok.py"],
+            "cwd": "./src",
+            "log_file": "./runs/dot_ok.log",
+        })
+        self.assertFalse(err, out)
+        self.assertEqual(out["state"], "succeeded")
+        self.assertEqual(out["cwd"], "src")
+        self.assertEqual(out["log_file"], "runs/dot_ok.log")
+        self.assertIn("dot_ok_ran", out["log"]["text"])
+        self.assertTrue((self.project / "runs" / "dot_ok.log").is_file())
+
+        # Colon / NTFS ADS / drive-relative / NUL:stream paths must be rejected without creating files
+        (self.project / "runs" / "host.py").write_text("print('untouched')\n", encoding="utf-8")
+        bad_colon = [
+            {"runner": "python", "args": ["dot_ok.py"], "cwd": "./src", "log_file": "runs/NUL:evil.log"},
+            {"runner": "python", "args": ["dot_ok.py"], "cwd": "./src", "log_file": "runs/host.py:hidden.log"},
+            {"runner": "python", "args": ["dot_ok.py"], "cwd": "./src", "log_file": "runs/dir:ads/out.log"},
+            {"runner": "python", "args": ["dot_ok.py"], "cwd": "./src", "log_file": "C:drive_rel.log"},
+            {"runner": "python", "args": ["dot_ok.py"], "cwd": "src:stream"},
+        ]
+        for arguments in bad_colon:
+            _, is_err = server.call("gpu_run", arguments)
+            self.assertTrue(is_err, arguments)
+        self.assertEqual(
+            sorted(p.name for p in (self.project / "runs").iterdir()),
+            ["dot_ok.log", "host.py"],
+        )
+
+    @unittest.skipIf(os.name == "nt", "POSIX FIFO non-blocking test")
+    def test_posix_fifo_log_file_rejected_without_blocking(self):
+        mod = load_server_module()
+        runs = self.project / "runs"
+        runs.mkdir(parents=True, exist_ok=True)
+        fifo = runs / "pipe.log"
+        os.mkfifo(fifo)
+
+        srv = mod.GpuServer(self.project, [], log_dir=Path(self.tmp.name) / "cache_fifo")
+        # 1. FIFO with no reader must fail immediately (O_NONBLOCK -> ENXIO) instead of hanging.
+        started = time.monotonic()
+        with self.assertRaises(mod.ToolError):
+            srv.open_safe_project_log("runs/pipe.log", self.project)
+        self.assertLess(time.monotonic() - started, 2.0)
+
+        # 2. FIFO with an active reader must still be rejected by S_ISREG without truncating/hanging.
+        rd_fd = os.open(str(fifo), os.O_RDONLY | os.O_NONBLOCK)
+        try:
+            with self.assertRaises(mod.ToolError):
+                srv.open_safe_project_log("runs/pipe.log", self.project)
+        finally:
+            os.close(rd_fd)
+
+    def test_max_running_preserves_existing_log_and_build_failure_rolls_back_slot(self):
+        self.script("slow.py", "import time\nprint('ok', flush=True)\ntime.sleep(30)\n")
+        existing = self.project / "runs" / "existing.log"
+        existing.parent.mkdir(parents=True, exist_ok=True)
+        existing.write_text("KEEP_EXISTING_LOG\n", encoding="utf-8")
+
+        server = self.start()
+        jobs = []
+        for _ in range(4):
+            out, err = server.call("gpu_run", {"runner": "python", "args": ["slow.py"], "wait_seconds": 0})
+            self.assertFalse(err, out)
+            jobs.append(out["job_id"])
+        # 5th request rejected by MAX_RUNNING must NOT truncate runs/existing.log
+        msg, is_err = server.call("gpu_run", {
+            "runner": "python", "args": ["slow.py"], "log_file": "runs/existing.log", "wait_seconds": 0,
+        })
+        self.assertTrue(is_err, msg)
+        self.assertIn("already running", msg)
+        self.assertEqual(existing.read_text(encoding="utf-8"), "KEEP_EXISTING_LOG\n")
+        for jid in jobs:
+            server.call("gpu_job", {"job_id": jid, "action": "cancel"})
+
+        # Direct rollback test: if build_docker_run raises any Exception, slot and mirror_fh must be released.
+        mod = load_server_module()
+        cache = Path(self.tmp.name) / "cache_rollback"
+        srv = mod.GpuServer(self.project, [], log_dir=cache)
+        srv.require_docker = lambda: str(self.fake.bin)
+
+        def boom(*_a, **_kw):
+            raise RuntimeError("injected build_docker_run failure")
+
+        srv.build_docker_run = boom
+        old_env = os.environ.get("GPU_COMPUTE_WORKSPACE")
+        os.environ.pop("GPU_COMPUTE_WORKSPACE", None)
+        try:
+            for idx in range(6):
+                with self.assertRaises(RuntimeError):
+                    srv.gpu_run({
+                        "runner": "python",
+                        "args": ["slow.py"],
+                        "log_file": f"runs/rb_{idx}.log",
+                        "wait_seconds": 0,
+                    }, threading.Event())
+            self.assertEqual(srv.jobs, {})
+            self.assertEqual(srv.order, [])
+            # Verify mirror file handles were closed (unlink succeeds on Windows only when closed).
+            for idx in range(6):
+                p = self.project / "runs" / f"rb_{idx}.log"
+                if p.exists():
+                    p.unlink()
+        finally:
+            if old_env is not None:
+                os.environ["GPU_COMPUTE_WORKSPACE"] = old_env
+
+    def test_long_single_line_cross_cut_uuid_redacted(self):
+        # Construct a >24 KiB single line (no \n or \r) placing distinct UUIDs right across
+        # both the 16384-512 cut boundary and the 16384+8192-512 / 16384 chunk boundaries.
+        u1 = "GPU-11111111-2222-3333-4444-555555555555"
+        u2 = "GPU-aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+        u3 = "GPU-99999999-8888-7777-6666-1234567890ab"
+        self.script("longline.py", f"""
+            import sys
+            s = ("X" * 15855) + "{u1}" + ("Y" * 475) + "{u2}" + ("Z" * 7600) + "{u3}" + ("W" * 1000)
+            sys.stdout.write(s)
+            sys.stdout.flush()
+        """)
+        server = self.start()
+        out, err = server.call("gpu_run", {
+            "runner": "python", "args": ["longline.py"], "log_file": "runs/longline.log",
+        })
+        self.assertFalse(err, out)
+        self.assertEqual(out["state"], "succeeded")
+        mirror_text = (self.project / "runs" / "longline.log").read_text(encoding="utf-8")
+        self.assertEqual(mirror_text.count("GPU-<redacted>"), 3, mirror_text[:200])
+        for needle in ("11111111", "555555555555", "aaaaaaaa", "eeeeeeeeeeee", "99999999", "1234567890ab"):
+            self.assertNotIn(needle, mirror_text)
+            self.assertNotIn(needle, out["log"]["text"])
+
+    def test_default_project_guard_stop_all_budget_and_probe_timeout(self):
+        mod = load_server_module()
+        old_ws = os.environ.pop("GPU_COMPUTE_WORKSPACE", None)
+        try:
+            with self.assertRaises(mod.ToolError):
+                mod.resolve_workspace(Path(self.project.anchor))
+            with self.assertRaises(mod.ToolError):
+                mod.resolve_workspace(PLUGIN)
+        finally:
+            if old_ws is not None:
+                os.environ["GPU_COMPUTE_WORKSPACE"] = old_ws
+
+        # stop_all must NOT append serial per-container docker rm calls after batch timeout (code is None)
+        srv = mod.GpuServer(self.project, [], log_dir=Path(self.tmp.name) / "cache_stop")
+        killed = []
+
+        class FakeProc:
+            def __init__(self, idx):
+                self.idx = idx
+
+            def poll(self):
+                return None
+
+            def kill(self):
+                killed.append(self.idx)
+
+        for idx in range(4):
+            jid = f"20261213-00000{idx}-abcd"
+            job = mod.Job(jid, f"gpu-compute-{jid}", ["python", "x.py"], self.project, self.project,
+                          srv.log_dir / f"{jid}.log", "<cache>", 60)
+            job.proc = FakeProc(idx)
+            srv.jobs[jid] = job
+            srv.order.append(jid)
+
+        calls = []
+        orig_find_docker = mod.find_docker
+        orig_run_quick = mod.run_quick
+        try:
+            mod.find_docker = lambda: "fake-docker"
+
+            def fake_timeout(cmd, timeout=30, stdin_text=None):
+                calls.append((cmd, timeout))
+                return {"code": None, "out": "", "err": "timed out"}
+
+            mod.run_quick = fake_timeout
+            srv.stop_all()
+        finally:
+            mod.find_docker = orig_find_docker
+            mod.run_quick = orig_run_quick
+
+        self.assertEqual(len(calls), 1, calls)
+        self.assertEqual(killed, [0, 1, 2, 3])
+
+        # probe.py must handle nvidia-smi TimeoutExpired gracefully and still emit valid JSON
+        probe_spec = importlib.util.spec_from_file_location("gpu_compute_probe", PLUGIN / "sandbox_site" / "probe.py")
+        probe_mod = importlib.util.module_from_spec(probe_spec)
+        probe_spec.loader.exec_module(probe_mod)
+        orig_which = probe_mod.shutil.which
+        orig_run = probe_mod.subprocess.run
+        orig_gfx = probe_mod.probe_graphics
+        import io as _io
+        from contextlib import redirect_stdout
+        buf = _io.StringIO()
+        try:
+            probe_mod.shutil.which = lambda name: "/usr/bin/nvidia-smi" if name == "nvidia-smi" else None
+
+            def raise_timeout(*_a, **_kw):
+                raise subprocess.TimeoutExpired(cmd="nvidia-smi", timeout=15)
+
+            probe_mod.subprocess.run = raise_timeout
+            probe_mod.probe_graphics = lambda: {"virtual_display_available": False, "playwright_available": False}
+            with redirect_stdout(buf):
+                probe_mod.main()
+        finally:
+            probe_mod.shutil.which = orig_which
+            probe_mod.subprocess.run = orig_run
+            probe_mod.probe_graphics = orig_gfx
+        payload = json.loads(buf.getvalue().strip().splitlines()[-1])
+        self.assertIn("TimeoutExpired", payload.get("gpu_error", ""))
+        self.assertIn("python", payload)
+        self.assertIn("graphics", payload)
+
 
 REAL_SCRIPT = """
 import os, sys, time
