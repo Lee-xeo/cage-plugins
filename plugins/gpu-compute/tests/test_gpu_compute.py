@@ -1018,6 +1018,271 @@ class GpuComputeUnitTest(unittest.TestCase):
         self.assertIn("python", payload)
         self.assertIn("graphics", payload)
 
+        # stop_all with a single container fast-failing (code=1) must not redundantly retry the same rm
+        srv_one = mod.GpuServer(self.project, [], log_dir=Path(self.tmp.name) / "cache_stop_one")
+        j0 = mod.Job("20261213-000010-abcd", "gpu-compute-20261213-000010-abcd", ["python", "x.py"],
+                     self.project, self.project, srv_one.log_dir / "20261213-000010-abcd.log", "<cache>", 60)
+        j0.proc = FakeProc(10)
+        srv_one.jobs[j0.id] = j0
+        srv_one.order.append(j0.id)
+        one_calls = []
+        try:
+            mod.find_docker = lambda: "fake-docker"
+
+            def fake_fast_fail(cmd, timeout=30, stdin_text=None):
+                one_calls.append(cmd)
+                return {"code": 1, "out": "", "err": "no such container"}
+
+            mod.run_quick = fake_fast_fail
+            srv_one.stop_all()
+        finally:
+            mod.find_docker = orig_find_docker
+            mod.run_quick = orig_run_quick
+        self.assertEqual(len(one_calls), 1, one_calls)
+        self.assertIn(10, killed)
+
+    def test_cage_path_redaction_linear_no_redos(self):
+        mod = load_server_module()
+        srv = mod.GpuServer(self.project, [], log_dir=Path(self.tmp.name) / "cache_redos")
+
+        # 50 KiB whitespace-free worst-case inputs must finish in milliseconds (no quadratic ReDoS)
+        for sample in (
+            "A" * 50000,
+            ("A" * 50000) + " D:/CageProfile/.claude-cage/plugins/gpu-compute/server.py",
+            ("A" * 24576) + ".claude-cage",
+        ):
+            t0 = time.monotonic()
+            redacted = srv.redact_text(sample)
+            dt = time.monotonic() - t0
+            self.assertLess(dt, 0.5, f"redact_text took {dt:.3f}s on {len(sample)}-char input")
+            self.assertNotIn(".claude-cage", redacted.lower())
+            self.assertNotIn("cageprofile", redacted.lower())
+
+        quoted = srv.redact_text('"C:\\Users\\Alice\\.claude-cage\\secret.json" /opt/CageProfile/bin ok')
+        self.assertEqual(quoted, '"<redacted>" <redacted> ok')
+
+    def test_pump_log_deterministic_8192_chunk_boundary_redaction(self):
+        mod = load_server_module()
+        cache = Path(self.tmp.name) / "cache_chunk"
+        cache.mkdir(parents=True, exist_ok=True)
+        srv = mod.GpuServer(self.project, [], log_dir=cache)
+
+        # Craft exact 8192-byte chunks so UUID #1 straddles the (24576 - 512) slice cut point
+        # and UUID #2 straddles the 24576 end-of-buffer boundary before chunk 4 arrives.
+        u1 = "GPU-12345678-1234-1234-1234-1234567890ab"
+        u2 = "GPU-fedcba98-4321-4321-4321-ba0987654321"
+        cage_tok = " D:/CageProfile/.claude-cage/plugins/gpu-compute/server.py "
+        # Total before u1 = 24044 -> u1 spans [24044, 24084), straddling 24576 - 512 = 24064!
+        # u2 spans [24556, 24596), straddling the 24576 chunk boundary!
+        payload = (
+            ("A" * 24044)
+            + u1
+            + ("B" * (24556 - 24044 - len(u1)))
+            + u2
+            + cage_tok
+            + ("C" * 400)
+        ).encode("utf-8")
+
+        class ChunkedStdout:
+            def __init__(self, data: bytes):
+                self.data = data
+                self.pos = 0
+                self.closed = False
+
+            def read(self, n: int) -> bytes:
+                if self.pos >= len(self.data):
+                    return b""
+                chunk = self.data[self.pos:self.pos + n]
+                self.pos += len(chunk)
+                return chunk
+
+            def close(self) -> None:
+                self.closed = True
+
+        class FakeProc:
+            def __init__(self, data: bytes):
+                self.stdout = ChunkedStdout(data)
+
+        priv = cache / "20261214-000001-abcd.log"
+        job = mod.Job("20261214-000001-abcd", "gpu-compute-20261214-000001-abcd", ["python", "x.py"],
+                      self.project, self.project, priv, "runs/chunk.log", 60)
+        job.proc = FakeProc(payload)
+        mirror_fh, _ = srv.open_safe_project_log("runs/chunk.log", self.project, truncate=False)
+        srv.pump_log(job, 1024 * 1024, mirror_fh)
+
+        priv_text = priv.read_text(encoding="utf-8")
+        mirror_text = (self.project / "runs" / "chunk.log").read_text(encoding="utf-8")
+        for text in (priv_text, mirror_text):
+            self.assertEqual(text.count("GPU-<redacted>"), 2)
+            self.assertIn("<redacted>", text)
+            for leaked in ("12345678", "1234567890ab", "fedcba98", "ba0987654321", ".claude-cage", "CageProfile"):
+                self.assertNotIn(leaked, text)
+        self.assertTrue(job.proc.stdout.closed)
+
+    def test_cancel_before_and_during_popen_and_startup_failure_preserve_log(self):
+        mod = load_server_module()
+        cache = Path(self.tmp.name) / "cache_race"
+        old_ws = os.environ.pop("GPU_COMPUTE_WORKSPACE", None)
+        try:
+            # 1. Cancel requested after slot reservation but BEFORE Popen: Popen must NOT run,
+            # existing log_file must remain intact, job.done must be set, and state is 'cancelled'.
+            existing_a = self.project / "runs" / "keep_a.log"
+            existing_a.parent.mkdir(parents=True, exist_ok=True)
+            existing_a.write_text("KEEP_BEFORE_CANCEL\n", encoding="utf-8")
+
+            srv = mod.GpuServer(self.project, [], log_dir=cache)
+            srv.require_docker = lambda: str(self.fake.bin)
+            orig_build = srv.build_docker_run
+            popen_calls = []
+
+            def build_then_cancel(*args, **kwargs):
+                cmd = orig_build(*args, **kwargs)
+                with srv.lock:
+                    for j in srv.jobs.values():
+                        j.cancel_requested = True
+                return cmd
+
+            srv.build_docker_run = build_then_cancel
+            orig_popen = mod.subprocess.Popen
+            try:
+                def forbid_popen(*args, **kwargs):
+                    popen_calls.append(args)
+                    raise AssertionError("Popen must not be called for pre-cancelled job")
+
+                mod.subprocess.Popen = forbid_popen
+                res = srv.gpu_run({
+                    "runner": "python", "args": ["ok.py"], "log_file": "runs/keep_a.log", "wait_seconds": 0,
+                }, threading.Event())
+            finally:
+                mod.subprocess.Popen = orig_popen
+
+            self.assertEqual(popen_calls, [])
+            self.assertEqual(res["state"], "cancelled")
+            self.assertEqual(existing_a.read_text(encoding="utf-8"), "KEEP_BEFORE_CANCEL\n")
+            job_a = srv.jobs[res["job_id"]]
+            self.assertTrue(job_a.done.is_set())
+            self.assertEqual(sum(1 for j in srv.jobs.values() if j.state == "running"), 0)
+
+            # 2. Cancel requested DURING Popen: container must be stopped, existing log preserved, job.done set.
+            existing_b = self.project / "runs" / "keep_b.log"
+            existing_b.write_text("KEEP_DURING_POPEN\n", encoding="utf-8")
+            srv_b = mod.GpuServer(self.project, [], log_dir=cache / "b")
+            srv_b.require_docker = lambda: str(self.fake.bin)
+            stopped_ids = []
+            srv_b.stop = lambda j, grace=10.0: stopped_ids.append(j.id)
+
+            class DummyStdout:
+                def __init__(self):
+                    self.closed = False
+
+                def close(self):
+                    self.closed = True
+
+            class DummyProc:
+                def __init__(self):
+                    self.stdout = DummyStdout()
+
+            dummy_proc = DummyProc()
+
+            def popen_with_cancel(*_args, **_kwargs):
+                with srv_b.lock:
+                    for j in srv_b.jobs.values():
+                        j.cancel_requested = True
+                return dummy_proc
+
+            try:
+                mod.subprocess.Popen = popen_with_cancel
+                res_b = srv_b.gpu_run({
+                    "runner": "python", "args": ["ok.py"], "log_file": "runs/keep_b.log", "wait_seconds": 0,
+                }, threading.Event())
+            finally:
+                mod.subprocess.Popen = orig_popen
+
+            self.assertEqual(res_b["state"], "cancelled")
+            self.assertEqual(stopped_ids, [res_b["job_id"]])
+            self.assertTrue(dummy_proc.stdout.closed)
+            self.assertEqual(existing_b.read_text(encoding="utf-8"), "KEEP_DURING_POPEN\n")
+            self.assertTrue(srv_b.jobs[res_b["job_id"]].done.is_set())
+
+            # 3. Popen failure (OSError) after open_safe_project_log: existing log MUST NOT be truncated,
+            # slot must be rolled back, and reserved job.done MUST be set.
+            existing_c = self.project / "runs" / "keep_c.log"
+            existing_c.write_text("ORIGINAL_LOG_MUST_SURVIVE\n", encoding="utf-8")
+            srv_c = mod.GpuServer(self.project, [], log_dir=cache / "c")
+            srv_c.require_docker = lambda: str(self.fake.bin)
+            captured = []
+
+            def failing_popen(*_args, **_kwargs):
+                with srv_c.lock:
+                    captured.extend(srv_c.jobs.values())
+                raise OSError("docker vanished")
+
+            try:
+                mod.subprocess.Popen = failing_popen
+                with self.assertRaises(mod.ToolError):
+                    srv_c.gpu_run({
+                        "runner": "python", "args": ["ok.py"], "log_file": "runs/keep_c.log", "wait_seconds": 0,
+                    }, threading.Event())
+            finally:
+                mod.subprocess.Popen = orig_popen
+
+            self.assertEqual(existing_c.read_text(encoding="utf-8"), "ORIGINAL_LOG_MUST_SURVIVE\n")
+            self.assertEqual(srv_c.jobs, {})
+            self.assertEqual(srv_c.order, [])
+            self.assertEqual(len(captured), 1)
+            self.assertTrue(captured[0].done.is_set())
+
+            # 4. Thread start failure rollback: stop container, release slot, set job.done, preserve existing log.
+            existing_d = self.project / "runs" / "keep_d.log"
+            existing_d.write_text("KEEP_ON_THREAD_FAIL\n", encoding="utf-8")
+            srv_d = mod.GpuServer(self.project, [], log_dir=cache / "d")
+            srv_d.require_docker = lambda: str(self.fake.bin)
+            stopped_d = []
+            srv_d.stop = lambda j, grace=10.0: stopped_d.append(j.id)
+            captured_d = []
+            dummy_proc_d = DummyProc()
+
+            def popen_ok(*_args, **_kwargs):
+                with srv_d.lock:
+                    captured_d.extend(srv_d.jobs.values())
+                return dummy_proc_d
+
+            orig_thread_start = mod.threading.Thread.start
+            try:
+                mod.subprocess.Popen = popen_ok
+
+                def fail_start(self_t):
+                    raise RuntimeError("can't start new thread")
+
+                mod.threading.Thread.start = fail_start
+                with self.assertRaises(RuntimeError):
+                    srv_d.gpu_run({
+                        "runner": "python", "args": ["ok.py"], "log_file": "runs/keep_d.log", "wait_seconds": 0,
+                    }, threading.Event())
+            finally:
+                mod.subprocess.Popen = orig_popen
+                mod.threading.Thread.start = orig_thread_start
+
+            self.assertEqual(len(stopped_d), 1)
+            self.assertTrue(dummy_proc_d.stdout.closed)
+            self.assertEqual(existing_d.read_text(encoding="utf-8"), "KEEP_ON_THREAD_FAIL\n")
+            self.assertEqual(srv_d.jobs, {})
+            self.assertEqual(srv_d.order, [])
+            self.assertTrue(captured_d[0].done.is_set())
+
+            # 5. Succeeding job DOES truncate a longer pre-existing log file cleanly.
+            self.script("short.py", "print('short')\n")
+            existing_c.write_text("OLD_VERY_LONG_PREVIOUS_LOG_CONTENT_0123456789\n", encoding="utf-8")
+            server = self.start()
+            out, err = server.call("gpu_run", {
+                "runner": "python", "args": ["short.py"], "log_file": "runs/keep_c.log",
+            })
+            self.assertFalse(err, out)
+            self.assertEqual(existing_c.read_text(encoding="utf-8").strip(), "short")
+        finally:
+            if old_ws is not None:
+                os.environ["GPU_COMPUTE_WORKSPACE"] = old_ws
+
 
 REAL_SCRIPT = """
 import os, sys, time

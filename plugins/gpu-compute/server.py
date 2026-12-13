@@ -81,7 +81,10 @@ MEM_LIMIT = re.compile(r"^[1-9][0-9]{0,5}[mMgG]\Z")
 PYTHON_BIN = re.compile(r"^(/[A-Za-z0-9._/-]+/)?python[0-9.]*\Z")
 ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]")
 GPU_UUID_RE = re.compile(r"GPU-[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
-CAGE_PATH_RE = re.compile(r"(?:[A-Za-z]:[\\/]|/)?[^\s\"'<>|,;]*?(?:\.claude-cage|CageProfile)[^\s\"'<>|,;]*", re.IGNORECASE)
+CAGE_PATH_RE = re.compile(
+    r"(?<![^\s\"'<>|,;])[^\s\"'<>|,;]*(?:\.claude-cage|CageProfile)[^\s\"'<>|,;]*",
+    re.IGNORECASE,
+)
 WSL_DRIVER_NAME = re.compile(r"^nv_disp[A-Za-z0-9._-]+\Z", re.IGNORECASE)
 WINDOWS_RESERVED_NAMES = {
     "CON", "PRN", "AUX", "NUL",
@@ -234,7 +237,8 @@ def verify_windows_handle_inside(fd: int, root: Path) -> None:
     if final_str.startswith("\\\\?\\"):
         final_str = final_str[4:]
     final_path = Path(os.path.realpath(final_str))
-    if not same_or_inside(final_path, root):
+    real_root = Path(os.path.realpath(root))
+    if not same_or_inside(final_path, real_root):
         raise ToolError("log_file points outside the project.")
 
 
@@ -600,7 +604,9 @@ class GpuServer:
         """Scrub host paths, username, .claude-cage paths, and physical GPU UUIDs
         before returning logs or diagnostics across the MCP boundary."""
         out = GPU_UUID_RE.sub("GPU-<redacted>", text)
-        out = CAGE_PATH_RE.sub("<redacted>", out)
+        lowered = out.lower()
+        if ".claude-cage" in lowered or "cageprofile" in lowered:
+            out = CAGE_PATH_RE.sub("<redacted>", out)
         replacements = [
             (str(self.project), "/workspace"),
             (str(self.log_dir), "<cache>"),
@@ -684,9 +690,10 @@ class GpuServer:
             raise ToolError(f"{field} points outside the project.")
         return real
 
-    def open_safe_project_log(self, value: Any, project: Path) -> Tuple[BinaryIO, str]:
+    def open_safe_project_log(self, value: Any, project: Path, truncate: bool = False) -> Tuple[BinaryIO, str]:
         """Validate log_file and open a single write-only handle inside project without following
-        symlinks or Windows reparse points/junctions. Never reopened by path or read back by host."""
+        symlinks or Windows reparse points/junctions. Never reopened by path or read back by host.
+        By default does not truncate on open so callers can defer truncation until the job launches."""
         path = self.project_path(value, "log_file", project)
         if path.suffix.lower() not in (".log", ".txt"):
             raise ToolError("log_file must end in .log or .txt.")
@@ -726,7 +733,8 @@ class GpuServer:
                 try:
                     if not stat.S_ISREG(os.fstat(fd).st_mode):
                         raise ToolError("log_file must name a plain file in the project.")
-                    os.ftruncate(fd, 0)
+                    if truncate:
+                        os.ftruncate(fd, 0)
                     if o_nonblock:
                         cur_flags = fcntl.fcntl(fd, fcntl.F_GETFL)
                         fcntl.fcntl(fd, fcntl.F_SETFL, cur_flags & ~o_nonblock)
@@ -741,7 +749,7 @@ class GpuServer:
                 os.close(dir_fd)
 
         # Windows: walk each segment checking reparse points/junctions, open WITHOUT O_TRUNC,
-        # verify the OS handle's final kernel path is strictly inside project, then truncate.
+        # and verify the OS handle's final kernel path is strictly inside project before returning.
         cur = project
         for seg in rel_parts[:-1]:
             cur = cur / seg
@@ -770,7 +778,8 @@ class GpuServer:
             raise ToolError("log_file could not be opened safely in the project.")
         try:
             verify_windows_handle_inside(fd, project)
-            os.ftruncate(fd, 0)
+            if truncate:
+                os.ftruncate(fd, 0)
         except Exception:
             os.close(fd)
             raise
@@ -1153,13 +1162,35 @@ class GpuServer:
 
         mirror_fh: Optional[BinaryIO] = None
         private_log_created = False
+
+        def finish_cancelled_before_start() -> Dict[str, Any]:
+            nonlocal mirror_fh
+            if mirror_fh is not None:
+                try:
+                    mirror_fh.close()
+                except OSError:
+                    pass
+                mirror_fh = None
+            try:
+                self.log_dir.mkdir(parents=True, exist_ok=True)
+                if not private_log_path.exists():
+                    with open(private_log_path, "wb"):
+                        pass
+            except OSError:
+                pass
+            ended = time.time()
+            elapsed = round(time.monotonic() - job.started_mono, 3)
+            with self.lock:
+                job.state = "cancelled"
+                job.ended = ended
+                job.elapsed = elapsed
+                self.forget_old_jobs()
+            job.done.set()
+            return self.report(job, None, tail)
+
         try:
             self.log_dir.mkdir(parents=True, exist_ok=True)
             prune_logs(self.log_dir, protect=active_logs)
-            if has_log_file:
-                mirror_fh, log_shown = self.open_safe_project_log(arguments["log_file"], project)
-                with self.lock:
-                    job.log_shown = log_shown
 
             docker_cmd = self.build_docker_run(
                 docker=docker,
@@ -1174,14 +1205,32 @@ class GpuServer:
                 project=project,
             )
 
+            with self.lock:
+                shutting_down = self.closing.is_set()
+                cancelled = job.cancel_requested
+            if shutting_down:
+                raise ToolError("The server is shutting down.")
+            if cancelled:
+                return finish_cancelled_before_start()
+
+            if has_log_file:
+                mirror_fh, log_shown = self.open_safe_project_log(arguments["log_file"], project, truncate=False)
+                with self.lock:
+                    job.log_shown = log_shown
+
             popen: Dict[str, Any] = {"stdin": subprocess.DEVNULL, "stdout": subprocess.PIPE,
                                      "stderr": subprocess.STDOUT, "bufsize": 0, "shell": False}
             if IS_WINDOWS:
                 popen["creationflags"] = CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW
             else:
                 popen["start_new_session"] = True
-            if self.closing.is_set():
+            with self.lock:
+                shutting_down = self.closing.is_set()
+                cancelled = job.cancel_requested
+            if shutting_down:
                 raise ToolError("The server is shutting down.")
+            if cancelled:
+                return finish_cancelled_before_start()
             try:
                 # Touch the private authoritative log file before starting the container so immediate reads succeed.
                 with open(private_log_path, "wb"):
@@ -1202,32 +1251,71 @@ class GpuServer:
                 except OSError:
                     pass
             with self.lock:
+                job.state = "cancelled" if (job.cancel_requested or self.closing.is_set()) else "failed"
                 self.jobs.pop(job_id, None)
                 if job_id in self.order:
                     self.order.remove(job_id)
+            job.done.set()
             raise
 
         with self.lock:
             job.proc = proc
             self.forget_old_jobs()
             shutting_down = self.closing.is_set()
-        if shutting_down:
+            cancelled = job.cancel_requested
+        if shutting_down or cancelled:
             if mirror_fh is not None:
                 try:
                     mirror_fh.close()
                 except OSError:
                     pass
             self.stop(job)
+            if proc.stdout is not None:
+                try:
+                    proc.stdout.close()
+                except OSError:
+                    pass
+            ended = time.time()
+            elapsed = round(time.monotonic() - job.started_mono, 3)
             with self.lock:
                 job.state = "cancelled"
+                job.ended = ended
+                job.elapsed = elapsed
             job.done.set()
-            raise ToolError("The server is shutting down.")
+            if shutting_down:
+                raise ToolError("The server is shutting down.")
+            return self.report(job, None, tail)
 
-        job.log_thread = threading.Thread(
-            target=self.pump_log, args=(job, max_log_bytes(), mirror_fh), name=f"log-{job_id}", daemon=True,
-        )
-        job.log_thread.start()
-        threading.Thread(target=self.watch, args=(job,), name=f"job-{job_id}", daemon=True).start()
+        log_thread_started = False
+        try:
+            job.log_thread = threading.Thread(
+                target=self.pump_log, args=(job, max_log_bytes(), mirror_fh), name=f"log-{job_id}", daemon=True,
+            )
+            watch_thread = threading.Thread(target=self.watch, args=(job,), name=f"job-{job_id}", daemon=True)
+            job.log_thread.start()
+            log_thread_started = True
+            watch_thread.start()
+        except Exception:
+            if not log_thread_started and mirror_fh is not None:
+                try:
+                    mirror_fh.close()
+                except OSError:
+                    pass
+            self.stop(job)
+            if log_thread_started and job.log_thread is not None:
+                job.log_thread.join(timeout=2.0)
+            elif proc.stdout is not None:
+                try:
+                    proc.stdout.close()
+                except OSError:
+                    pass
+            with self.lock:
+                job.state = "failed"
+                self.jobs.pop(job_id, None)
+                if job_id in self.order:
+                    self.order.remove(job_id)
+            job.done.set()
+            raise
 
         self.wait_for(job, wait, cancel)
         return self.report(job, None, tail)
@@ -1343,6 +1431,16 @@ class GpuServer:
 
         try:
             with open(job.log_path, "wb") as fh:
+                if mirror_fh is not None:
+                    try:
+                        mirror_fh.seek(0)
+                        os.ftruncate(mirror_fh.fileno(), 0)
+                    except OSError:
+                        try:
+                            mirror_fh.close()
+                        except OSError:
+                            pass
+                        mirror_fh = None
                 while True:
                     chunk = proc.stdout.read(8192)
                     if not chunk:
