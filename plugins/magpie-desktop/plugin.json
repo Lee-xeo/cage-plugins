@@ -1,0 +1,27 @@
+{
+  "name": "magpie-desktop",
+  "displayName": "Magpie Desktop",
+  "version": "0.1.3",
+  "description": "Opens the Magpie Linux desktop app to manage model providers, accounts, and agent connections.",
+  "icon": "icon.png",
+  "engines": { "cage": ">=0.2.7" },
+  "kind": "guest",
+  "permissions": [],
+  "categories": ["developer"],
+  "contributes": {
+    "desktopApps": [
+      {
+        "id": "magpie",
+        "title": "Magpie Desktop",
+        "source": {
+          "type": "archive",
+          "resolve": ["resolve.py"],
+          "hosts": ["github.com"]
+        },
+        "command": ["magpie", "app"],
+        "schemes": ["magpie"],
+        "packages": ["libwebkit2gtk-4.1-0"]
+      }
+    ]
+  }
+}

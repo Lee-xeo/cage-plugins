@@ -1,0 +1,62 @@
+{
+  "zh-CN": {
+    "displayName": "Magpie Desktop",
+    "description": "在环境中运行 Magpie 官方桌面应用，用于管理模型服务商、账号和智能体连接。"
+  },
+  "zh-TW": {
+    "displayName": "Magpie Desktop",
+    "description": "在環境中執行 Magpie 官方桌面應用程式，用來管理模型服務商、帳號與智慧體連線。"
+  },
+  "ru": {
+    "displayName": "Magpie Desktop",
+    "description": "Запускает официальное настольное приложение Magpie в среде для управления поставщиками моделей, учётными записями и подключениями агентов."
+  },
+  "ar": {
+    "displayName": "Magpie Desktop",
+    "description": "يشغّل تطبيق Magpie الرسمي لسطح المكتب داخل البيئة لإدارة مزوّدي النماذج والحسابات واتصالات الوكلاء."
+  },
+  "fa": {
+    "displayName": "Magpie Desktop",
+    "description": "برنامهٔ رسمی دسکتاپ Magpie را در محیط اجرا می‌کند تا ارائه‌دهندگان مدل، حساب‌ها و اتصال‌های عامل‌ها مدیریت شوند."
+  },
+  "ko": {
+    "displayName": "Magpie Desktop",
+    "description": "환경에서 공식 Magpie 데스크톱 앱을 실행하여 모델 제공자, 계정 및 에이전트 연결을 관리합니다."
+  },
+  "es": {
+    "displayName": "Magpie Desktop",
+    "description": "Ejecuta la aplicación oficial de escritorio Magpie en el entorno para gestionar proveedores de modelos, cuentas y conexiones de agentes."
+  },
+  "my": {
+    "displayName": "Magpie Desktop",
+    "description": "ပတ်ဝန်းကျင်အတွင်း တရားဝင် Magpie ဒက်စ်တော့အက်ပ်ကို ဖွင့်ပြီး မော်ဒယ်ဝန်ဆောင်မှုပေးသူများ၊ အကောင့်များနှင့် အေးဂျင့်ချိတ်ဆက်မှုများကို စီမံပါ။"
+  },
+  "be": {
+    "displayName": "Magpie Desktop",
+    "description": "Запускае афіцыйнае настольнае праграмнае забеспячэнне Magpie у асяроддзі для кіравання пастаўшчыкамі мадэляў, уліковымі запісамі і злучэннямі агентаў."
+  },
+  "ps": {
+    "displayName": "Magpie Desktop",
+    "description": "د Magpie رسمي ډیسکټاپ اپلیکیشن په چاپیریال کې چلوي ترڅو د ماډل چمتوکوونکو، حسابونو او اجنټ اړیکو مدیریت وکړي."
+  },
+  "prs": {
+    "displayName": "Magpie Desktop",
+    "description": "اپلیکیشن رسمی دسکتاپ Magpie را در محیط اجرا می‌کند تا ارائه‌دهندگان مدل، حساب‌ها و اتصالات نماینده‌ها مدیریت شوند."
+  },
+  "am": {
+    "displayName": "Magpie Desktop",
+    "description": "በአካባቢው ውስጥ ኦፊሴላዊውን የMagpie ዴስክቶፕ መተግበሪያ በማስኬድ የሞዴል አቅራቢዎችን፣ መለያዎችን እና የወኪል ግንኙነቶችን ያስተዳድራል።"
+  },
+  "so": {
+    "displayName": "Magpie Desktop",
+    "description": "Waxay deegaanka ku shaqaysiisaa app-ka desktop-ka rasmiga ah ee Magpie si loo maareeyo bixiyeyaasha moodeelka, akoonnada iyo isku xirka wakiillada."
+  },
+  "ti": {
+    "displayName": "Magpie Desktop",
+    "description": "ኣብ ውሽጢ ከባቢ ነቲ ወግዓዊ ናይ Magpie ዴስክቶፕ ኣፕ ይጎይት ንኣቅራብያታት ሞዴል፣ ሒሳባትን ምትእስሳር ወኪላትን ንምሕደራ።"
+  },
+  "fr": {
+    "displayName": "Magpie Desktop",
+    "description": "Lance l’application de bureau officielle Magpie dans l’environnement pour gérer les fournisseurs de modèles, les comptes et les connexions des agents."
+  }
+}
