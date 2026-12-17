@@ -1,0 +1,28 @@
+{
+  "name": "adspower-app",
+  "displayName": "AdsPower",
+  "version": "0.1.0",
+  "description": "Install the official AdsPower desktop app for Linux x64. Sign in to AdsPower to manage and open browser profiles.",
+  "icon": "icon.png",
+  "engines": { "cage": ">=0.2.7" },
+  "kind": "guest",
+  "permissions": [],
+  "categories": ["productivity"],
+  "contributes": {
+    "desktopApps": [
+      {
+        "id": "adspower",
+        "title": "AdsPower",
+        "icon": "icon.png",
+        "source": {
+          "type": "deb",
+          "resolve": ["resolve.py"],
+          "hosts": ["version-v2.adspower.net"]
+        },
+        "command": ["/usr/bin/adspower_global"],
+        "schemes": ["adspowerglobal"],
+        "packages": ["libgbm1", "libasound2t64", "libcups2t64"]
+      }
+    ]
+  }
+}

@@ -2822,6 +2822,119 @@
       "bytes": 21459
     },
     {
+      "name": "adspower-app",
+      "version": "0.1.0",
+      "description": "Install the official AdsPower desktop app for Linux x64. Sign in to AdsPower to manage and open browser profiles.",
+      "permissions": [],
+      "author": {
+        "name": "Lee-xeo",
+        "official": true
+      },
+      "i18n": {
+        "zh-CN": {
+          "displayName": "AdsPower",
+          "description": "安装 AdsPower 官方 Linux x64 桌面应用。登录 AdsPower 后即可管理和打开浏览器环境。"
+        },
+        "zh-TW": {
+          "displayName": "AdsPower",
+          "description": "安裝 AdsPower 官方 Linux x64 桌面應用程式。登入 AdsPower 後即可管理和開啟瀏覽器環境。"
+        },
+        "ru": {
+          "displayName": "AdsPower",
+          "description": "Установите официальное приложение AdsPower для Linux x64. Войдите в AdsPower, чтобы управлять профилями браузера и открывать их."
+        },
+        "ar": {
+          "displayName": "AdsPower",
+          "description": "ثبّت تطبيق AdsPower الرسمي لسطح المكتب لنظام Linux x64. سجّل الدخول إلى AdsPower لإدارة ملفات تعريف المتصفح وفتحها."
+        },
+        "fa": {
+          "displayName": "AdsPower",
+          "description": "برنامهٔ رسمی دسکتاپ AdsPower را برای Linux x64 نصب کنید. برای مدیریت و باز کردن نمایه‌های مرورگر وارد AdsPower شوید."
+        },
+        "ko": {
+          "displayName": "AdsPower",
+          "description": "Linux x64용 공식 AdsPower 데스크톱 앱을 설치합니다. AdsPower에 로그인하여 브라우저 프로필을 관리하고 열 수 있습니다."
+        },
+        "es": {
+          "displayName": "AdsPower",
+          "description": "Instala la aplicación oficial de AdsPower para Linux x64. Inicia sesión en AdsPower para gestionar y abrir perfiles de navegador."
+        },
+        "my": {
+          "displayName": "AdsPower",
+          "description": "Linux x64 အတွက် တရားဝင် AdsPower ဒက်စ်တော့အက်ပ်ကို ထည့်သွင်းပါ။ ဘရောက်ဇာ ပရိုဖိုင်များကို စီမံရန်နှင့် ဖွင့်ရန် AdsPower သို့ ဝင်ရောက်ပါ။"
+        },
+        "be": {
+          "displayName": "AdsPower",
+          "description": "Усталюйце афіцыйную праграму AdsPower для Linux x64. Увайдзіце ў AdsPower, каб кіраваць профілямі браўзера і адкрываць іх."
+        },
+        "ps": {
+          "displayName": "AdsPower",
+          "description": "د Linux x64 لپاره د AdsPower رسمي ډیسکتاپ اپلېکېشن نصب کړئ. د براوزر پروفایلونو د سمبالولو او پرانیستلو لپاره AdsPower ته ننوځئ."
+        },
+        "prs": {
+          "displayName": "AdsPower",
+          "description": "برنامۀ رسمی دسکتاپ AdsPower را برای Linux x64 نصب کنید. برای مدیریت و باز کردن پروفایل‌های مرورگر وارد AdsPower شوید."
+        },
+        "am": {
+          "displayName": "AdsPower",
+          "description": "ለLinux x64 የተዘጋጀውን ይፋዊ የAdsPower ዴስክቶፕ መተግበሪያ ይጫኑ። የአሳሽ መገለጫዎችን ለማስተዳደርና ለመክፈት ወደ AdsPower ይግቡ።"
+        },
+        "so": {
+          "displayName": "AdsPower",
+          "description": "Ku rakib barnaamijka rasmiga ah ee AdsPower ee Linux x64. Gal AdsPower si aad u maamusho una furto bogagga aqoonsiga biraawsarka."
+        },
+        "ti": {
+          "displayName": "AdsPower",
+          "description": "ንLinux x64 ዝተዳለወ ወግዓዊ ናይ AdsPower መደብ ዴስክቶፕ ጽዓን። ፕሮፋይላት መርበብ መድለዪ ንምምሕዳርን ንምኽፋትን ናብ AdsPower እቶ።"
+        },
+        "fr": {
+          "displayName": "AdsPower",
+          "description": "Installez l’application officielle AdsPower pour Linux x64. Connectez-vous à AdsPower pour gérer et ouvrir vos profils de navigateur."
+        }
+      },
+      "displayName": "AdsPower",
+      "categories": [
+        "productivity"
+      ],
+      "kind": "guest",
+      "engines": {
+        "cage": ">=0.2.7"
+      },
+      "contributes": {
+        "desktopApps": [
+          {
+            "id": "adspower",
+            "title": "AdsPower",
+            "icon": "icon.png",
+            "source": {
+              "type": "deb",
+              "resolve": [
+                "resolve.py"
+              ],
+              "hosts": [
+                "version-v2.adspower.net"
+              ]
+            },
+            "command": [
+              "/usr/bin/adspower_global"
+            ],
+            "schemes": [
+              "adspowerglobal"
+            ],
+            "packages": [
+              "libgbm1",
+              "libasound2t64",
+              "libcups2t64"
+            ]
+          }
+        ]
+      },
+      "target": "linux-x64",
+      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/adspower-app-0.1.0-linux-x64.tar.gz",
+      "sha256": "c0944dd465864f0ae7cb447517ab2825b5a5379207a309f2acad6fee9aaffe2b",
+      "bytes": 7767
+    },
+    {
       "name": "desktop-control",
       "version": "0.3.2",
       "description": "Sees the screen and uses the mouse and keyboard of this computer.",
