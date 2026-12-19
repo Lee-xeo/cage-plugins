@@ -1169,6 +1169,122 @@
       "bytes": 13753
     },
     {
+      "name": "environment-import",
+      "version": "0.1.0",
+      "description": "Preview a local .cagepkg v1 and create a separate profile without importing network nodes, sessions or keys.",
+      "permissions": [
+        "files",
+        "commands"
+      ],
+      "author": {
+        "name": "Lee-xeo",
+        "official": true
+      },
+      "i18n": {
+        "zh-CN": {
+          "displayName": "环境导入",
+          "description": "在本机预览 .cagepkg v1，创建独立环境配置。排除网络节点、登录会话和密钥。"
+        },
+        "zh-TW": {
+          "displayName": "環境匯入",
+          "description": "在本機預覽 .cagepkg v1，建立獨立環境設定。排除網路節點、登入工作階段與金鑰。"
+        },
+        "ru": {
+          "displayName": "Импорт окружения",
+          "description": "Создание отдельного профиля из .cagepkg v1 без прокси, сеансов и ключей."
+        },
+        "ar": {
+          "displayName": "استيراد بيئة",
+          "description": "إنشاء ملف مستقل من ‎.cagepkg v1 دون خوادم وكيلة أو جلسات أو مفاتيح."
+        },
+        "fa": {
+          "displayName": "ورود محیط",
+          "description": "ساخت نمایه جداگانه از ‎.cagepkg v1 بدون پراکسی، نشست یا کلید."
+        },
+        "ko": {
+          "displayName": "환경 가져오기",
+          "description": ".cagepkg v1에서 프록시, 세션, 키를 제외하고 별도 프로필을 만듭니다."
+        },
+        "es": {
+          "displayName": "Importar entorno",
+          "description": "Crea un perfil independiente desde .cagepkg v1 sin proxies, sesiones ni claves."
+        },
+        "my": {
+          "displayName": "ပတ်ဝန်းကျင် တင်သွင်းရန်",
+          "description": ".cagepkg v1 မှ ပရောက်စီ၊ ဆက်ရှင်နှင့် သော့များ မပါသော ပရိုဖိုင် ဖန်တီးပါ။"
+        },
+        "be": {
+          "displayName": "Імпарт асяроддзя",
+          "description": "Стварыце асобны профіль з .cagepkg v1 без проксі, сеансаў і ключоў."
+        },
+        "ps": {
+          "displayName": "چاپېریال واردول",
+          "description": "له ‎.cagepkg v1 څخه پرته له پراکسي، غونډو او کیليو جلا پروفایل جوړ کړئ."
+        },
+        "prs": {
+          "displayName": "وارد کردن محیط",
+          "description": "از ‎.cagepkg v1 بدون پراکسی، نشست و کلید نمایهٔ جداگانه بسازید."
+        },
+        "am": {
+          "displayName": "አካባቢ አስገባ",
+          "description": "ከ .cagepkg v1 ያለ ፕሮክሲ፣ ክፍለ ጊዜ ወይም ቁልፍ የተለየ መገለጫ ይፍጠሩ።"
+        },
+        "so": {
+          "displayName": "Soo geli deegaan",
+          "description": "Ka samee .cagepkg v1 bog gaar ah oo aan lahayn wakiillo, kalfadhiyo ama furayaal."
+        },
+        "ti": {
+          "displayName": "ከባቢ ኣእቱ",
+          "description": "ካብ .cagepkg v1 ብዘይ ፕሮክሲ፣ ክፍለ ግዜ ወይ መፍትሕ ፍሉይ መግለጺ ፍጠር።"
+        },
+        "fr": {
+          "displayName": "Importer un environnement",
+          "description": "Créez un profil séparé depuis un fichier .cagepkg v1 sans proxy, session ni clé."
+        }
+      },
+      "displayName": "Environment Import",
+      "platforms": [
+        "darwin",
+        "windows",
+        "linux"
+      ],
+      "categories": [
+        "system",
+        "files"
+      ],
+      "kind": "host",
+      "engines": {
+        "cage": ">=0.2.7"
+      },
+      "contributes": {
+        "mcpServers": [
+          {
+            "id": "importer",
+            "command": [
+              "python3",
+              "-I",
+              "-B",
+              "server.py"
+            ]
+          }
+        ],
+        "views": [
+          {
+            "id": "importer",
+            "title": "环境导入",
+            "icon": "icon.svg",
+            "entry": "view/index.html",
+            "server": "importer"
+          }
+        ]
+      },
+      "runtime": "python3",
+      "icon": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/plugins/environment-import/icon.svg",
+      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/environment-import-0.1.0.tar.gz",
+      "sha256": "889feddb691ba94eae9ca179129704dbd196249737717655ac78157204beaee0",
+      "bytes": 12040
+    },
+    {
       "name": "excel-workbooks",
       "version": "0.2.1",
       "description": "Creates, reads and edits Excel workbooks (.xlsx): cells, formulas, formatting, charts, pivot tables and sheets. Microsoft Excel is not needed.",

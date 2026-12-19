@@ -1,0 +1,98 @@
+"""Create a new, unopened local profile. Existing user profiles are never edited."""
+import json
+import os
+import re
+import secrets
+import tempfile
+from pathlib import Path
+
+from bundle import ImportFailure
+import native
+
+
+def read_json(path):
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def write_json(path, content):
+    with path.open("w", encoding="utf-8") as f:
+        json.dump(content, f, ensure_ascii=False)
+        f.flush()
+        os.fsync(f.fileno())
+    if os.name != "nt":
+        path.chmod(0o600)
+
+
+def create(root, settings, label):
+    if not isinstance(label, str) or not label.strip() or len(label) > 64 or not label.isprintable():
+        raise ImportFailure("请填写 1 到 64 个可见字符作为账号名称。")
+    label = label.strip()
+    if root.is_symlink():
+        raise ImportFailure("导入目录不能是链接。")
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    identifier = secrets.token_hex(6)
+    target = root / identifier
+    # A failed import never publishes a selectable profile. The installed
+    # initializer sets private directory permissions, including Windows ACLs.
+    with tempfile.TemporaryDirectory(prefix=".new-", dir=root) as temp:
+        profile = Path(temp) / "profile"
+        native.start(profile, initialize=True)
+        path = profile / "config.json"
+        config = read_json(path)
+        config.update(timezone=settings["timezone"], browser_language=settings["language"])
+        write_json(path, config)
+        write_json(profile / "workbench.json", {
+            "auto_timezone": False, "auto_language": False, "host_plugins_off": "commands"
+        })
+        w, h = settings["width"], settings["height"]
+        write_json(profile / "guest-profile.json", {
+            "version": 1, "hostname": "desktop-" + secrets.token_hex(3),
+            "username": "workspace", "browser_username": "browseruser",
+            "display_width": w, "display_height": h,
+            "browser_width": min(1280, w), "browser_height": min(800, h),
+            "audio_name": "speakers", "audio_description": "Speakers",
+            "extension_name": "Browser Workspace", "extension_suffix": secrets.token_hex(8),
+            "webgl": "native", "canvas": "native"
+        })
+        # A draft must not claim a verified email, active plan or authorization.
+        account = secrets.token_hex(12)
+        write_json(profile / "claude-accounts.json", {"last_number": 1, "accounts": [{
+            "number": 1, "id": account, "label": label, "source": "managed",
+            "status": "signed_out", "enabled": False, "browser_profile": True,
+            "browser_instance_id": account, "desktop_instance_id": account
+        }]})
+        write_json(profile / "import.json", {"id": identifier, "label": label})
+        if target.exists():
+            raise ImportFailure("环境目录已存在，请重试。")
+        profile.rename(target)
+    return {"id": identifier, "label": label}
+
+
+def entry(root, identifier):
+    if not isinstance(identifier, str) or not re.fullmatch("[0-9a-f]{12}", identifier):
+        return None
+    path = root / identifier
+    if root.is_symlink() or path.is_symlink() or not path.is_dir():
+        return None
+    for name in ("config.json", "import.json"):
+        file = path / name
+        if file.is_symlink() or not file.is_file():
+            return None
+    if (path / "import.json").stat().st_size > 2048:
+        return None
+    record = read_json(path / "import.json")
+    if isinstance(record, dict) and record.get("id") == identifier and isinstance(record.get("label"), str):
+        return {"id": identifier, "label": record["label"]}
+
+
+def recent(root):
+    result = []
+    if root.is_dir() and not root.is_symlink():
+        for path in sorted(root.iterdir(), key=lambda p: p.lstat().st_mtime, reverse=True):
+            try:
+                record = entry(root, path.name)
+                if record:
+                    result.append(record)
+            except (OSError, ValueError):
+                continue
+    return result

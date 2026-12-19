@@ -1,0 +1,17 @@
+{
+  "zh-CN":{"displayName":"环境导入","description":"在本机预览 .cagepkg v1，创建独立环境配置。排除网络节点、登录会话和密钥。"},
+  "zh-TW":{"displayName":"環境匯入","description":"在本機預覽 .cagepkg v1，建立獨立環境設定。排除網路節點、登入工作階段與金鑰。"},
+  "ru":{"displayName":"Импорт окружения","description":"Создание отдельного профиля из .cagepkg v1 без прокси, сеансов и ключей."},
+  "ar":{"displayName":"استيراد بيئة","description":"إنشاء ملف مستقل من ‎.cagepkg v1 دون خوادم وكيلة أو جلسات أو مفاتيح."},
+  "fa":{"displayName":"ورود محیط","description":"ساخت نمایه جداگانه از ‎.cagepkg v1 بدون پراکسی، نشست یا کلید."},
+  "ko":{"displayName":"환경 가져오기","description":".cagepkg v1에서 프록시, 세션, 키를 제외하고 별도 프로필을 만듭니다."},
+  "es":{"displayName":"Importar entorno","description":"Crea un perfil independiente desde .cagepkg v1 sin proxies, sesiones ni claves."},
+  "my":{"displayName":"ပတ်ဝန်းကျင် တင်သွင်းရန်","description":".cagepkg v1 မှ ပရောက်စီ၊ ဆက်ရှင်နှင့် သော့များ မပါသော ပရိုဖိုင် ဖန်တီးပါ။"},
+  "be":{"displayName":"Імпарт асяроддзя","description":"Стварыце асобны профіль з .cagepkg v1 без проксі, сеансаў і ключоў."},
+  "ps":{"displayName":"چاپېریال واردول","description":"له ‎.cagepkg v1 څخه پرته له پراکسي، غونډو او کیليو جلا پروفایل جوړ کړئ."},
+  "prs":{"displayName":"وارد کردن محیط","description":"از ‎.cagepkg v1 بدون پراکسی، نشست و کلید نمایهٔ جداگانه بسازید."},
+  "am":{"displayName":"አካባቢ አስገባ","description":"ከ .cagepkg v1 ያለ ፕሮክሲ፣ ክፍለ ጊዜ ወይም ቁልፍ የተለየ መገለጫ ይፍጠሩ።"},
+  "so":{"displayName":"Soo geli deegaan","description":"Ka samee .cagepkg v1 bog gaar ah oo aan lahayn wakiillo, kalfadhiyo ama furayaal."},
+  "ti":{"displayName":"ከባቢ ኣእቱ","description":"ካብ .cagepkg v1 ብዘይ ፕሮክሲ፣ ክፍለ ግዜ ወይ መፍትሕ ፍሉይ መግለጺ ፍጠር።"},
+  "fr":{"displayName":"Importer un environnement","description":"Créez un profil séparé depuis un fichier .cagepkg v1 sans proxy, session ni clé."}
+}

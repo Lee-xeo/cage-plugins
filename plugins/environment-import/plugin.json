@@ -1,0 +1,16 @@
+{
+  "name": "environment-import",
+  "displayName": "Environment Import",
+  "description": "Preview a local .cagepkg v1 and create a separate profile without importing network nodes, sessions or keys.",
+  "icon": "icon.svg",
+  "version": "0.1.0",
+  "engines": { "cage": ">=0.2.7" },
+  "kind": "host",
+  "platforms": ["darwin", "windows", "linux"],
+  "permissions": ["files", "commands"],
+  "categories": ["system", "files"],
+  "contributes": {
+    "mcpServers": [{"id": "importer", "command": ["python3", "-I", "-B", "server.py"]}],
+    "views": [{"id": "importer", "title": "环境导入", "icon": "icon.svg", "entry": "view/index.html", "server": "importer"}]
+  }
+}
