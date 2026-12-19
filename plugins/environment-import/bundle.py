@@ -37,7 +37,7 @@ def unpack(raw, password):
         if not hmac.compare_digest(tag.digest(), mac):
             raise ImportFailure(AUTH_ERROR)
 
-        # Verify before decoding. No paths, sessions, node definitions or files
+        # Verify before decoding. No paths, node definitions or executable files
         # from the payload ever become instructions to the importer.
         prefix = keys[:32] + nonce
         compressed = bytearray(len(data))
@@ -52,7 +52,7 @@ def unpack(raw, password):
         payload = json.loads(content)
         if not isinstance(payload, dict) or payload.get("bundleVersion") != 1:
             raise ImportFailure("环境数据版本不受支持。")
-        return preferences(payload)
+        return dict(preferences(payload), cookies=browser_cookies(payload))
     except (KeyError, ValueError, TypeError, AttributeError, RecursionError, EOFError, OSError, zlib.error):
         raise ImportFailure("环境包内容不完整或格式错误，请重新导出。") from None
 
@@ -95,3 +95,33 @@ def read_package(path):
     if len(raw) > MAX_FILE:
         raise ImportFailure("文件超过 32 MiB，请使用轻量环境包。")
     return raw
+
+
+def browser_cookies(payload):
+    cookies = payload.get("portableBrowserCookies", [])
+    if not isinstance(cookies, list) or len(cookies) > 10000:
+        raise ImportFailure("浏览器 Cookie 数据格式无效。")
+    result = []
+    for c in cookies:
+        host, name, path = c["hostKey"], c["name"], c["path"]
+        value = base64.b64decode(c["valueBase64"], validate=True).decode("utf-8")
+        if not re.fullmatch(r"\.?[A-Za-z0-9.-]+", host) or not name or not path.startswith("/"):
+            raise ImportFailure("浏览器 Cookie 的域名、名称或路径无效。")
+        if not c.get("isPersistent"):
+            raise ImportFailure("此包包含会话期 Cookie，当前版本需要供应商导出可持久化的浏览器数据。")
+        # Chromium uses microseconds since 1601; Firefox v13 stores expiry seconds.
+        expiry = int(c["expiresUtc"]) // 1000000 - 11644473600
+        origin = ""
+        if c.get("topFrameSiteKey"):
+            from urllib.parse import urlsplit
+            site = urlsplit(c["topFrameSiteKey"])
+            if site.scheme not in ("http", "https") or not site.hostname:
+                raise ImportFailure("浏览器 Cookie 分区格式无效。")
+            origin = "^partitionKey=(" + site.scheme + "," + site.hostname + (",f" if c.get("hasCrossSiteAncestor") else "") + ")"
+        result.append(dict(name=name, value=value, host=host, path=path, expiry=expiry,
+                           originAttributes=origin, isPartitionedAttributeSet=int(bool(origin)), schemeMap=int(c.get("sourceScheme", 0)), isSecure=int(bool(c["isSecure"])),
+                           isHttpOnly=int(bool(c["isHttpOnly"])), sameSite={-1: 1, 0: 0, 1: 1, 2: 2}[c["sameSite"]],
+                           rawSameSite={-1: 0, 0: 0, 1: 1, 2: 2}[c["sameSite"]],
+                           creationTime=max(1, int(c["creationUtc"])-11644473600000000),
+                           lastAccessed=max(1, int(c["lastAccessUtc"])-11644473600000000)))
+    return result

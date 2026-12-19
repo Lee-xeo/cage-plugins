@@ -1,17 +1,62 @@
 {
-  "zh-CN":{"displayName":"环境导入","description":"在本机预览 .cagepkg v1，创建独立环境配置。排除网络节点、登录会话和密钥。"},
-  "zh-TW":{"displayName":"環境匯入","description":"在本機預覽 .cagepkg v1，建立獨立環境設定。排除網路節點、登入工作階段與金鑰。"},
-  "ru":{"displayName":"Импорт окружения","description":"Создание отдельного профиля из .cagepkg v1 без прокси, сеансов и ключей."},
-  "ar":{"displayName":"استيراد بيئة","description":"إنشاء ملف مستقل من ‎.cagepkg v1 دون خوادم وكيلة أو جلسات أو مفاتيح."},
-  "fa":{"displayName":"ورود محیط","description":"ساخت نمایه جداگانه از ‎.cagepkg v1 بدون پراکسی، نشست یا کلید."},
-  "ko":{"displayName":"환경 가져오기","description":".cagepkg v1에서 프록시, 세션, 키를 제외하고 별도 프로필을 만듭니다."},
-  "es":{"displayName":"Importar entorno","description":"Crea un perfil independiente desde .cagepkg v1 sin proxies, sesiones ni claves."},
-  "my":{"displayName":"ပတ်ဝန်းကျင် တင်သွင်းရန်","description":".cagepkg v1 မှ ပရောက်စီ၊ ဆက်ရှင်နှင့် သော့များ မပါသော ပရိုဖိုင် ဖန်တီးပါ။"},
-  "be":{"displayName":"Імпарт асяроддзя","description":"Стварыце асобны профіль з .cagepkg v1 без проксі, сеансаў і ключоў."},
-  "ps":{"displayName":"چاپېریال واردول","description":"له ‎.cagepkg v1 څخه پرته له پراکسي، غونډو او کیليو جلا پروفایل جوړ کړئ."},
-  "prs":{"displayName":"وارد کردن محیط","description":"از ‎.cagepkg v1 بدون پراکسی، نشست و کلید نمایهٔ جداگانه بسازید."},
-  "am":{"displayName":"አካባቢ አስገባ","description":"ከ .cagepkg v1 ያለ ፕሮክሲ፣ ክፍለ ጊዜ ወይም ቁልፍ የተለየ መገለጫ ይፍጠሩ።"},
-  "so":{"displayName":"Soo geli deegaan","description":"Ka samee .cagepkg v1 bog gaar ah oo aan lahayn wakiillo, kalfadhiyo ama furayaal."},
-  "ti":{"displayName":"ከባቢ ኣእቱ","description":"ካብ .cagepkg v1 ብዘይ ፕሮክሲ፣ ክፍለ ግዜ ወይ መፍትሕ ፍሉይ መግለጺ ፍጠር።"},
-  "fr":{"displayName":"Importer un environnement","description":"Créez un profil séparé depuis un fichier .cagepkg v1 sans proxy, session ni clé."}
+  "zh-CN": {
+    "displayName": "环境导入",
+    "description": "从 .cagepkg v1 导入浏览器登录数据与环境设置，排除供应商网络节点。"
+  },
+  "zh-TW": {
+    "displayName": "環境匯入",
+    "description": "從 .cagepkg v1 匯入瀏覽器登入資料與環境設定，排除供應商網路節點。"
+  },
+  "ru": {
+    "displayName": "Импорт окружения",
+    "description": "Импорт данных входа браузера и настроек из .cagepkg v1 без сетевых узлов поставщика."
+  },
+  "ar": {
+    "displayName": "استيراد بيئة",
+    "description": "استيراد بيانات تسجيل دخول المتصفح والإعدادات من ‎.cagepkg v1 دون عقد شبكة المورّد."
+  },
+  "fa": {
+    "displayName": "ورود محیط",
+    "description": "ورود داده‌های ورود مرورگر و تنظیمات از ‎.cagepkg v1 بدون گره‌های شبکه تأمین‌کننده."
+  },
+  "ko": {
+    "displayName": "환경 가져오기",
+    "description": ".cagepkg v1에서 브라우저 로그인 데이터와 설정을 가져옵니다. 공급업체 네트워크 노드는 제외됩니다."
+  },
+  "es": {
+    "displayName": "Importar entorno",
+    "description": "Importa datos de inicio de sesión del navegador y ajustes desde .cagepkg v1 sin nodos de red del proveedor."
+  },
+  "my": {
+    "displayName": "ပတ်ဝန်းကျင် တင်သွင်းရန်",
+    "description": ".cagepkg v1 မှ ဘရောက်ဇာ ဝင်ရောက်မှု ဒေတာနှင့် ဆက်တင်များကို တင်သွင်းပါ။ ပေးသွင်းသူ၏ ကွန်ရက် မပါဝင်ပါ။"
+  },
+  "be": {
+    "displayName": "Імпарт асяроддзя",
+    "description": "Імпарт даных уваходу браўзера і налад з .cagepkg v1 без сеткавых вузлоў пастаўшчыка."
+  },
+  "ps": {
+    "displayName": "چاپېریال واردول",
+    "description": "له ‎.cagepkg v1 څخه د براوزر د ننوتلو معلومات او امستنې وارد کړئ، د عرضه کوونکي شبکې پرته."
+  },
+  "prs": {
+    "displayName": "وارد کردن محیط",
+    "description": "داده‌های ورود مرورگر و تنظیمات را از ‎.cagepkg v1 بدون شبکهٔ تأمین‌کننده وارد کنید."
+  },
+  "am": {
+    "displayName": "አካባቢ አስገባ",
+    "description": "ከ .cagepkg v1 የአሳሽ መግቢያ ውሂብ እና ቅንብሮችን ያስገቡ። የአቅራቢው አውታረ መረብ አይካተትም።"
+  },
+  "so": {
+    "displayName": "Soo geli deegaan",
+    "description": "Ka soo geli .cagepkg v1 xogta gelitaanka biraawsarka iyo dejimaha, adigoon keenin shabakadda alaab-qeybiyaha."
+  },
+  "ti": {
+    "displayName": "ከባቢ ኣእቱ",
+    "description": "ካብ .cagepkg v1 ናይ መእተዊ ሓበሬታን ቅጥዕታትን ኣእቱ። መርበብ ናይ ኣቕራቢ ኣይካተትን።"
+  },
+  "fr": {
+    "displayName": "Importer un environnement",
+    "description": "Importez les données de connexion du navigateur et les réglages depuis .cagepkg v1, sans les nœuds réseau du fournisseur."
+  }
 }

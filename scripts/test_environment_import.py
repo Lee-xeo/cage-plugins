@@ -5,6 +5,11 @@ import hashlib
 import hmac
 import json
 import tempfile
+import time
+import sqlite3
+import importlib.util
+import subprocess
+import os
 import unittest
 from pathlib import Path
 import sys
@@ -26,7 +31,12 @@ def fixture():
         "proxyConfig": {"mihomoNode": {"server": "SECRET", "type": "vless"}},
         "cageIdentity": {"keyringUnlockSecret": "SECRET", "camoufoxProfile": {
             "config": {"screen.width": 1600, "screen.height": 900, "navigator.language": "fr-FR"}}},
-        "portableBrowserCookies": [{"value": "SECRET"}],
+        "portableBrowserCookies": [{"valueBase64": base64.b64encode(b"SECRET").decode(),
+            "hostKey": ".google.com", "name": "test-login", "path": "/", "isPersistent": 1,
+            "expiresUtc": str((int(time.time())+86400+11644473600)*1000000),
+            "creationUtc": str((int(time.time())+11644473600)*1000000),
+            "lastAccessUtc": str((int(time.time())+11644473600)*1000000),
+            "isSecure": 1, "isHttpOnly": 1, "sameSite": 1, "topFrameSiteKey": "https://google.com"}],
         "workspaceFiles": [{"relPath": "../outside", "data": "SECRET"}],
     }
     plain = gzip.compress(json.dumps(data).encode())
@@ -74,7 +84,8 @@ class ImportTest(unittest.TestCase):
         p = self.preview()
         self.assertEqual((p["timezone"], p["language"], p["width"], p["height"]),
                          ("Europe/Paris", "fr-FR", 1600, 900))
-        self.assertNotIn("SECRET", str(p))
+        self.assertNotIn("cookies", p)
+        self.assertEqual(p["cookie_count"], 1)
         args = dict(preview=p["preview"], label="Example")
         with patch.object(native, "start", side_effect=init):
             result = self.app.call("create_profile", args)
@@ -84,11 +95,36 @@ class ImportTest(unittest.TestCase):
         draft = json.loads((root / "claude-accounts.json").read_bytes())["accounts"][0]
         self.assertEqual(draft["status"], "signed_out")
         self.assertNotIn("email", draft)
-        self.assertNotIn(b"SECRET", b"".join(path.read_bytes() for path in root.iterdir()))
+        self.assertNotIn(b"SECRET", b"".join(path.read_bytes() for path in root.iterdir() if path.is_file()))
+        helper = root / "plugins/browser-restore"
+        self.assertIn("contributes", json.loads((helper / "plugin.json").read_bytes()))
+        spec = importlib.util.spec_from_file_location("restore", helper / "restore.py")
+        restore = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(restore)
+        home = self.root / "isolated-home"
+        restore.restore(helper, home)
+        dbpath = next(home.rglob("cookies.sqlite"))
+        with sqlite3.connect(dbpath) as db:
+            self.assertEqual(db.execute("select value,originAttributes,isHttpOnly,isSecure from moz_cookies").fetchone(),
+                             ("SECRET", "^partitionKey=(https,google.com)", 1, 1))
+            db.execute("delete from moz_cookies")
+        # The real MCP entry point consumes the generated payload without model tools.
+        message = '{"jsonrpc":"2.0","id":1,"method":"tools/list"}\n'
+        proc = subprocess.run([sys.executable, "-I", "-B", str(helper / "restore.py")],
+                              input=message, capture_output=True, text=True,
+                              env=dict(os.environ, HOME=str(home)), check=True)
+        self.assertEqual(json.loads(proc.stdout)["result"], {"tools": []})
+        # Losing the receipt during an interrupted publication also preserves newer data.
+        dbpath.with_name('.imported').unlink()
+        restore.restore(helper, home)
+        # A subsequent plugin startup must not resurrect a signed-out session.
+        restore.restore(helper, home)
+        with sqlite3.connect(dbpath) as db:
+            self.assertEqual(db.execute("select count(*) from moz_cookies").fetchone(), (0,))
         self.assertEqual([result], self.app.call("list_profiles", {})["profiles"])
         with self.assertRaises(bundle.ImportFailure):
             self.app.call("open_profile", {"id": "../outside"})
-        self.assertEqual(sorted(p.name for p in self.root.iterdir()), ["imports", "test.cagepkg"])
+        self.assertEqual(sorted(p.name for p in self.root.iterdir()), ["imports", "isolated-home", "test.cagepkg"])
 
     def test_interrupted_creation_does_not_publish(self):
         p = self.preview()

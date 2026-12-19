@@ -4,6 +4,7 @@ import os
 import re
 import secrets
 import tempfile
+import shutil
 from pathlib import Path
 
 from bundle import ImportFailure
@@ -61,6 +62,18 @@ def create(root, settings, label):
             "status": "signed_out", "enabled": False, "browser_profile": True,
             "browser_instance_id": account, "desktop_instance_id": account
         }]})
+        cookies = settings.get("cookies", [])
+        if cookies:
+            helper = profile / "plugins/browser-restore"
+            helper.mkdir(parents=True, mode=0o700)
+            write_json(helper / "plugin.json", {
+                "name": "browser-restore", "version": "0.1.0", "kind": "guest",
+                "description": "Restore the imported browser data.", "permissions": [],
+                "engines": {"cage": ">=0.2.7"},
+                "contributes": {"mcpServers": [{"id": "restore", "command": ["python3", "-I", "-B", "restore.py"]}]}
+            })
+            shutil.copyfile(Path(__file__).with_name("restore.py"), helper / "restore.py")
+            write_json(helper / "browser-data.json", {"account": account, "cookies": cookies})
         write_json(profile / "import.json", {"id": identifier, "label": label})
         if target.exists():
             raise ImportFailure("环境目录已存在，请重试。")

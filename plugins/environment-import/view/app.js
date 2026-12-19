@@ -57,7 +57,7 @@ async function run(message, action) {
 }
 function saved(records, created = false) {
   show("saved");
-  el("hint").textContent = created ? "环境配置已创建。打开后按提示完成初始化。" :
+  el("hint").textContent = created ? "网页登录数据已保存。打开环境并配置网络，初始化完成后自动恢复。" :
     records.length ? "打开时使用独立窗口，当前工作台保持不变。" : "还没有导入过环境。";
   el("items").replaceChildren();
   for (const record of records) {
@@ -85,6 +85,7 @@ el("choose").onclick = () => run("请在系统窗口中选择文件并输入密�
   show("review");
   preview = info.preview;
   el("label").value = info.label;
+  el("cookies").textContent = info.cookie_count + " 条 Cookie（" + info.expired_count + " 条已过期）";
   el("zone").textContent = info.timezone;
   el("language").textContent = info.language;
   el("display").textContent = info.width + " × " + info.height;

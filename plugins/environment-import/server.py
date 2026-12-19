@@ -1,5 +1,6 @@
 """App-only MCP server. Only the native picker selects a package."""
 import json
+import time
 from pathlib import Path
 import secrets
 import subprocess
@@ -39,7 +40,9 @@ class Importer:
                 return {"cancelled": True}
             token = secrets.token_hex(12)
             self.preview = token, settings
-            return dict(settings, preview=token)
+            return dict({k: v for k, v in settings.items() if k != "cookies"}, preview=token,
+                        cookie_count=len(settings.get("cookies", [])),
+                        expired_count=sum(c["expiry"] <= time.time() for c in settings.get("cookies", [])))
         if name == "create_profile":
             if not self.preview or args.get("preview") != self.preview[0]:
                 raise ImportFailure("预览已失效，请重新选择环境包。")
@@ -59,7 +62,7 @@ class Importer:
     def respond(self, method, params):
         if method == "initialize":
             return {"protocolVersion": params["protocolVersion"], "capabilities": {"tools": {}},
-                    "serverInfo": {"name": "environment-import", "version": "0.1.0"}}
+                    "serverInfo": {"name": "environment-import", "version": "0.2.0"}}
         if method == "ping":
             return {}
         if method == "tools/list":

@@ -1,16 +1,46 @@
 {
   "name": "environment-import",
   "displayName": "Environment Import",
-  "description": "Preview a local .cagepkg v1 and create a separate profile without importing network nodes, sessions or keys.",
+  "description": "Import browser sign-in cookies and settings from a local .cagepkg v1 into a separate profile. Network nodes are excluded.",
   "icon": "icon.svg",
-  "version": "0.1.0",
-  "engines": { "cage": ">=0.2.7" },
+  "version": "0.2.0",
+  "engines": {
+    "cage": ">=0.2.7"
+  },
   "kind": "host",
-  "platforms": ["darwin", "windows", "linux"],
-  "permissions": ["files", "commands"],
-  "categories": ["system", "files"],
+  "platforms": [
+    "darwin",
+    "windows",
+    "linux"
+  ],
+  "permissions": [
+    "files",
+    "commands"
+  ],
+  "categories": [
+    "system",
+    "files"
+  ],
   "contributes": {
-    "mcpServers": [{"id": "importer", "command": ["python3", "-I", "-B", "server.py"]}],
-    "views": [{"id": "importer", "title": "环境导入", "icon": "icon.svg", "entry": "view/index.html", "server": "importer"}]
+    "mcpServers": [
+      {
+        "id": "importer",
+        "command": [
+          "python3",
+          "-I",
+          "-B",
+          "server.py"
+        ]
+      }
+    ],
+    "views": [
+      {
+        "id": "importer",
+        "title": "环境导入",
+        "icon": "icon.svg",
+        "entry": "view/index.html",
+        "server": "importer"
+      }
+    ]
   }
 }

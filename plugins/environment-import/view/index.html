@@ -25,7 +25,7 @@
     <label for="label">账号名称</label>
     <input id="label" maxlength="64" autocomplete="off" spellcheck="false">
     <dl>
-      <div><dt>账号状态</dt><dd>待登录</dd></div>
+      <div><dt>网页登录数据</dt><dd id="cookies"></dd></div>
       <div><dt>时区</dt><dd id="zone"></dd></div>
       <div><dt>浏览器语言</dt><dd id="language"></dd></div>
       <div><dt>显示尺寸</dt><dd id="display"></dd></div>
@@ -40,7 +40,7 @@
     <button id="another">导入其他环境</button>
   </section>
   <p id="message" role="status" aria-live="polite"></p>
-  <aside>仅导入账号名称、时区、浏览器语言和显示尺寸。供应商节点、登录会话、密钥、磁盘和文件均不导入。首次打开需完成本机初始化、配置网络并登录账号。</aside>
+  <aside>导入浏览器登录数据、时区、语言和显示尺寸。供应商节点不导入。完成环境初始化后自动恢复 Gmail 和 Claude 官网的 Cookie。实际登录状态由网站确认，Code 与 Desktop 仍单独授权。</aside>
 </main>
 </body>
 </html>
