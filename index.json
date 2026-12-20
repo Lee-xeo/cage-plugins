@@ -472,6 +472,114 @@
       "bytes": 7899
     },
     {
+      "name": "chrome-app",
+      "version": "0.1.0",
+      "description": "Open Google Chrome in the environment from the sidebar, with its own tabs, address bar and profile.",
+      "permissions": [],
+      "author": {
+        "name": "Lee-xeo",
+        "official": true
+      },
+      "i18n": {
+        "zh-CN": {
+          "displayName": "Google Chrome",
+          "description": "点击侧栏图标，在环境中打开原生 Google Chrome，使用浏览器自带的标签栏、地址栏和独立的个人资料。"
+        },
+        "zh-TW": {
+          "displayName": "Google Chrome",
+          "description": "點選側邊欄圖示，在環境中開啟原生 Google Chrome，使用瀏覽器內建的分頁列、網址列和獨立的使用者設定檔。"
+        },
+        "ru": {
+          "displayName": "Google Chrome",
+          "description": "Открывайте Google Chrome в среде с боковой панели. У браузера свои вкладки, адресная строка и отдельный профиль."
+        },
+        "ar": {
+          "displayName": "Google Chrome",
+          "description": "افتح Google Chrome داخل البيئة من الشريط الجانبي باستخدام علامات التبويب وشريط العناوين والملف الشخصي الخاص بالمتصفح."
+        },
+        "fa": {
+          "displayName": "Google Chrome",
+          "description": "از نوار کناری، Google Chrome را در محیط با زبانه‌ها، نوار نشانی و نمایهٔ مستقل خود مرورگر باز کنید."
+        },
+        "ko": {
+          "displayName": "Google Chrome",
+          "description": "사이드바에서 Google Chrome 아이콘을 클릭해 환경 안에서 브라우저를 엽니다. 브라우저 자체 탭과 주소 표시줄, 별도 프로필을 사용합니다."
+        },
+        "es": {
+          "displayName": "Google Chrome",
+          "description": "Abre Google Chrome en el entorno desde la barra lateral, con sus propias pestañas, barra de direcciones y perfil."
+        },
+        "my": {
+          "displayName": "Google Chrome",
+          "description": "ဘေးဘားမှ Google Chrome ကို နှိပ်၍ ပတ်ဝန်းကျင်အတွင်း ဖွင့်ပါ။ ဘရောက်ဇာ၏ ကိုယ်ပိုင်တက်ဘ်များ၊ လိပ်စာဘားနှင့် သီးခြားပရိုဖိုင်ကို သုံးနိုင်သည်။"
+        },
+        "be": {
+          "displayName": "Google Chrome",
+          "description": "Адкрывайце Google Chrome у асяроддзі з бакавой панэлі. Браўзер мае свае ўкладкі, адрасны радок і асобны профіль."
+        },
+        "ps": {
+          "displayName": "Google Chrome",
+          "description": "له اړخیزې پټې څخه په چاپېریال کې Google Chrome د خپل براوزر له ټبونو، پتې پټې او جلا پروفایل سره پرانیزئ."
+        },
+        "prs": {
+          "displayName": "Google Chrome",
+          "description": "از نوار کناری، Google Chrome را در محیط با زبانه‌ها، نوار آدرس و پروفایل جداگانهٔ مرورگر باز کنید."
+        },
+        "am": {
+          "displayName": "Google Chrome",
+          "description": "ከጎን አሞሌው Google Chromeን በአካባቢው ውስጥ ይክፈቱ። አሳሹ የራሱ ትሮች፣ የአድራሻ አሞሌ እና የተለየ መገለጫ አለው።"
+        },
+        "so": {
+          "displayName": "Google Chrome",
+          "description": "Ka fur Google Chrome gudaha deegaanka adigoo gujinaya astaanta ku taal dhinaca. Biraawsarku wuxuu leeyahay tabab, bar cinwaan iyo astaan isticmaale oo u gaar ah."
+        },
+        "ti": {
+          "displayName": "Google Chrome",
+          "description": "ካብ ጎናዊ መስመር ኣብቲ ከባቢ Google Chrome ክፈት። እቲ መርበብ መዳህሰሲ ናይ ገዛእ ርእሱ ታባት፣ መስመር ኣድራሻን ፍሉይ ፕሮፋይልን ኣለዎ።"
+        },
+        "fr": {
+          "displayName": "Google Chrome",
+          "description": "Ouvrez Google Chrome dans l’environnement depuis la barre latérale, avec ses propres onglets, sa barre d’adresse et son profil distinct."
+        }
+      },
+      "displayName": "Google Chrome",
+      "categories": [
+        "network"
+      ],
+      "kind": "guest",
+      "engines": {
+        "cage": ">=0.2.8"
+      },
+      "contributes": {
+        "desktopApps": [
+          {
+            "id": "chrome",
+            "title": "Google Chrome",
+            "icon": "icon.png",
+            "source": {
+              "type": "apt",
+              "repository": "https://dl.google.com/linux/chrome-stable/deb/",
+              "suite": "stable",
+              "components": [
+                "main"
+              ],
+              "key": "https://dl.google.com/linux/linux_signing_key.pub",
+              "fingerprint": "EB4C1BFD4F042F6DDDCCEC917721F63BD38B4796",
+              "package": "google-chrome-stable"
+            },
+            "command": [
+              "/usr/bin/google-chrome-stable",
+              "--no-default-browser-check"
+            ]
+          }
+        ]
+      },
+      "icon": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/plugins/chrome-app/icon.png",
+      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/chrome-app-0.1.0.tar.gz",
+      "sha256": "1da782c60d8b3a07bb8a503179bdb32e4a2b0b282d5885d18ce84107795878ce",
+      "bytes": 13191
+    },
+    {
       "name": "chrome-devtools",
       "version": "0.1.2",
       "description": "Debugs web pages in a headless Chromium with DevTools: console messages, network requests, performance traces, Lighthouse audits, CSS styles, memory snapshots, device emulation and page input.",
@@ -1272,6 +1380,114 @@
       "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/excel-workbooks-0.2.1.tar.gz",
       "sha256": "c42527ad3e88453c492a8d8ebed623d08dcf4cc9e2df4c32e015123a7bb76aeb",
       "bytes": 34935
+    },
+    {
+      "name": "firefox-app",
+      "version": "0.1.0",
+      "description": "Open Firefox in the environment from the sidebar, with its own tabs, address bar and profile.",
+      "permissions": [],
+      "author": {
+        "name": "Lee-xeo",
+        "official": true
+      },
+      "i18n": {
+        "zh-CN": {
+          "displayName": "Firefox",
+          "description": "点击侧栏图标，在环境中打开原生 Firefox，使用浏览器自带的标签栏、地址栏和独立的个人资料。"
+        },
+        "zh-TW": {
+          "displayName": "Firefox",
+          "description": "點選側邊欄圖示，在環境中開啟原生 Firefox，使用瀏覽器內建的分頁列、網址列和獨立的使用者設定檔。"
+        },
+        "ru": {
+          "displayName": "Firefox",
+          "description": "Открывайте Firefox в среде с боковой панели. У браузера свои вкладки, адресная строка и отдельный профиль."
+        },
+        "ar": {
+          "displayName": "Firefox",
+          "description": "افتح Firefox داخل البيئة من الشريط الجانبي باستخدام علامات التبويب وشريط العناوين والملف الشخصي الخاص بالمتصفح."
+        },
+        "fa": {
+          "displayName": "Firefox",
+          "description": "از نوار کناری، Firefox را در محیط با زبانه‌ها، نوار نشانی و نمایهٔ مستقل خود مرورگر باز کنید."
+        },
+        "ko": {
+          "displayName": "Firefox",
+          "description": "사이드바에서 Firefox 아이콘을 클릭해 환경 안에서 브라우저를 엽니다. 브라우저 자체 탭과 주소 표시줄, 별도 프로필을 사용합니다."
+        },
+        "es": {
+          "displayName": "Firefox",
+          "description": "Abre Firefox en el entorno desde la barra lateral, con sus propias pestañas, barra de direcciones y perfil."
+        },
+        "my": {
+          "displayName": "Firefox",
+          "description": "ဘေးဘားမှ Firefox ကို နှိပ်၍ ပတ်ဝန်းကျင်အတွင်း ဖွင့်ပါ။ ဘရောက်ဇာ၏ ကိုယ်ပိုင်တက်ဘ်များ၊ လိပ်စာဘားနှင့် သီးခြားပရိုဖိုင်ကို သုံးနိုင်သည်။"
+        },
+        "be": {
+          "displayName": "Firefox",
+          "description": "Адкрывайце Firefox у асяроддзі з бакавой панэлі. Браўзер мае свае ўкладкі, адрасны радок і асобны профіль."
+        },
+        "ps": {
+          "displayName": "Firefox",
+          "description": "له اړخیزې پټې څخه په چاپېریال کې Firefox د خپل براوزر له ټبونو، پتې پټې او جلا پروفایل سره پرانیزئ."
+        },
+        "prs": {
+          "displayName": "Firefox",
+          "description": "از نوار کناری، Firefox را در محیط با زبانه‌ها، نوار آدرس و پروفایل جداگانهٔ مرورگر باز کنید."
+        },
+        "am": {
+          "displayName": "Firefox",
+          "description": "ከጎን አሞሌው Firefoxን በአካባቢው ውስጥ ይክፈቱ። አሳሹ የራሱ ትሮች፣ የአድራሻ አሞሌ እና የተለየ መገለጫ አለው።"
+        },
+        "so": {
+          "displayName": "Firefox",
+          "description": "Ka fur Firefox gudaha deegaanka adigoo gujinaya astaanta ku taal dhinaca. Biraawsarku wuxuu leeyahay tabab, bar cinwaan iyo astaan isticmaale oo u gaar ah."
+        },
+        "ti": {
+          "displayName": "Firefox",
+          "description": "ካብ ጎናዊ መስመር ኣብቲ ከባቢ Firefox ክፈት። እቲ መርበብ መዳህሰሲ ናይ ገዛእ ርእሱ ታባት፣ መስመር ኣድራሻን ፍሉይ ፕሮፋይልን ኣለዎ።"
+        },
+        "fr": {
+          "displayName": "Firefox",
+          "description": "Ouvrez Firefox dans l’environnement depuis la barre latérale, avec ses propres onglets, sa barre d’adresse et son profil distinct."
+        }
+      },
+      "displayName": "Firefox",
+      "categories": [
+        "network"
+      ],
+      "kind": "guest",
+      "engines": {
+        "cage": ">=0.2.8"
+      },
+      "contributes": {
+        "desktopApps": [
+          {
+            "id": "firefox",
+            "title": "Firefox",
+            "icon": "icon.png",
+            "source": {
+              "type": "apt",
+              "repository": "https://packages.mozilla.org/apt",
+              "suite": "mozilla",
+              "components": [
+                "main"
+              ],
+              "key": "https://packages.mozilla.org/apt/repo-signing-key.gpg",
+              "fingerprint": "35BAA0B33E9EB396F59CA838C0BA5CE6DC6315A3",
+              "package": "firefox"
+            },
+            "command": [
+              "/usr/lib/firefox/firefox",
+              "--new-instance"
+            ]
+          }
+        ]
+      },
+      "icon": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/plugins/firefox-app/icon.png",
+      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/firefox-app-0.1.0.tar.gz",
+      "sha256": "b89a3f9be24d8fd389b9213387ad0ed2bca0e0dfc13157651fe8b6c6d52bab74",
+      "bytes": 16212
     },
     {
       "name": "freecad",

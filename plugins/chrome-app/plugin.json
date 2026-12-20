@@ -1,0 +1,30 @@
+{
+  "name": "chrome-app",
+  "displayName": "Google Chrome",
+  "version": "0.1.0",
+  "description": "Open Google Chrome in the environment from the sidebar, with its own tabs, address bar and profile.",
+  "icon": "icon.png",
+  "engines": { "cage": ">=0.2.8" },
+  "kind": "guest",
+  "permissions": [],
+  "categories": ["network"],
+  "contributes": {
+    "desktopApps": [
+      {
+        "id": "chrome",
+        "title": "Google Chrome",
+        "icon": "icon.png",
+        "source": {
+          "type": "apt",
+          "repository": "https://dl.google.com/linux/chrome-stable/deb/",
+          "suite": "stable",
+          "components": ["main"],
+          "key": "https://dl.google.com/linux/linux_signing_key.pub",
+          "fingerprint": "EB4C1BFD4F042F6DDDCCEC917721F63BD38B4796",
+          "package": "google-chrome-stable"
+        },
+        "command": ["/usr/bin/google-chrome-stable", "--no-default-browser-check"]
+      }
+    ]
+  }
+}

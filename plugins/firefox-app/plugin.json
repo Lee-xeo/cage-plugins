@@ -1,0 +1,30 @@
+{
+  "name": "firefox-app",
+  "displayName": "Firefox",
+  "version": "0.1.0",
+  "description": "Open Firefox in the environment from the sidebar, with its own tabs, address bar and profile.",
+  "icon": "icon.png",
+  "engines": { "cage": ">=0.2.8" },
+  "kind": "guest",
+  "permissions": [],
+  "categories": ["network"],
+  "contributes": {
+    "desktopApps": [
+      {
+        "id": "firefox",
+        "title": "Firefox",
+        "icon": "icon.png",
+        "source": {
+          "type": "apt",
+          "repository": "https://packages.mozilla.org/apt",
+          "suite": "mozilla",
+          "components": ["main"],
+          "key": "https://packages.mozilla.org/apt/repo-signing-key.gpg",
+          "fingerprint": "35BAA0B33E9EB396F59CA838C0BA5CE6DC6315A3",
+          "package": "firefox"
+        },
+        "command": ["/usr/lib/firefox/firefox", "--new-instance"]
+      }
+    ]
+  }
+}
