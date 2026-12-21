@@ -1,0 +1,144 @@
+"""Create a new, unopened local profile. Existing user profiles are never edited."""
+import hashlib
+import json
+import os
+import re
+import secrets
+import shutil
+import tempfile
+from contextlib import contextmanager
+from pathlib import Path
+
+from bundle import ImportFailure
+import native
+
+
+def read_json(path):
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def write_json(path, content):
+    with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as f:
+        json.dump(content, f, ensure_ascii=False)
+        f.flush()
+        os.fsync(f.fileno())
+
+
+@contextmanager
+def file_lock(path):
+    with path.open("a+b") as lock:
+        if os.name == "nt":
+            import msvcrt
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+def reject_conflict(root, record):
+    for existing in recent(root, private=True):
+        if record.get("email_hash") and existing.get("email_hash") == record["email_hash"]:
+            raise ImportFailure("此邮箱已有独立环境，请从「独立环境列表」打开。")
+        if record["label"].casefold() == existing["label"].casefold():
+            raise ImportFailure("环境名称已使用，请换一个名称。")
+
+
+def validate_label(label):
+    if not isinstance(label, str) or not label.strip() or len(label) > 64 or not label.isprintable():
+        raise ImportFailure("请填写 1 到 64 个可见字符作为账号名称。")
+    return label.strip()
+
+
+def create(root, settings, label):
+    label = validate_label(label)
+    if root.is_symlink():
+        raise ImportFailure("导入目录不能是链接。")
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    identifier = secrets.token_hex(6)
+    target = root / identifier
+    record = {"id": identifier, "label": label}
+    if settings.get("email"):
+        record["email_hash"] = hashlib.sha256(settings["email"].casefold().encode()).hexdigest()
+    reject_conflict(root, record)
+    # A failed import never publishes a selectable profile. The installed
+    # initializer sets private directory permissions, including Windows ACLs.
+    with tempfile.TemporaryDirectory(prefix=".new-", dir=root) as temp:
+        profile = Path(temp) / "profile"
+        native.start(profile, initialize=True)
+        if not (profile / "config.json").is_file():
+            raise ImportFailure("应用初始化未生成配置，未创建环境。")
+        write_json(profile / "workbench.json", {
+            "auto_timezone": True, "auto_language": True, "host_plugins_off": "commands"
+        })
+        w, h = settings["width"], settings["height"]
+        write_json(profile / "guest-profile.json", {
+            "version": 1, "hostname": "desktop-" + secrets.token_hex(3),
+            "username": "workspace", "browser_username": "browseruser",
+            "display_width": w, "display_height": h,
+            "browser_width": min(1280, w), "browser_height": min(800, h),
+            "audio_name": "speakers", "audio_description": "Speakers",
+            "extension_name": "Browser Workspace", "extension_suffix": secrets.token_hex(8),
+            "webgl": "native", "canvas": "native"
+        })
+        # A draft must not claim a verified email, active plan or authorization.
+        account = secrets.token_hex(12)
+        write_json(profile / "claude-accounts.json", {"last_number": 1, "accounts": [{
+            "number": 1, "id": account, "label": label, "source": "managed",
+            "status": "signed_out", "enabled": False, "browser_profile": True,
+            "browser_instance_id": account, "desktop_instance_id": account
+        }]})
+        cookies = settings.get("cookies", [])
+        if cookies or settings.get("code_auth") or settings.get("desktop_auth"):
+            helper = profile / "plugins/browser-restore"
+            helper.mkdir(parents=True, mode=0o700)
+            write_json(helper / "plugin.json", {
+                "name": "browser-restore", "version": "0.2.1", "kind": "guest",
+                "description": "Restore the imported browser and application authorization data.", "permissions": [],
+                "engines": {"cage": ">=0.2.7"},
+                "contributes": {"mcpServers": [{"id": "restore", "command": ["python3", "-I", "-B", "restore.py"]}]}
+            })
+            shutil.copyfile(Path(__file__).with_name("restore.py"), helper / "restore.py")
+            write_json(helper / "browser-data.json", {"account": account, "cookies": cookies,
+                       "code_auth": settings.get("code_auth"), "desktop_auth": settings.get("desktop_auth")})
+        write_json(profile / "import.json", record)
+        # Only serialize the final conflict check and publication. The OS
+        # releases the lock on close, including when a window is terminated.
+        with file_lock(root / ".publish.lock"):
+            reject_conflict(root, record)
+            if target.exists():
+                raise ImportFailure("环境目录已存在，请重试。")
+            profile.rename(target)
+    return {"id": identifier, "label": label}
+
+
+def entry(root, identifier, private=False):
+    if not isinstance(identifier, str) or not re.fullmatch("[0-9a-f]{12}", identifier):
+        return None
+    path = root / identifier
+    if root.is_symlink() or path.is_symlink() or not path.is_dir():
+        return None
+    for name in ("config.json", "import.json"):
+        file = path / name
+        if file.is_symlink() or not file.is_file():
+            return None
+    if (path / "import.json").stat().st_size > 2048:
+        return None
+    record = read_json(path / "import.json")
+    if isinstance(record, dict) and record.get("id") == identifier and isinstance(record.get("label"), str):
+        return record if private else {"id": identifier, "label": record["label"]}
+
+
+def recent(root, private=False):
+    result = []
+    if root.is_dir() and not root.is_symlink():
+        candidates = (path for path in root.iterdir() if not path.name.startswith("."))
+        for path in sorted(candidates, key=lambda p: p.lstat().st_mtime, reverse=True):
+            try:
+                record = entry(root, path.name, private)
+                if record:
+                    result.append(record)
+            except (OSError, ValueError):
+                continue
+    return result

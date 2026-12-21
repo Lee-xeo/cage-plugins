@@ -1,0 +1,62 @@
+{
+  "zh-CN": {
+    "displayName": "Claude 账号导入",
+    "description": "先配置并检查网络，再恢复包内浏览器登录态及 Claude Code、Desktop 授权。缺少的授权会明确标注。"
+  },
+  "zh-TW": {
+    "displayName": "Claude 帳號匯入",
+    "description": "先設定並檢查網路，再還原包內瀏覽器登入狀態及 Claude Code、Desktop 授權。缺少的授權會明確標示。"
+  },
+  "ru": {
+    "displayName": "Импорт аккаунта Claude",
+    "description": "Сначала настройте и проверьте сеть, затем восстановите из пакета вход в браузере и авторизацию Claude Code и Desktop. Отсутствующие данные отмечаются отдельно."
+  },
+  "ar": {
+    "displayName": "استيراد حساب Claude",
+    "description": "اضبط الشبكة وافحصها أولاً، ثم استعد تسجيل دخول المتصفح وتفويض Claude Code وDesktop من الحزمة. تُوضّح بيانات التفويض غير المتوفرة."
+  },
+  "fa": {
+    "displayName": "ورود حساب Claude",
+    "description": "ابتدا شبکه را تنظیم و بررسی کنید، سپس ورود مرورگر و مجوزهای Claude Code و Desktop موجود در بسته را بازیابی کنید. مجوزهای موجودنبوده جداگانه مشخص می‌شوند."
+  },
+  "ko": {
+    "displayName": "Claude 계정 가져오기",
+    "description": "먼저 네트워크를 설정하고 확인한 다음 패키지의 브라우저 로그인 상태와 Claude Code 및 Desktop 인증을 복원합니다. 없는 인증 정보는 별도로 표시합니다."
+  },
+  "es": {
+    "displayName": "Importar cuenta de Claude",
+    "description": "Configura y comprueba la red primero; después restaura el inicio de sesión del navegador y la autorización de Claude Code y Desktop incluidos. Se indica la autorización que falta."
+  },
+  "my": {
+    "displayName": "Claude အကောင့် တင်သွင်းရန်",
+    "description": "ဦးစွာ ကွန်ရက်ကို စီစဉ်ပြီး စစ်ဆေးပါ။ ထို့နောက် အထုပ်ရှိ ဘရောက်ဇာဝင်ရောက်မှု၊ Claude Code နှင့် Desktop ခွင့်ပြုချက်များကို ပြန်ယူပါ။ မပါရှိသော ခွင့်ပြုချက်များကို ဖော်ပြပေးသည်။"
+  },
+  "be": {
+    "displayName": "Імпарт уліковага запісу Claude",
+    "description": "Спачатку наладзьце і праверце сетку, затым аднавіце з пакета ўваход у браўзеры і аўтарызацыю Claude Code і Desktop. Адсутныя даныя пазначаюцца асобна."
+  },
+  "ps": {
+    "displayName": "د Claude حساب واردول",
+    "description": "لومړی شبکه تنظیم او وازمویئ، بیا له بستې د براوزر ننوتل او د Claude Code او Desktop واکونه راګرځوئ. ورک واکونه په جلا ډول ښودل کېږي."
+  },
+  "prs": {
+    "displayName": "وارد کردن حساب Claude",
+    "description": "نخست شبکه را تنظیم و بررسی کنید، سپس ورود مرورگر و مجوزهای Claude Code و Desktop موجود در بسته را بازیابی کنید. مجوزهای موجودنبوده جداگانه مشخص می‌شوند."
+  },
+  "am": {
+    "displayName": "የClaude መለያ አስመጣ",
+    "description": "መጀመሪያ አውታረ መረቡን ያዋቅሩ እና ያረጋግጡ። ከዚያ በጥቅሉ ያሉትን የአሳሽ መግቢያ እና የClaude Code እና Desktop ፈቃዶች ይመልሱ። የጎደሉ ፈቃዶች በተለየ ይታያሉ።"
+  },
+  "so": {
+    "displayName": "Soo geli akoonka Claude",
+    "description": "Marka hore deji oo hubi shabakadda, dabadeed ka soo celi xirmada gelitaanka biraawsarka iyo oggolaanshaha Claude Code iyo Desktop. Oggolaanshaha maqan si gaar ah ayaa loo muujiyaa."
+  },
+  "ti": {
+    "displayName": "ናይ Claude መለያ ኣእቱ",
+    "description": "መጀመርታ መርበብ ኣዳሉ እሞ ኣረጋግጽ። ድሕሪኡ ኣብቲ ጥቕሉል ዘለዉ መእተዊ መርበብ እና ፍቓድ Claude Code እና Desktop ምለስ። ዝጎደሉ ፍቓዳት በበይኖም ይረኣዩ።"
+  },
+  "fr": {
+    "displayName": "Importer un compte Claude",
+    "description": "Configurez et vérifiez d’abord le réseau, puis restaurez la connexion du navigateur et les autorisations Claude Code et Desktop incluses. Les autorisations absentes sont signalées."
+  }
+}
