@@ -59,7 +59,7 @@ def unpack(raw, password):
         check_paths(payload)
         node, line = package_line(payload)
         return dict(preferences(payload), node=node, line=line,
-                    needs_front=bool(node and node["type"] in ("socks5", "http")), **browser_cookies(payload))
+                    needs_front=bool(node), **browser_cookies(payload))
     except (KeyError, ValueError, TypeError, AttributeError, RecursionError, EOFError, OSError, zlib.error):
         raise ImportFailure("环境包内容不完整或格式错误，请重新导出。") from None
 

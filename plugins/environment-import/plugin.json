@@ -1,9 +1,9 @@
 {
   "name": "environment-import",
   "displayName": "Environment Import",
-  "description": "Import browser sign-in cookies here or into a separate environment. Connect an exported residential exit through the local route’s first hop after confirmation.",
+  "description": "Import browser cookies here or into a separate environment. Keep every local relay hop and replace only the final exit after confirmation.",
   "icon": "icon.svg",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "engines": {
     "cage": ">=0.2.7"
   },

@@ -1170,8 +1170,8 @@
     },
     {
       "name": "environment-import",
-      "version": "0.5.0",
-      "description": "Import browser sign-in cookies here or into a separate environment. Connect an exported residential exit through the local route’s first hop after confirmation.",
+      "version": "0.5.1",
+      "description": "Import browser cookies here or into a separate environment. Keep every local relay hop and replace only the final exit after confirmation.",
       "permissions": [
         "files",
         "commands"
@@ -1183,11 +1183,11 @@
       "i18n": {
         "zh-CN": {
           "displayName": "环境导入",
-          "description": "从 .cagepkg v1 恢复浏览器登录数据，可导入当前环境或新建独立环境。包内出口可搭配本机前置代理，切换前需确认。"
+          "description": "从 .cagepkg v1 恢复浏览器登录数据。确认替换网络时保留本机全部中转，仅替换最终出口。"
         },
         "zh-TW": {
           "displayName": "環境匯入",
-          "description": "從 .cagepkg v1 還原瀏覽器登入資料，可匯入目前環境或建立獨立環境。包內出口可搭配本機前置代理，切換前需確認。"
+          "description": "從 .cagepkg v1 還原瀏覽器登入資料。確認替換網路時保留本機全部中轉，僅替換最終出口。"
         },
         "ru": {
           "displayName": "Импорт окружения",
@@ -1280,9 +1280,9 @@
       },
       "runtime": "python3",
       "icon": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/plugins/environment-import/icon.svg",
-      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/environment-import-0.5.0.tar.gz",
-      "sha256": "65ae3f3924a5421e844c6575c9fe0941f2f1f2fe85375c2fff6648a6be6c252e",
-      "bytes": 24102
+      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/environment-import-0.5.1.tar.gz",
+      "sha256": "056e0b236987f7955b50b3a482a1c5ec0f625d752e4ba479b6e6c69fa7a06c3e",
+      "bytes": 24128
     },
     {
       "name": "excel-workbooks",

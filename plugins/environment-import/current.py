@@ -75,19 +75,22 @@ def route_hops(status):
     return result
 
 
+def relay_hops(route):
+    # The last hop is the exit. A single-node local route can itself serve
+    # as the relay when an imported exit is added for the first time.
+    return route[:-1] if len(route) > 1 else route
+
+
 def prepare_front(profile, settings):
     status = agent(profile, "call", "proxy.status")
     hops = route_hops(status)
     settings["local_route"] = hops
     if not hops:
         return {"available": False, "label": "请先在网络设置中配置本机前置代理"}
-    front = hops[0]
-    if "relay" in front:
-        label = "当前线路的前置代理组"
-    else:
-        label = next((n["name"] for s in status["sources"] for n in s["nodes"]
-                      if n["id"] == front["node_id"]), "当前线路的第一跳")
-    return {"available": True, "label": label}
+    names = {n["id"]: n["name"] for s in status["sources"] for n in s["nodes"]}
+    labels = ["本机中转组" if "relay" in hop else names.get(hop["node_id"], "本机中转节点")
+              for hop in relay_hops(hops)]
+    return {"available": True, "label": " → ".join(labels)}
 
 
 def replace_route(profile, node, deadline=None, local_route=None):
@@ -105,22 +108,19 @@ def replace_route(profile, node, deadline=None, local_route=None):
     if len(nodes) != 1 or nodes[0].get("blocked_reason") or nodes[0].get("relay_required"):
         return "unselected"
     node_id = nodes[0]["id"]
-    chained = node["type"] in ("socks5", "http")
-    if chained and (not local_route or route_hops(status) != local_route):
+    if not local_route or route_hops(status) != local_route:
         return "unselected"
+    updated_route = relay_hops(local_route) + [{"node_id": node_id}]
     # A network check can fail after the new route has already been saved.
     # Read back the actual selection instead of inferring rollback from exit status.
     try:
-        if chained:
-            agent(profile, "call", "proxy.route", body={"hops": [local_route[0], {"node_id": node_id}]}, deadline=deadline)
-        else:
-            agent(profile, "call", "proxy.select", body={"node_id": node_id}, deadline=deadline)
+        agent(profile, "call", "proxy.route", body={"hops": updated_route}, deadline=deadline)
     except (ImportFailure, subprocess.TimeoutExpired):
         pass
     actual = agent(profile, "call", "proxy.status", deadline=deadline + 4)
     if actual.get("selected") != node_id:
         return "unverified"
-    if chained and route_hops(actual) != [local_route[0], {"node_id": node_id}]:
+    if route_hops(actual) != updated_route:
         return "unverified"
     return "selected" if actual.get("network_open") else "pending"
 

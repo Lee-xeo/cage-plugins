@@ -110,7 +110,7 @@ el("choose").onclick = () => run("请在系统窗口中选择文件并输入密�
   el("line").textContent = info.line;
   el("replace").hidden = !info.can_replace;
   el("effect").textContent = info.can_replace ?
-    "切换至包内单节点（" + info.line + "），替换整条代理链。所有账号的连接可能中断，旧节点仍保留。" : "";
+    "保留本机已有中转，只替换为包内出口。所有账号的连接可能中断，旧节点仍保留。" : "";
   el("web").textContent = info.web_session ? "有未过期的登录记录，待网站确认" : "需要登录";
   el("cookies").textContent = "将导入 " + info.cookie_count + " 条";
   const detail = document.createElement("small");
@@ -134,13 +134,13 @@ el("create").onclick = () => run("正在准备导入…", async () => {
   if (needsFront) {
     front = await tool("prepare_front", {preview});
     el("replace").hidden = !front.available;
-    el("replace-title").textContent = "使用本机前置与包内出口并导入";
+    el("replace-title").textContent = "保留本机中转，替换出口并导入";
     el("effect").textContent = front.label + " → " + el("line").textContent +
       "。替换当前出口，影响当前环境的所有账号。原线路仍保留。";
   }
   show("confirm");
   el("question").textContent = el("replace").hidden ? "保留当前网络并导入？"
-    : needsFront ? "使用本机前置连接包内出口？" : "是否覆盖当前环境的网络设置？";
+    : needsFront ? "保留本机中转，只替换出口？" : "是否覆盖当前环境的网络设置？";
   el("summary").textContent = "将在当前环境新增「" + label + "」。" +
     (el("replace").hidden ? (front?.label || el("line").textContent) + "，本次保留当前网络。"
       : "同一环境的所有账号共用网络。");
@@ -155,9 +155,9 @@ document.addEventListener("keydown", e => {
 });
 const outcomes = {
   kept: "已保留当前网络。",
-  selected: "已切换到包内线路，网络检查通过。",
-  pending: "已选中包内线路，外网尚未放行。请到网络设置查看检查结果。",
-  unselected: "未切换到包内线路。请在网络设置中检查导入的节点。",
+  selected: "已保留本机中转并替换出口，网络检查通过。",
+  pending: "本机中转已保留，新出口尚未通过联网检查。无需重新导入账号，请到网络设置检查出口连接。",
+  unselected: "未替换当前出口。请在网络设置中检查导入的节点。",
   unverified: "未能确认线路切换结果。请先检查网络设置，无需重复导入账号。"
 };
 for (const network of ["keep", "replace"]) {

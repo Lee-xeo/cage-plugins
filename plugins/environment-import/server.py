@@ -22,7 +22,7 @@ def tool(name, description, *keys):
 TOOLS = [
     tool("preview_package", "选择本地环境包，在系统对话框输入密码并预览可导入的设置。"),
     tool("cancel_preview", "清除上一次预览的环境数据。"),
-    tool("prepare_front", "确认当前线路的第一跳，供包内出口使用。", "preview"),
+    tool("prepare_front", "确认要保留的本机中转链，只替换包内出口。", "preview"),
     tool("import_here", "在当前环境新增账号浏览器，按确认结果保留或切换网络。", "preview", "label", "network"),
     tool("create_profile", "为已预览的设置创建独立本地环境配置。", "preview", "label"),
     tool("list_profiles", "列出此插件导入的环境。"),
@@ -76,7 +76,7 @@ class Importer:
     def respond(self, method, params):
         if method == "initialize":
             return {"protocolVersion": params["protocolVersion"], "capabilities": {"tools": {}},
-                    "serverInfo": {"name": "environment-import", "version": "0.5.0"}}
+                    "serverInfo": {"name": "environment-import", "version": "0.5.1"}}
         if method == "ping":
             return {}
         if method == "tools/list":

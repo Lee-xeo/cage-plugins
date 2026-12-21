@@ -97,14 +97,15 @@ class ImportTest(unittest.TestCase):
         self.assertNotIn("MIDDLE-SECRET", json.dumps(settings))
         self.assertNotIn("never-use-this-uri", json.dumps(settings))
         first = {"relay": {"strategy": "fallback", "node_ids": ["local-a", "local-b"]}}
+        middle = {"node_id": "second-middle"}
         prior = {"sources": [{"id": "local", "nodes": [{"id": "local-a", "name": "Local A"}]}],
-                 "route_hops": [first, {"node_id": "old-exit"}]}
+                 "route_hops": [first, middle, {"node_id": "old-exit"}]}
         after_import = dict(prior, sources=prior["sources"] + [{"id": "incoming", "nodes": [{"id": "new-exit"}]}])
         replies = [prior, {"ready": True, "vm_running": True}, prior,
                    {"http_status": 200, "body": {"account_id": "a" * 24, "id": "a" * 24, "browser_profile": True}},
                    {"proxy_import": {"source_id": "incoming", "imported": 1, "skipped": 0}}, after_import,
                    {}, {"selected": "new-exit", "network_open": False,
-                        "route_hops": [first, {"node_id": "new-exit"}]}]
+                        "route_hops": [first, middle, {"node_id": "new-exit"}]}]
         with patch.object(server.current, "agent", side_effect=replies) as api, \
                 patch.object(server.current, "restore_cookies", return_value=1):
             front = self.app.call("prepare_front", preview)
@@ -112,7 +113,7 @@ class ImportTest(unittest.TestCase):
             result = self.app.call("import_here", dict(preview, network="replace"))
         self.assertEqual(result["network"], "pending")
         self.assertEqual(api.call_args_list[6].args[1:], ("call", "proxy.route"))
-        self.assertEqual(api.call_args_list[6].kwargs["body"], {"hops": [first, {"node_id": "new-exit"}]})
+        self.assertEqual(api.call_args_list[6].kwargs["body"], {"hops": [first, middle, {"node_id": "new-exit"}]})
         content = api.call_args_list[4].kwargs["body"]["content"]
         self.assertNotIn("MIDDLE-SECRET", content)
         self.assertIn("EXIT-PASS", content)
@@ -238,24 +239,31 @@ class ImportTest(unittest.TestCase):
                 self.app.call("import_here", dict(p, network="keep"))
         self.assertFalse(self.app.root.exists())
 
-    def test_confirmed_replace_only_selects_the_returned_source(self):
+    def test_legacy_vmess_keeps_local_relays_and_only_replaces_exit(self):
         self.path.write_text(json.dumps(fixture(with_line)))
         p = self.preview()
         self.assertTrue(p["can_replace"])
+        self.assertTrue(p["needs_front"])
         self.assertNotIn(TEST_UUID, json.dumps(p))
-        replies = [{"network_paused": False, "ready": True, "vm_running": True}, {"http_status": 200, "body": {
-            "account_id": "a" * 24, "id": "a" * 24, "browser_profile": True}},
+        local_route = [{"relay": {"strategy": "fallback", "node_ids": ["a", "b"]}},
+                       {"node_id": "middle-2"}, {"node_id": "previous"}]
+        expected = local_route[:-1] + [{"node_id": "new"}]
+        self.app.preview[1]["local_route"] = local_route
+        replies = [{"network_paused": False, "ready": True, "vm_running": True},
+            {"route_hops": local_route},
+            {"http_status": 200, "body": {"account_id": "a" * 24, "id": "a" * 24, "browser_profile": True}},
             {"proxy_import": {"source_id": "incoming", "imported": 1, "skipped": 0}},
             {"sources": [{"id": "old", "nodes": [{"id": "else"}]},
-                         {"id": "incoming", "nodes": [{"id": "new"}]}]},
-            {}, {"selected": "new", "network_open": True}]
+                         {"id": "incoming", "nodes": [{"id": "new"}]}], "route_hops": local_route},
+            {}, {"selected": "new", "network_open": True, "route_hops": expected}]
         with patch.object(server.current, "agent", side_effect=replies) as api, \
                 patch.object(server.current, "restore_cookies", return_value=1):
             result = self.app.call("import_here", dict(p, network="replace"))
         self.assertEqual(result["network"], "selected")
         self.assertNotIn(TEST_UUID, json.dumps(result))
-        self.assertEqual(api.call_args_list[4].kwargs["body"], {"node_id": "new"})
-        source = api.call_args_list[2].kwargs["body"]
+        self.assertEqual(api.call_args_list[5].args[1:], ("call", "proxy.route"))
+        self.assertEqual(api.call_args_list[5].kwargs["body"], {"hops": expected})
+        source = api.call_args_list[3].kwargs["body"]
         self.assertIn(TEST_UUID, source["content"])
         self.assertNotIn("SECRET", source["content"])
 
@@ -284,16 +292,20 @@ class ImportTest(unittest.TestCase):
     def test_route_failure_does_not_repeat_creation_or_claim_connectivity(self):
         self.path.write_text(json.dumps(fixture(with_line)))
         p = self.preview()
+        local_route = [{"node_id": "relay"}, {"node_id": "old-exit"}]
+        self.app.preview[1]["local_route"] = local_route
         args = dict(p, network="replace")
         with patch.object(server.current, "agent", return_value={"network_paused": True}) as api:
             with self.assertRaisesRegex(bundle.ImportFailure, "暂停"):
                 self.app.call("import_here", args)
             self.assertEqual(api.call_count, 1)
-        replies = [{"network_paused": False, "ready": True, "vm_running": True}, {"http_status": 200, "body": {
-            "account_id": "b" * 24, "id": "b" * 24, "browser_profile": True}},
+        replies = [{"network_paused": False, "ready": True, "vm_running": True},
+            {"route_hops": local_route},
+            {"http_status": 200, "body": {"account_id": "b" * 24, "id": "b" * 24, "browser_profile": True}},
             {"proxy_import": {"source_id": "incoming", "imported": 1, "skipped": 0}},
-            {"sources": [{"id": "incoming", "nodes": [{"id": "new"}]}]},
-            bundle.ImportFailure("failed check"), {"selected": "new", "network_open": False}]
+            {"sources": [{"id": "incoming", "nodes": [{"id": "new"}]}], "route_hops": local_route},
+            bundle.ImportFailure("failed check"), {"selected": "new", "network_open": False,
+                 "route_hops": [{"node_id": "relay"}, {"node_id": "new"}]}]
         with patch.object(server.current, "agent", side_effect=replies), \
                 patch.object(server.current, "restore_cookies", return_value=1):
             self.assertEqual(self.app.call("import_here", args)["network"], "pending")
