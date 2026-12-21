@@ -77,7 +77,7 @@ class Importer:
     def respond(self, method, params):
         if method == "initialize":
             return {"protocolVersion": params["protocolVersion"], "capabilities": {"tools": {}},
-                    "serverInfo": {"name": "environment-import", "version": "0.5.1"}}
+                    "serverInfo": {"name": "environment-import", "version": "0.6.0"}}
         if method == "ping":
             return {}
         if method == "tools/list":

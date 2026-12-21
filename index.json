@@ -1278,8 +1278,8 @@
     },
     {
       "name": "environment-import",
-      "version": "0.5.1",
-      "description": "Import browser cookies here or into a separate environment. Keep every local relay hop and replace only the final exit after confirmation.",
+      "version": "0.6.0",
+      "description": "Configure and verify the network, then restore the packaged browser login and Claude Code and Desktop authorization. Report missing authorization separately.",
       "permissions": [
         "files",
         "commands"
@@ -1290,67 +1290,67 @@
       },
       "i18n": {
         "zh-CN": {
-          "displayName": "环境导入",
-          "description": "从 .cagepkg v1 恢复浏览器登录数据。确认替换网络时保留本机全部中转，仅替换最终出口。"
+          "displayName": "Claude 账号导入",
+          "description": "先配置并检查网络，再恢复包内浏览器登录态及 Claude Code、Desktop 授权。缺少的授权会明确标注。"
         },
         "zh-TW": {
-          "displayName": "環境匯入",
-          "description": "從 .cagepkg v1 還原瀏覽器登入資料。確認替換網路時保留本機全部中轉，僅替換最終出口。"
+          "displayName": "Claude 帳號匯入",
+          "description": "先設定並檢查網路，再還原包內瀏覽器登入狀態及 Claude Code、Desktop 授權。缺少的授權會明確標示。"
         },
         "ru": {
-          "displayName": "Импорт окружения",
-          "description": "Добавьте браузер аккаунта в текущее окружение или создайте отдельное из .cagepkg v1. Смена маршрута требует подтверждения."
+          "displayName": "Импорт аккаунта Claude",
+          "description": "Сначала настройте и проверьте сеть, затем восстановите из пакета вход в браузере и авторизацию Claude Code и Desktop. Отсутствующие данные отмечаются отдельно."
         },
         "ar": {
-          "displayName": "استيراد بيئة",
-          "description": "أضف متصفح حساب في البيئة الحالية أو أنشئ بيئة مستقلة من ملف ‎.cagepkg v1. يتطلب تغيير مسار الشبكة تأكيدًا."
+          "displayName": "استيراد حساب Claude",
+          "description": "اضبط الشبكة وافحصها أولاً، ثم استعد تسجيل دخول المتصفح وتفويض Claude Code وDesktop من الحزمة. تُوضّح بيانات التفويض غير المتوفرة."
         },
         "fa": {
-          "displayName": "ورود محیط",
-          "description": "از فایل ‎.cagepkg v1 مرورگر حسابی به محیط فعلی اضافه کنید یا محیطی جداگانه بسازید. تغییر مسیر شبکه به تأیید نیاز دارد."
+          "displayName": "ورود حساب Claude",
+          "description": "ابتدا شبکه را تنظیم و بررسی کنید، سپس ورود مرورگر و مجوزهای Claude Code و Desktop موجود در بسته را بازیابی کنید. مجوزهای موجودنبوده جداگانه مشخص می‌شوند."
         },
         "ko": {
-          "displayName": "환경 가져오기",
-          "description": ".cagepkg v1에서 현재 환경에 계정 브라우저를 추가하거나 별도 환경을 만듭니다. 네트워크 경로 변경 전 확인이 필요합니다."
+          "displayName": "Claude 계정 가져오기",
+          "description": "먼저 네트워크를 설정하고 확인한 다음 패키지의 브라우저 로그인 상태와 Claude Code 및 Desktop 인증을 복원합니다. 없는 인증 정보는 별도로 표시합니다."
         },
         "es": {
-          "displayName": "Importar entorno",
-          "description": "Añade un navegador de cuenta al entorno actual o crea otro entorno desde un archivo .cagepkg v1. Cambiar la ruta de red requiere confirmación."
+          "displayName": "Importar cuenta de Claude",
+          "description": "Configura y comprueba la red primero; después restaura el inicio de sesión del navegador y la autorización de Claude Code y Desktop incluidos. Se indica la autorización que falta."
         },
         "my": {
-          "displayName": "ပတ်ဝန်းကျင် တင်သွင်းရန်",
-          "description": ".cagepkg v1 မှ လက်ရှိပတ်ဝန်းကျင်တွင် အကောင့်ဘရောက်ဇာ ထည့်ပါ သို့မဟုတ် သီးခြားပတ်ဝန်းကျင် ဖန်တီးပါ။ ကွန်ရက်လမ်းကြောင်း ပြောင်းရန် အတည်ပြုရပါမည်။"
+          "displayName": "Claude အကောင့် တင်သွင်းရန်",
+          "description": "ဦးစွာ ကွန်ရက်ကို စီစဉ်ပြီး စစ်ဆေးပါ။ ထို့နောက် အထုပ်ရှိ ဘရောက်ဇာဝင်ရောက်မှု၊ Claude Code နှင့် Desktop ခွင့်ပြုချက်များကို ပြန်ယူပါ။ မပါရှိသော ခွင့်ပြုချက်များကို ဖော်ပြပေးသည်။"
         },
         "be": {
-          "displayName": "Імпарт асяроддзя",
-          "description": "Дадайце браўзер акаўнта ў бягучае асяроддзе або стварыце асобнае з .cagepkg v1. Змена маршруту патрабуе пацвярджэння."
+          "displayName": "Імпарт уліковага запісу Claude",
+          "description": "Спачатку наладзьце і праверце сетку, затым аднавіце з пакета ўваход у браўзеры і аўтарызацыю Claude Code і Desktop. Адсутныя даныя пазначаюцца асобна."
         },
         "ps": {
-          "displayName": "چاپېریال واردول",
-          "description": "له ‎.cagepkg v1 څخه اوسني چاپېریال ته د حساب براوزر ورزیات کړئ یا جلا چاپېریال جوړ کړئ. د شبکې د لارې بدلول تایید ته اړتیا لري."
+          "displayName": "د Claude حساب واردول",
+          "description": "لومړی شبکه تنظیم او وازمویئ، بیا له بستې د براوزر ننوتل او د Claude Code او Desktop واکونه راګرځوئ. ورک واکونه په جلا ډول ښودل کېږي."
         },
         "prs": {
-          "displayName": "وارد کردن محیط",
-          "description": "از فایل ‎.cagepkg v1 مرورگر حساب را به محیط فعلی اضافه کنید یا محیط جداگانه بسازید. تغییر مسیر شبکه نیاز به تأیید دارد."
+          "displayName": "وارد کردن حساب Claude",
+          "description": "نخست شبکه را تنظیم و بررسی کنید، سپس ورود مرورگر و مجوزهای Claude Code و Desktop موجود در بسته را بازیابی کنید. مجوزهای موجودنبوده جداگانه مشخص می‌شوند."
         },
         "am": {
-          "displayName": "አካባቢ አስገባ",
-          "description": "ከ .cagepkg v1 በአሁኑ አካባቢ የመለያ አሳሽ ያክሉ ወይም የተለየ አካባቢ ይፍጠሩ። የአውታረ መረብ መንገዱን ለመቀየር ማረጋገጫ ያስፈልጋል።"
+          "displayName": "የClaude መለያ አስመጣ",
+          "description": "መጀመሪያ አውታረ መረቡን ያዋቅሩ እና ያረጋግጡ። ከዚያ በጥቅሉ ያሉትን የአሳሽ መግቢያ እና የClaude Code እና Desktop ፈቃዶች ይመልሱ። የጎደሉ ፈቃዶች በተለየ ይታያሉ።"
         },
         "so": {
-          "displayName": "Soo geli deegaan",
-          "description": "Ku dar biraawsar akoon deegaanka hadda ama ka samee deegaan gaar ah .cagepkg v1. Beddelidda marinka shabakadda waxay u baahan tahay xaqiijin."
+          "displayName": "Soo geli akoonka Claude",
+          "description": "Marka hore deji oo hubi shabakadda, dabadeed ka soo celi xirmada gelitaanka biraawsarka iyo oggolaanshaha Claude Code iyo Desktop. Oggolaanshaha maqan si gaar ah ayaa loo muujiyaa."
         },
         "ti": {
-          "displayName": "ከባቢ ኣእቱ",
-          "description": "ካብ .cagepkg v1 ኣብዚ ከባቢ መርበብ መርኣዪ ንመለያ ወስኽ ወይ ፍሉይ ከባቢ ፍጠር። መንገዲ መርበብ ንምቕያር ምርግጋጽ የድሊ።"
+          "displayName": "ናይ Claude መለያ ኣእቱ",
+          "description": "መጀመርታ መርበብ ኣዳሉ እሞ ኣረጋግጽ። ድሕሪኡ ኣብቲ ጥቕሉል ዘለዉ መእተዊ መርበብ እና ፍቓድ Claude Code እና Desktop ምለስ። ዝጎደሉ ፍቓዳት በበይኖም ይረኣዩ።"
         },
         "fr": {
-          "displayName": "Importer un environnement",
-          "description": "Ajoutez un navigateur de compte ici ou créez un environnement distinct à partir d’un fichier .cagepkg v1. Le changement de route réseau nécessite votre confirmation."
+          "displayName": "Importer un compte Claude",
+          "description": "Configurez et vérifiez d’abord le réseau, puis restaurez la connexion du navigateur et les autorisations Claude Code et Desktop incluses. Les autorisations absentes sont signalées."
         }
       },
-      "displayName": "Environment Import",
+      "displayName": "Claude Account Import",
       "platforms": [
         "darwin",
         "windows",
@@ -1362,7 +1362,7 @@
       ],
       "kind": "host",
       "engines": {
-        "cage": ">=0.2.7"
+        "cage": ">=0.2.8"
       },
       "contributes": {
         "mcpServers": [
@@ -1379,18 +1379,18 @@
         "views": [
           {
             "id": "importer",
-            "title": "环境导入",
-            "icon": "icon.svg",
+            "title": "Claude 账号导入",
+            "icon": "icon.png",
             "entry": "view/index.html",
             "server": "importer"
           }
         ]
       },
       "runtime": "python3",
-      "icon": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/plugins/environment-import/icon.svg",
-      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/environment-import-0.5.1.tar.gz",
-      "sha256": "056e0b236987f7955b50b3a482a1c5ec0f625d752e4ba479b6e6c69fa7a06c3e",
-      "bytes": 24128
+      "icon": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/plugins/environment-import/icon.png",
+      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/environment-import-0.6.0.tar.gz",
+      "sha256": "3b0bd7400ef19e41ce09a6a1c8ec3c0414c7ba8740f5946c20f3ddbe93b86322",
+      "bytes": 66332
     },
     {
       "name": "excel-workbooks",
