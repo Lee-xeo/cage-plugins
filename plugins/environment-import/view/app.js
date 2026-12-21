@@ -1,7 +1,7 @@
 "use strict";
 const el = id => document.getElementById(id);
 const pending = new Map();
-let next = 0, preview = null, needsFront = false, hasLine = false;
+let next = 0, preview = null, networkSetupAvailable = false;
 function request(method, params) {
   return new Promise((resolve, reject) => {
     const id = ++next;
@@ -85,8 +85,8 @@ function saved(records, created = false) {
 function updateMode() {
   const local = el("inplace").checked;
   document.querySelector("main").classList.toggle("separate", !local);
-  el("create").textContent = local ? "下一步" : "创建独立环境";
-  el("modeHint").textContent = local ? "在当前环境新增账号浏览器，导入浏览器 Cookie，保留已有账号。"
+  el("create").textContent = local ? "下一步：配置网络" : "创建独立环境";
+  el("modeHint").textContent = local ? "先配置中转和出口，通过联网检查后再导入账号与浏览器 Cookie。"
     : "新建独立环境，导入浏览器 Cookie 和显示尺寸，网络需另行配置。";
 }
 el("inplace").onchange = updateMode;
@@ -102,15 +102,10 @@ el("choose").onclick = () => run("请在系统窗口中选择文件并输入密�
   if (typeof info.can_replace !== "boolean") throw new Error("请重新加载插件后再导入。");
   show("review");
   preview = info.preview;
-  needsFront = Boolean(info.needs_front);
-  hasLine = info.can_replace;
   el("label").value = info.label;
   el("email").textContent = info.email || "未提供邮箱";
   el("plan").textContent = info.plan || "未标注";
   el("line").textContent = info.line;
-  el("replace").hidden = !info.can_replace;
-  el("effect").textContent = info.can_replace ?
-    "保留本机已有中转，只替换为包内出口。所有账号的连接可能中断，旧节点仍保留。" : "";
   el("web").textContent = info.web_session ? "有未过期的登录记录，待网站确认" : "需要登录";
   el("cookies").textContent = "将导入 " + info.cookie_count + " 条";
   const detail = document.createElement("small");
@@ -121,31 +116,30 @@ el("choose").onclick = () => run("请在系统窗口中选择文件并输入密�
   el("desktop").textContent = info.desktop_session ? "有未过期的网页记录，应用需单独登录" : "需要登录";
   el("display").textContent = info.width + " × " + info.height;
 });
-el("create").onclick = () => run("正在准备导入…", async () => {
+async function configureNetwork() {
+  if (!networkSetupAvailable) throw new Error("当前工作台尚不支持导入时配置网络，请更新工作台后重试。");
+  const network = await tool("prepare_network", {preview});
+  const result = await request("ui/configureNetwork", network.exit_node_id ? {exitNodeID: network.exit_node_id} : {});
+  if (!result.configured) {
+    show("review");
+    el("create").focus();
+    return;
+  }
+  show("confirm");
+  el("summary").textContent = "网络已就绪。将在当前环境新增「" + el("label").value.trim() + "」，并恢复包内浏览器 Cookie。";
+  el("effect").textContent = "保留已有账号和数据。网络已按上一步的配置应用，取消账号导入不会撤销网络设置。";
+  el("question").focus();
+}
+el("create").onclick = () => run("正在准备网络配置…", async () => {
   const label = el("label").value.trim();
   if (!label) throw new Error("请填写账号名称。");
   if (!el("inplace").checked) {
     saved([await tool("create_profile", {preview, label})], true);
     return;
   }
-  el("replace").hidden = !hasLine;
-  el("replace-title").textContent = "覆盖当前网络并导入";
-  let front = null;
-  if (needsFront) {
-    front = await tool("prepare_front", {preview});
-    el("replace").hidden = !front.available;
-    el("replace-title").textContent = "保留本机中转，替换出口并导入";
-    el("effect").textContent = front.label + " → " + el("line").textContent +
-      "。替换当前出口，影响当前环境的所有账号。原线路仍保留。";
-  }
-  show("confirm");
-  el("question").textContent = el("replace").hidden ? "保留当前网络并导入？"
-    : needsFront ? "保留本机中转，只替换出口？" : "是否覆盖当前环境的网络设置？";
-  el("summary").textContent = "将在当前环境新增「" + label + "」。" +
-    (el("replace").hidden ? (front?.label || el("line").textContent) + "，本次保留当前网络。"
-      : "同一环境的所有账号共用网络。");
-  el("question").focus();
+  await configureNetwork();
 });
+el("network").onclick = () => run("正在打开网络配置…", configureNetwork);
 el("return").onclick = () => {
   show("review");
   el("create").focus();
@@ -155,28 +149,24 @@ document.addEventListener("keydown", e => {
 });
 const outcomes = {
   kept: "已保留当前网络。",
-  selected: "已保留本机中转并替换出口，网络检查通过。",
-  pending: "本机中转已保留，新出口尚未通过联网检查。无需重新导入账号，请到网络设置检查出口连接。",
-  unselected: "未替换当前出口。请在网络设置中检查导入的节点。",
-  unverified: "未能确认线路切换结果。请先检查网络设置，无需重复导入账号。"
+  selected: "网络已在上一步配置完成。"
 };
-for (const network of ["keep", "replace"]) {
-  el(network).onclick = () => run(network === "keep" ? "正在新增账号浏览器…" : "正在新增账号浏览器并切换线路…", async () => {
-    const record = await tool("import_here", {preview, label: el("label").value.trim(), network});
+el("import").onclick = () => run("正在导入账号与浏览器 Cookie…", async () => {
+    const record = await tool("import_here", {preview, label: el("label").value.trim()});
     show("done");
     el("created").textContent = "已新增「" + record.label + "」";
     const cookies = record.cookies === "restored" ? "已恢复 " + record.cookie_count + " 条浏览器 Cookie。"
-      : record.cookies === "pending" ? "浏览器登录数据尚未恢复，网络未改动。请重新选择同一环境包重试，将继续使用该账号。"
+      : record.cookies === "pending" ? "账号已创建，浏览器登录数据尚未恢复。请重新选择同一环境包重试，将继续使用该账号。"
       : "包内没有可恢复的浏览器 Cookie。";
     el("result").textContent = cookies + (record.cookies === "pending" ? "" : outcomes[record.network]);
     el("result").className = record.cookies !== "pending" && ["kept", "selected"].includes(record.network) ? "" : "warning";
     el("created").focus();
-  });
-}
+});
 el("history").onclick = () => run("正在读取已导入的环境…", async () => {
   saved((await tool("list_profiles")).profiles);
 });
 run("正在连接插件…", async () => {
   const result = await request("ui/initialize", {protocolVersion: 1});
   theme(result.theme);
+  networkSetupAvailable = Boolean(result.capabilities?.configureNetwork);
 });

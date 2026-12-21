@@ -64,81 +64,39 @@ def save_receipt(path, record):
         staged.replace(path)
 
 
-def route_hops(status):
-    result = []
-    for hop in status.get("route_hops") or []:
-        if hop.get("relay"):
-            relay = hop["relay"]
-            result.append({"relay": {k: relay[k] for k in ("strategy", "source_id", "node_ids") if relay.get(k)}})
-        elif hop.get("node_id"):
-            result.append({"node_id": hop["node_id"]})
-    return result
-
-
-def relay_hops(route):
-    # The last hop is the exit. A single-node local route can itself serve
-    # as the relay when an imported exit is added for the first time.
-    return route[:-1] if len(route) > 1 else route
-
-
-def prepare_front(profile, settings):
-    status = agent(profile, "call", "proxy.status")
-    hops = route_hops(status)
-    settings["local_route"] = hops
-    if not hops:
-        return {"available": False, "label": "请先在网络设置中配置本机前置代理"}
-    names = {n["id"]: n["name"] for s in status["sources"] for n in s["nodes"]}
-    labels = ["本机中转组" if "relay" in hop else names.get(hop["node_id"], "本机中转节点")
-              for hop in relay_hops(hops)]
-    return {"available": True, "label": " → ".join(labels)}
-
-
-def replace_route(profile, node, deadline=None, local_route=None):
-    # The page call has a 60s budget. Importing a source and selecting it
-    # are separate controller jobs. Neither may be blindly resubmitted.
-    deadline = deadline or time.monotonic() + 24
+def prepare_network(profile, settings):
+    # Import the exit once per preview. Route editing, relay selection and
+    # connectivity checks use the workbench's existing network interface.
+    if settings.get("network_prepared"):
+        return {"exit_node_id": settings.get("network_node", "")}
+    node = settings.get("node")
+    if not node:
+        settings["network_prepared"] = True
+        return {"exit_node_id": ""}
+    deadline = time.monotonic() + 30
     job = agent(profile, "call", "proxy.import", body={
         "name": "导入线路", "content": json.dumps({"proxies": [node]})
     }, deadline=deadline)
     imported = job["proxy_import"]
     if imported["imported"] != 1 or imported["skipped"] or not imported["source_id"]:
-        return "unselected"
+        raise ImportFailure("包内出口未能导入，请检查网络设置。")
     status = agent(profile, "call", "proxy.status", deadline=deadline)
     nodes = [n for src in status["sources"] if src["id"] == imported["source_id"] for n in src["nodes"]]
     if len(nodes) != 1 or nodes[0].get("blocked_reason") or nodes[0].get("relay_required"):
-        return "unselected"
-    node_id = nodes[0]["id"]
-    if not local_route or route_hops(status) != local_route:
-        return "unselected"
-    updated_route = relay_hops(local_route) + [{"node_id": node_id}]
-    # A network check can fail after the new route has already been saved.
-    # Read back the actual selection instead of inferring rollback from exit status.
-    try:
-        agent(profile, "call", "proxy.route", body={"hops": updated_route}, deadline=deadline)
-    except (ImportFailure, subprocess.TimeoutExpired):
-        pass
-    actual = agent(profile, "call", "proxy.status", deadline=deadline + 4)
-    if actual.get("selected") != node_id:
-        return "unverified"
-    if route_hops(actual) != updated_route:
-        return "unverified"
-    return "selected" if actual.get("network_open") else "pending"
+        raise ImportFailure("包内出口不可用，请检查网络设置。")
+    settings.update(network_prepared=True, network_node=nodes[0]["id"])
+    return {"exit_node_id": nodes[0]["id"]}
 
 
-def create(profile, settings, label, network):
+def create(profile, settings, label):
     label = profiles.validate_label(label)
-    node = settings.get("node")
-    if network not in ("keep", "replace"):
-        raise ImportFailure("请确认保留当前网络还是使用包内线路。")
-    if network == "replace" and not node:
-        raise ImportFailure("包内没有可应用的完整线路。请保留当前网络。")
-    if network == "replace" and settings.get("needs_front") and not settings.get("local_route"):
-        raise ImportFailure("请先确认本机前置代理，再使用包内出口。")
+    if not settings.get("network_prepared"):
+        raise ImportFailure("请先配置网络，通过联网检查后再导入账号数据。")
     with profiles.file_lock(profile / ".browser-import.lock"):
-        return import_locked(profile, settings, label, network)
+        return import_locked(profile, settings, label)
 
 
-def import_locked(profile, settings, label, network):
+def import_locked(profile, settings, label):
     deadline = time.monotonic() + 50
     cookies = settings.get("cookies", [])
     # Receipts contain identifiers and a digest only. The Cookie values
@@ -172,13 +130,13 @@ def import_locked(profile, settings, label, network):
     status = agent(profile, "call", "status")
     if status.get("account_locked"):
         raise ImportFailure("请先解锁当前环境，再导入账号。")
-    if network == "replace" and status.get("network_paused"):
-        raise ImportFailure("当前环境已暂停联网，未切换线路。请保留当前网络或先恢复环境。")
+    if status.get("network_paused"):
+        raise ImportFailure("当前环境已暂停联网，请先恢复网络，再导入账号数据。")
     if cookies and not (status.get("ready") and status.get("vm_running")):
         raise ImportFailure("请先启动当前环境，环境就绪后即可原地恢复登录数据。")
-    if network == "replace" and settings.get("needs_front"):
-        if route_hops(agent(profile, "call", "proxy.status")) != settings["local_route"]:
-            raise ImportFailure("当前线路已变化，请返回后重新确认本机前置代理。")
+    network = agent(profile, "call", "proxy.status")
+    if not network.get("network_open") or (settings.get("network_node") and network.get("selected") != settings["network_node"]):
+        raise ImportFailure("网络尚未就绪，请先配置网络并通过联网检查，再导入账号数据。")
     if not existing:
         response = agent(profile, "request", "POST", "/api/claude-account-browsers", body={"label": label})
         entry = response["body"]
@@ -186,7 +144,7 @@ def import_locked(profile, settings, label, network):
             raise ImportFailure("未能确认账号浏览器是否已创建，请先检查账号面板。")
         record = {"account": entry["account_id"], "browser": entry["id"], "label": label}
         save_receipt(receipt, record)
-    result = {"label": label, "network": "kept", "cookies": "empty", "cookie_count": 0}
+    result = {"label": label, "network": "selected" if settings.get("network_node") else "kept", "cookies": "empty", "cookie_count": 0}
     if cookies:
         try:
             result["cookie_count"] = restore_cookies(profile, record["browser"], cookies, deadline)
@@ -194,12 +152,6 @@ def import_locked(profile, settings, label, network):
         except (ImportFailure, OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError):
             result["cookies"] = "pending"
             return result
-    if network == "replace":
-        try:
-            result["network"] = replace_route(profile, settings["node"], deadline, settings.get("local_route"))
-        except (ImportFailure, OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError, AttributeError):
-            # Account is committed. Never offer a second create on a failed route.
-            result["network"] = "unverified"
     record.update(complete=True)
     save_receipt(receipt, record)
     return result

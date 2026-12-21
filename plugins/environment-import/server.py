@@ -22,8 +22,8 @@ def tool(name, description, *keys):
 TOOLS = [
     tool("preview_package", "选择本地环境包，在系统对话框输入密码并预览可导入的设置。"),
     tool("cancel_preview", "清除上一次预览的环境数据。"),
-    tool("prepare_front", "确认要保留的本机中转链，只替换包内出口。", "preview"),
-    tool("import_here", "在当前环境新增账号浏览器，按确认结果保留或切换网络。", "preview", "label", "network"),
+    tool("prepare_network", "准备包内出口，先在工作台配置中转并检查网络。", "preview"),
+    tool("import_here", "网络就绪后，在当前环境新增账号浏览器并恢复浏览器 Cookie。", "preview", "label"),
     tool("create_profile", "为已预览的设置创建独立本地环境配置。", "preview", "label"),
     tool("list_profiles", "列出此插件导入的环境。"),
     tool("open_profile", "在独立应用窗口中打开已导入的环境。", "id"),
@@ -50,15 +50,15 @@ class Importer:
         if name == "cancel_preview":
             self.preview = None
             return {"cancelled": True}
-        if name == "prepare_front":
+        if name == "prepare_network":
             if not self.preview or args.get("preview") != self.preview[0]:
                 raise ImportFailure("预览已失效，请重新选择环境包。")
-            return current.prepare_front(self.root.parent, self.preview[1])
+            return current.prepare_network(self.root.parent, self.preview[1])
         if name in ("create_profile", "import_here"):
             if not self.preview or args.get("preview") != self.preview[0]:
                 raise ImportFailure("预览已失效，请重新选择环境包。")
             if name == "import_here":
-                record = current.create(self.root.parent, self.preview[1], args.get("label"), args.get("network"))
+                record = current.create(self.root.parent, self.preview[1], args.get("label"))
             else:
                 record = profiles.create(self.root, self.preview[1], args.get("label"))
             self.preview = None
