@@ -1,62 +1,62 @@
 {
   "zh-CN": {
     "displayName": "环境导入",
-    "description": "从 .cagepkg v1 导入浏览器登录数据与环境设置，排除供应商网络节点。"
+    "description": "从 .cagepkg v1 在当前环境新增账号浏览器，或新建独立环境。切换当前线路前需确认。"
   },
   "zh-TW": {
     "displayName": "環境匯入",
-    "description": "從 .cagepkg v1 匯入瀏覽器登入資料與環境設定，排除供應商網路節點。"
+    "description": "從 .cagepkg v1 在目前環境新增帳號瀏覽器，或建立獨立環境。切換目前線路前需確認。"
   },
   "ru": {
     "displayName": "Импорт окружения",
-    "description": "Импорт данных входа браузера и настроек из .cagepkg v1 без сетевых узлов поставщика."
+    "description": "Добавьте браузер аккаунта в текущее окружение или создайте отдельное из .cagepkg v1. Смена маршрута требует подтверждения."
   },
   "ar": {
     "displayName": "استيراد بيئة",
-    "description": "استيراد بيانات تسجيل دخول المتصفح والإعدادات من ‎.cagepkg v1 دون عقد شبكة المورّد."
+    "description": "أضف متصفح حساب في البيئة الحالية أو أنشئ بيئة مستقلة من ملف ‎.cagepkg v1. يتطلب تغيير مسار الشبكة تأكيدًا."
   },
   "fa": {
     "displayName": "ورود محیط",
-    "description": "ورود داده‌های ورود مرورگر و تنظیمات از ‎.cagepkg v1 بدون گره‌های شبکه تأمین‌کننده."
+    "description": "از فایل ‎.cagepkg v1 مرورگر حسابی به محیط فعلی اضافه کنید یا محیطی جداگانه بسازید. تغییر مسیر شبکه به تأیید نیاز دارد."
   },
   "ko": {
     "displayName": "환경 가져오기",
-    "description": ".cagepkg v1에서 브라우저 로그인 데이터와 설정을 가져옵니다. 공급업체 네트워크 노드는 제외됩니다."
+    "description": ".cagepkg v1에서 현재 환경에 계정 브라우저를 추가하거나 별도 환경을 만듭니다. 네트워크 경로 변경 전 확인이 필요합니다."
   },
   "es": {
     "displayName": "Importar entorno",
-    "description": "Importa datos de inicio de sesión del navegador y ajustes desde .cagepkg v1 sin nodos de red del proveedor."
+    "description": "Añade un navegador de cuenta al entorno actual o crea otro entorno desde un archivo .cagepkg v1. Cambiar la ruta de red requiere confirmación."
   },
   "my": {
     "displayName": "ပတ်ဝန်းကျင် တင်သွင်းရန်",
-    "description": ".cagepkg v1 မှ ဘရောက်ဇာ ဝင်ရောက်မှု ဒေတာနှင့် ဆက်တင်များကို တင်သွင်းပါ။ ပေးသွင်းသူ၏ ကွန်ရက် မပါဝင်ပါ။"
+    "description": ".cagepkg v1 မှ လက်ရှိပတ်ဝန်းကျင်တွင် အကောင့်ဘရောက်ဇာ ထည့်ပါ သို့မဟုတ် သီးခြားပတ်ဝန်းကျင် ဖန်တီးပါ။ ကွန်ရက်လမ်းကြောင်း ပြောင်းရန် အတည်ပြုရပါမည်။"
   },
   "be": {
     "displayName": "Імпарт асяроддзя",
-    "description": "Імпарт даных уваходу браўзера і налад з .cagepkg v1 без сеткавых вузлоў пастаўшчыка."
+    "description": "Дадайце браўзер акаўнта ў бягучае асяроддзе або стварыце асобнае з .cagepkg v1. Змена маршруту патрабуе пацвярджэння."
   },
   "ps": {
     "displayName": "چاپېریال واردول",
-    "description": "له ‎.cagepkg v1 څخه د براوزر د ننوتلو معلومات او امستنې وارد کړئ، د عرضه کوونکي شبکې پرته."
+    "description": "له ‎.cagepkg v1 څخه اوسني چاپېریال ته د حساب براوزر ورزیات کړئ یا جلا چاپېریال جوړ کړئ. د شبکې د لارې بدلول تایید ته اړتیا لري."
   },
   "prs": {
     "displayName": "وارد کردن محیط",
-    "description": "داده‌های ورود مرورگر و تنظیمات را از ‎.cagepkg v1 بدون شبکهٔ تأمین‌کننده وارد کنید."
+    "description": "از فایل ‎.cagepkg v1 مرورگر حساب را به محیط فعلی اضافه کنید یا محیط جداگانه بسازید. تغییر مسیر شبکه نیاز به تأیید دارد."
   },
   "am": {
     "displayName": "አካባቢ አስገባ",
-    "description": "ከ .cagepkg v1 የአሳሽ መግቢያ ውሂብ እና ቅንብሮችን ያስገቡ። የአቅራቢው አውታረ መረብ አይካተትም።"
+    "description": "ከ .cagepkg v1 በአሁኑ አካባቢ የመለያ አሳሽ ያክሉ ወይም የተለየ አካባቢ ይፍጠሩ። የአውታረ መረብ መንገዱን ለመቀየር ማረጋገጫ ያስፈልጋል።"
   },
   "so": {
     "displayName": "Soo geli deegaan",
-    "description": "Ka soo geli .cagepkg v1 xogta gelitaanka biraawsarka iyo dejimaha, adigoon keenin shabakadda alaab-qeybiyaha."
+    "description": "Ku dar biraawsar akoon deegaanka hadda ama ka samee deegaan gaar ah .cagepkg v1. Beddelidda marinka shabakadda waxay u baahan tahay xaqiijin."
   },
   "ti": {
     "displayName": "ከባቢ ኣእቱ",
-    "description": "ካብ .cagepkg v1 ናይ መእተዊ ሓበሬታን ቅጥዕታትን ኣእቱ። መርበብ ናይ ኣቕራቢ ኣይካተትን።"
+    "description": "ካብ .cagepkg v1 ኣብዚ ከባቢ መርበብ መርኣዪ ንመለያ ወስኽ ወይ ፍሉይ ከባቢ ፍጠር። መንገዲ መርበብ ንምቕያር ምርግጋጽ የድሊ።"
   },
   "fr": {
     "displayName": "Importer un environnement",
-    "description": "Importez les données de connexion du navigateur et les réglages depuis .cagepkg v1, sans les nœuds réseau du fournisseur."
+    "description": "Ajoutez un navigateur de compte ici ou créez un environnement distinct à partir d’un fichier .cagepkg v1. Le changement de route réseau nécessite votre confirmation."
   }
 }

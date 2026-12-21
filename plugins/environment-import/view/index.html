@@ -9,7 +9,11 @@
 </head>
 <body>
 <main>
-  <header><h1>环境导入</h1><button id="history">已导入的环境</button></header>
+  <header><h1>环境导入</h1><button id="history">独立环境列表</button></header>
+  <label id="mode" for="inplace">
+    <span>原地导入到当前环境<small id="modeHint"></small></span>
+    <input type="checkbox" id="inplace" role="switch" aria-label="原地导入到当前环境" checked>
+  </label>
   <section id="pick">
     <svg aria-hidden="true" viewBox="0 0 96 88" width="92" height="84">
       <path fill="currentColor" opacity=".10" d="M9 45 48 26l39 19v22L48 86 9 67Z"/>
@@ -27,23 +31,43 @@
     <dl>
       <div><dt>包内账号</dt><dd id="email"></dd></div>
       <div><dt>包内套餐</dt><dd id="plan"></dd></div>
-      <div><dt>Claude 网页版</dt><dd id="web"></dd></div>
-      <div><dt>浏览器 Cookie</dt><dd id="cookies"></dd></div>
-      <div><dt>Claude Code</dt><dd id="code"></dd></div>
-      <div><dt>Claude Desktop</dt><dd id="desktop"></dd></div>
-      <div><dt>显示尺寸</dt><dd id="display"></dd></div>
-      <div><dt>网络</dt><dd>待配置，时区和语言随本机线路调整</dd></div>
+      <div class="local-only"><dt>包内线路</dt><dd id="line"></dd></div>
+      <div class="separate-only"><dt>Claude 网页版</dt><dd id="web"></dd></div>
+      <div class="separate-only"><dt>浏览器 Cookie</dt><dd id="cookies"></dd></div>
+      <div class="separate-only"><dt>Claude Code</dt><dd id="code"></dd></div>
+      <div class="separate-only"><dt>Claude Desktop</dt><dd id="desktop"></dd></div>
+      <div class="separate-only"><dt>显示尺寸</dt><dd id="display"></dd></div>
+      <div class="separate-only"><dt>网络</dt><dd>待配置，时区和语言随本机线路调整</dd></div>
     </dl>
-    <footer><button id="back">取消</button><button id="create" class="primary">创建独立环境</button></footer>
+    <footer><button id="back">取消</button><button id="create" class="primary">下一步</button></footer>
+  </section>
+  <section id="confirm" hidden>
+    <h2 id="question" tabindex="-1">是否覆盖当前环境的网络设置？</h2>
+    <p id="summary"></p>
+    <button class="choice" id="keep">
+      <strong>保留当前网络并导入</strong>
+      <small>继续使用现有线路，不添加包内节点。</small>
+    </button>
+    <button class="choice" id="replace">
+      <strong>覆盖当前网络并导入</strong>
+      <small id="effect"></small>
+    </button>
+    <footer><button id="return">返回</button><button id="cancel">取消导入</button></footer>
+  </section>
+  <section id="done" hidden>
+    <h2 id="created" tabindex="-1"></h2>
+    <p id="result"></p>
+    <p>请从当前工作台的「浏览器」打开该账号，按网站提示登录。</p>
+    <button id="again">继续导入</button>
   </section>
   <section id="saved" hidden>
-    <h2>已导入的环境</h2>
+    <h2>独立环境列表</h2>
     <p id="hint"></p>
     <ul id="items"></ul>
     <button id="another">导入其他环境</button>
   </section>
   <p id="message" role="status" aria-live="polite"></p>
-  <aside>仅导入浏览器数据和显示尺寸，不带入供应商线路、插件、密码或密钥。网站可能要求重新登录。Claude Code 和 Desktop 需分别授权。</aside>
+  <aside>只在本机处理你有权使用的环境包。不导入账号密码、保险箱或插件。Claude Code 和 Desktop 需分别授权。</aside>
 </main>
 </body>
 </html>

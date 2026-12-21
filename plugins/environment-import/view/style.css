@@ -43,3 +43,16 @@ footer {margin-top:24px;justify-content:flex-end}
   #review dl div {align-items:flex-start;flex-direction:column;gap:3px}
   #review dd {text-align:left}
 }
+[hidden],main:not(.separate) .separate-only,main.separate .local-only {display:none!important}
+#mode {display:flex;gap:20px;justify-content:space-between;align-items:center;font-weight:600;cursor:pointer;border-bottom:1px solid var(--line);padding-bottom:18px}
+#mode small,.choice small {font-size:13px;font-weight:400;margin-top:4px}
+#inplace {appearance:none;flex:none;width:40px;height:24px;margin:0;border:0;border-radius:14px;padding:3px;background:var(--muted);cursor:pointer}
+#inplace:checked {background:var(--button)}
+#inplace::before {content:"";display:block;width:18px;height:18px;border-radius:50%;background:white}
+#inplace:checked::before {transform:translateX(16px)}
+.choice {width:100%;display:block;text-align:left;padding:15px 18px;margin-top:12px}
+.choice strong {font-weight:600}
+#confirm p,#created {overflow-wrap:anywhere}
+#keep strong {color:var(--focus)}
+#replace strong,.warning {color:var(--danger)}
+#confirm h2:focus,#created:focus {outline:none}

@@ -26,15 +26,19 @@ def write_json(path, content):
 def reject_conflict(root, record):
     for existing in recent(root, private=True):
         if record.get("email_hash") and existing.get("email_hash") == record["email_hash"]:
-            raise ImportFailure("此邮箱已有独立环境，请从「已导入的环境」打开。")
+            raise ImportFailure("此邮箱已有独立环境，请从「独立环境列表」打开。")
         if record["label"].casefold() == existing["label"].casefold():
             raise ImportFailure("环境名称已使用，请换一个名称。")
 
 
-def create(root, settings, label):
+def validate_label(label):
     if not isinstance(label, str) or not label.strip() or len(label) > 64 or not label.isprintable():
         raise ImportFailure("请填写 1 到 64 个可见字符作为账号名称。")
-    label = label.strip()
+    return label.strip()
+
+
+def create(root, settings, label):
+    label = validate_label(label)
     if root.is_symlink():
         raise ImportFailure("导入目录不能是链接。")
     root.mkdir(mode=0o700, parents=True, exist_ok=True)

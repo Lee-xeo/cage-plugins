@@ -1,9 +1,9 @@
 {
   "name": "environment-import",
   "displayName": "Environment Import",
-  "description": "Import browser sign-in cookies and settings from a local .cagepkg v1 into a separate profile. Network nodes are excluded.",
+  "description": "Add an account browser here or create a separate environment from a local .cagepkg v1 file. Switching the current route requires confirmation.",
   "icon": "icon.svg",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "engines": {
     "cage": ">=0.2.7"
   },

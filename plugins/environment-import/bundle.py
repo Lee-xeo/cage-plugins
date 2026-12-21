@@ -57,7 +57,8 @@ def unpack(raw, password):
         if not isinstance(payload, dict) or type(payload.get("bundleVersion")) is not int or payload["bundleVersion"] != 1:
             raise ImportFailure("环境数据版本不受支持。")
         check_paths(payload)
-        return dict(preferences(payload), **browser_cookies(payload))
+        node, line = package_line(payload)
+        return dict(preferences(payload), node=node, line=line, **browser_cookies(payload))
     except (KeyError, ValueError, TypeError, AttributeError, RecursionError, EOFError, OSError, zlib.error):
         raise ImportFailure("环境包内容不完整或格式错误，请重新导出。") from None
 
@@ -102,6 +103,40 @@ def check_tree(paths):
             if parent in names:
                 raise ImportFailure("环境包文件路径冲突。")
             parent = parent.rpartition("/")[0]
+
+
+def package_line(payload):
+    # A v1 file can describe a single node or refer to other hops not
+    # included in the export. Never shorten a chain to the final node.
+    config = payload.get("proxyConfig")
+    if not config:
+        return None, "包内没有网络线路"
+    unavailable = None, "包内线路不完整或格式暂不支持"
+    if not isinstance(config, dict) or not isinstance(config.get("mihomoNode"), dict):
+        return unavailable
+    source = config["mihomoNode"]
+    extras = source.get("extraFields") or {}
+    if not isinstance(extras, dict):
+        return unavailable
+    for obj in (config, source, extras):
+        if any(value and re.search(r"relay|chain|hops|dialer|upstream|proxies", key, re.I)
+               for key, value in obj.items()):
+            return None, "检测到多跳配置，无法确认完整链路"
+    if (source.get("type") != "vmess" or source.get("network", "tcp") != "tcp"
+            or source.get("tls") or source.get("alterId", 0) != 0
+            or source.get("cipher", "auto") != "auto"):
+        return unavailable
+    host, port, uuid = source.get("server"), source.get("port"), source.get("uuid")
+    if (not isinstance(host, str) or not re.fullmatch(r"[a-zA-Z0-9.-]{1,253}", host)
+            or type(port) is not int or not 1 <= port <= 65535
+            or not isinstance(uuid, str) or not re.fullmatch(r"[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}", uuid)):
+        return unavailable
+    # Rebuild supported fields only. Never forward arbitrary core options,
+    # subscription URLs, source labels or historical exit bindings.
+    country = config.get("country")
+    title = "VMess" + (" · " + country if isinstance(country, str) and re.fullmatch("[A-Z]{2}", country) else "")
+    return {"name": title, "type": "vmess", "server": host, "port": port, "uuid": uuid,
+            "network": "tcp", "alterId": 0, "cipher": "auto"}, title
 
 
 def preferences(payload):

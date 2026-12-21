@@ -33,12 +33,13 @@ async function tool(name, args = {}) {
 }
 function show(id) {
   for (const section of document.querySelectorAll("section")) section.hidden = section.id !== id;
-  el("history").hidden = id === "review";
-  if (id !== "review") {
+  el("history").hidden = id === "review" || id === "confirm";
+  el("mode").hidden = id !== "review" && id !== "pick";
+  if (id !== "review" && id !== "confirm") {
     preview = null;
-    document.querySelectorAll("#review dd[id]").forEach(item => item.textContent = "");
+    el("label").value = "";
+    document.querySelectorAll("#review dd[id], #summary, #effect").forEach(item => item.textContent = "");
   }
-  el("label").value = "";
   if (id !== "saved") el("items").replaceChildren();
   el("message").textContent = "";
 }
@@ -81,19 +82,33 @@ function saved(records, created = false) {
     el("items").append(row);
   }
 }
-el("back").onclick = () => run("正在清除预览…", async () => {
+function updateMode() {
+  const local = el("inplace").checked;
+  document.querySelector("main").classList.toggle("separate", !local);
+  el("create").textContent = local ? "下一步" : "创建独立环境";
+  el("modeHint").textContent = local ? "新增账号浏览器，保留已有账号。登录需官方授权，不迁移 Cookie。"
+    : "新建独立环境，导入浏览器 Cookie 和显示尺寸，网络需另行配置。";
+}
+el("inplace").onchange = updateMode;
+updateMode();
+el("back").onclick = el("cancel").onclick = () => run("正在清除预览…", async () => {
   await tool("cancel_preview");
   show("pick");
 });
-el("another").onclick = () => show("pick");
+el("another").onclick = el("again").onclick = () => show("pick");
 el("choose").onclick = () => run("请在系统窗口中选择文件并输入密码…", async () => {
   const info = await tool("preview_package");
   if (info.cancelled) return;
+  if (typeof info.can_replace !== "boolean") throw new Error("请重新加载插件后再导入。");
   show("review");
   preview = info.preview;
   el("label").value = info.label;
   el("email").textContent = info.email || "未提供邮箱";
   el("plan").textContent = info.plan || "未标注";
+  el("line").textContent = info.line;
+  el("replace").hidden = !info.can_replace;
+  el("effect").textContent = info.can_replace ?
+    "切换至包内单节点（" + info.line + "），替换整条代理链。所有账号的连接可能中断，旧节点仍保留。" : "";
   el("web").textContent = info.web_session ? "有未过期的登录记录，待网站确认" : "需要登录";
   el("cookies").textContent = "将导入 " + info.cookie_count + " 条";
   const detail = document.createElement("small");
@@ -104,11 +119,43 @@ el("choose").onclick = () => run("请在系统窗口中选择文件并输入密�
   el("desktop").textContent = info.desktop_session ? "有未过期的网页记录，应用需单独登录" : "需要登录";
   el("display").textContent = info.width + " × " + info.height;
 });
-el("create").onclick = () => run("正在创建独立环境…", async () => {
+el("create").onclick = () => run("正在准备导入…", async () => {
   const label = el("label").value.trim();
   if (!label) throw new Error("请填写账号名称。");
-  saved([await tool("create_profile", {preview, label})], true);
+  if (!el("inplace").checked) {
+    saved([await tool("create_profile", {preview, label})], true);
+    return;
+  }
+  show("confirm");
+  el("question").textContent = el("replace").hidden ? "保留当前网络并导入？" : "是否覆盖当前环境的网络设置？";
+  el("summary").textContent = "将在当前环境新增「" + label + "」。" +
+    (el("replace").hidden ? el("line").textContent + "，只能保留当前网络。" : "同一环境的所有账号共用网络。");
+  el("question").focus();
 });
+el("return").onclick = () => {
+  show("review");
+  el("create").focus();
+};
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape" && !el("confirm").hidden && !el("return").disabled) el("return").click();
+});
+const outcomes = {
+  kept: "已保留当前网络。",
+  selected: "已切换到包内线路，网络检查通过。",
+  pending: "已选中包内线路，外网尚未放行。请到网络设置查看检查结果。",
+  unselected: "未切换到包内线路。请在网络设置中检查导入的节点。",
+  unverified: "未能确认线路切换结果。请先检查网络设置，无需重复导入账号。"
+};
+for (const network of ["keep", "replace"]) {
+  el(network).onclick = () => run(network === "keep" ? "正在新增账号浏览器…" : "正在新增账号浏览器并切换线路…", async () => {
+    const record = await tool("import_here", {preview, label: el("label").value.trim(), network});
+    show("done");
+    el("created").textContent = "已新增「" + record.label + "」";
+    el("result").textContent = outcomes[record.network];
+    el("result").className = ["kept", "selected"].includes(record.network) ? "" : "warning";
+    el("created").focus();
+  });
+}
 el("history").onclick = () => run("正在读取已导入的环境…", async () => {
   saved((await tool("list_profiles")).profiles);
 });

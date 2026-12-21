@@ -23,6 +23,15 @@ import server
 PASSWORD = "test-only-密碼"
 
 
+TEST_UUID = "00000000-aaaa-4bbb-8ccc-111111111111"
+
+
+def with_line(data):
+    data["proxyConfig"] = {"country": "MY", "mihomoNode": {
+        "server": "203.0.113.55", "port": 8080, "network": "tcp", "type": "vmess",
+        "uuid": TEST_UUID, "alterId": 0, "cipher": "auto", "extraFields": {"private": "SECRET"}}}
+
+
 def fixture(change=None, iterations=200000):
     # Synthetic envelope; never check in a supplier package or real account data.
     data = {
@@ -66,6 +75,84 @@ class ImportTest(unittest.TestCase):
     def preview(self, password=PASSWORD):
         with patch.object(native, "dialog", side_effect=[str(self.path), password]):
             return self.app.call("preview_package", {})
+
+    def test_in_place_requires_a_decision_and_preserves_network(self):
+        p = self.preview()
+        for decision in [None, "replace", "yes"]:
+            with self.assertRaises(bundle.ImportFailure):
+                self.app.call("import_here", dict(p, network=decision))
+        self.assertFalse(self.app.root.exists())
+        with patch.object(server.current, "agent", return_value={
+                "http_status": 200, "body": {"account_id": "a" * 24, "browser_profile": True}}) as api:
+            result = self.app.call("import_here", dict(p, network="keep"))
+            self.assertEqual(result["network"], "kept")
+            self.assertEqual(api.call_count, 1)
+            self.assertEqual(api.call_args.args, (self.root, "request", "POST", "/api/claude-account-browsers"))
+            self.assertEqual(api.call_args.kwargs["body"], {"label": "Example"})
+            self.assertNotIn("SECRET", json.dumps(result))
+            with self.assertRaises(bundle.ImportFailure):
+                self.app.call("import_here", dict(p, network="keep"))
+        self.assertFalse(self.app.root.exists())
+
+    def test_confirmed_replace_only_selects_the_returned_source(self):
+        self.path.write_text(json.dumps(fixture(with_line)))
+        p = self.preview()
+        self.assertTrue(p["can_replace"])
+        self.assertNotIn(TEST_UUID, json.dumps(p))
+        replies = [{"network_paused": False}, {"http_status": 200, "body": {
+            "account_id": "a" * 24, "browser_profile": True}},
+            {"proxy_import": {"source_id": "incoming", "imported": 1, "skipped": 0}},
+            {"sources": [{"id": "old", "nodes": [{"id": "else"}]},
+                         {"id": "incoming", "nodes": [{"id": "new"}]}]},
+            {}, {"selected": "new", "network_open": True}]
+        with patch.object(server.current, "agent", side_effect=replies) as api:
+            result = self.app.call("import_here", dict(p, network="replace"))
+        self.assertEqual(result["network"], "selected")
+        self.assertNotIn(TEST_UUID, json.dumps(result))
+        self.assertEqual(api.call_args_list[4].kwargs["body"], {"node_id": "new"})
+        source = api.call_args_list[2].kwargs["body"]
+        self.assertIn(TEST_UUID, source["content"])
+        self.assertNotIn("SECRET", source["content"])
+
+    def test_unsupported_chain_cannot_be_imported_as_single_hop(self):
+        def change(data):
+            with_line(data)
+            data["proxyConfig"]["mihomoNode"]["relayId"] = "upstream"
+        self.path.write_text(json.dumps(fixture(change)))
+        p = self.preview()
+        self.assertFalse(p["can_replace"])
+        with patch.object(server.current, "agent") as api, self.assertRaises(bundle.ImportFailure):
+            self.app.call("import_here", dict(p, network="replace"))
+        api.assert_not_called()
+
+    def test_unbound_browser_and_existing_account_are_untouched(self):
+        p = self.preview()
+        registry = self.root / "claude-accounts.json"
+        for roster in ({"accounts": [], "unbound_browser": "a" * 24},
+                       {"accounts": [{"label": "eXaMpLe", "status": "active"}]}):
+            registry.write_text(json.dumps(roster))
+            with patch.object(server.current, "agent") as api, self.assertRaises(bundle.ImportFailure):
+                self.app.call("import_here", dict(p, network="keep"))
+            api.assert_not_called()
+            self.assertEqual(json.loads(registry.read_bytes()), roster)
+
+    def test_route_failure_does_not_repeat_creation_or_claim_connectivity(self):
+        self.path.write_text(json.dumps(fixture(with_line)))
+        p = self.preview()
+        args = dict(p, network="replace")
+        with patch.object(server.current, "agent", return_value={"network_paused": True}) as api:
+            with self.assertRaisesRegex(bundle.ImportFailure, "暂停"):
+                self.app.call("import_here", args)
+            self.assertEqual(api.call_count, 1)
+        replies = [{"network_paused": False}, {"http_status": 200, "body": {
+            "account_id": "b" * 24, "browser_profile": True}},
+            {"proxy_import": {"source_id": "incoming", "imported": 1, "skipped": 0}},
+            {"sources": [{"id": "incoming", "nodes": [{"id": "new"}]}]},
+            bundle.ImportFailure("failed check"), {"selected": "new", "network_open": False}]
+        with patch.object(server.current, "agent", side_effect=replies):
+            self.assertEqual(self.app.call("import_here", args)["network"], "pending")
+            with self.assertRaisesRegex(bundle.ImportFailure, "失效"):
+                self.app.call("import_here", args)
 
     def test_mixed_delivery(self):
         def change(data):

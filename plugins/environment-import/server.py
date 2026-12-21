@@ -10,6 +10,7 @@ sys.path.insert(0, str(HERE))
 from bundle import ImportFailure
 import native
 import profiles
+import current
 
 
 def tool(name, description, *keys):
@@ -21,6 +22,7 @@ def tool(name, description, *keys):
 TOOLS = [
     tool("preview_package", "选择本地环境包，在系统对话框输入密码并预览可导入的设置。"),
     tool("cancel_preview", "清除上一次预览的环境数据。"),
+    tool("import_here", "在当前环境新增账号浏览器，按确认结果保留或切换网络。", "preview", "label", "network"),
     tool("create_profile", "为已预览的设置创建独立本地环境配置。", "preview", "label"),
     tool("list_profiles", "列出此插件导入的环境。"),
     tool("open_profile", "在独立应用窗口中打开已导入的环境。", "id"),
@@ -41,15 +43,19 @@ class Importer:
             token = secrets.token_hex(12)
             self.preview = token, settings
             fields = ("label", "email", "plan", "width", "height", "session_count", "expired_count",
-                      "duplicate_count", "web_session", "desktop_session", "code_present")
-            return dict({k: settings[k] for k in fields}, preview=token, cookie_count=len(settings["cookies"]))
+                      "duplicate_count", "web_session", "desktop_session", "code_present", "line")
+            return dict({k: settings[k] for k in fields}, preview=token,
+                        can_replace=bool(settings["node"]), cookie_count=len(settings["cookies"]))
         if name == "cancel_preview":
             self.preview = None
             return {"cancelled": True}
-        if name == "create_profile":
+        if name in ("create_profile", "import_here"):
             if not self.preview or args.get("preview") != self.preview[0]:
                 raise ImportFailure("预览已失效，请重新选择环境包。")
-            record = profiles.create(self.root, self.preview[1], args.get("label"))
+            if name == "import_here":
+                record = current.create(self.root.parent, self.preview[1], args.get("label"), args.get("network"))
+            else:
+                record = profiles.create(self.root, self.preview[1], args.get("label"))
             self.preview = None
             return record
         if name == "list_profiles":
@@ -65,7 +71,7 @@ class Importer:
     def respond(self, method, params):
         if method == "initialize":
             return {"protocolVersion": params["protocolVersion"], "capabilities": {"tools": {}},
-                    "serverInfo": {"name": "environment-import", "version": "0.3.0"}}
+                    "serverInfo": {"name": "environment-import", "version": "0.4.0"}}
         if method == "ping":
             return {}
         if method == "tools/list":
