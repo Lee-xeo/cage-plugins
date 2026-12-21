@@ -34,7 +34,10 @@ async function tool(name, args = {}) {
 function show(id) {
   for (const section of document.querySelectorAll("section")) section.hidden = section.id !== id;
   el("history").hidden = id === "review";
-  if (id !== "review") preview = null;
+  if (id !== "review") {
+    preview = null;
+    document.querySelectorAll("#review dd[id]").forEach(item => item.textContent = "");
+  }
   el("label").value = "";
   if (id !== "saved") el("items").replaceChildren();
   el("message").textContent = "";
@@ -57,7 +60,7 @@ async function run(message, action) {
 }
 function saved(records, created = false) {
   show("saved");
-  el("hint").textContent = created ? "网页登录数据已保存。打开环境并配置网络，初始化完成后自动恢复。" :
+  el("hint").textContent = created ? "独立环境已创建。打开后请先配置本机线路，初始化完成后在账号浏览器中确认登录状态。" :
     records.length ? "打开时使用独立窗口，当前工作台保持不变。" : "还没有导入过环境。";
   el("items").replaceChildren();
   for (const record of records) {
@@ -78,16 +81,27 @@ function saved(records, created = false) {
     el("items").append(row);
   }
 }
-el("back").onclick = el("another").onclick = () => show("pick");
+el("back").onclick = () => run("正在清除预览…", async () => {
+  await tool("cancel_preview");
+  show("pick");
+});
+el("another").onclick = () => show("pick");
 el("choose").onclick = () => run("请在系统窗口中选择文件并输入密码…", async () => {
   const info = await tool("preview_package");
   if (info.cancelled) return;
   show("review");
   preview = info.preview;
   el("label").value = info.label;
-  el("cookies").textContent = info.cookie_count + " 条 Cookie（" + info.expired_count + " 条已过期）";
-  el("zone").textContent = info.timezone;
-  el("language").textContent = info.language;
+  el("email").textContent = info.email || "未提供邮箱";
+  el("plan").textContent = info.plan || "未标注";
+  el("web").textContent = info.web_session ? "有未过期的登录记录，待网站确认" : "需要登录";
+  el("cookies").textContent = "将导入 " + info.cookie_count + " 条";
+  const detail = document.createElement("small");
+  detail.textContent = "跳过 " + info.expired_count + " 条过期、" + info.session_count +
+    " 条临时记录，合并 " + info.duplicate_count + " 条重复记录";
+  el("cookies").append(detail);
+  el("code").textContent = info.code_present ? "包内有授权资料，需单独登录" : "包内无授权资料";
+  el("desktop").textContent = info.desktop_session ? "有未过期的网页记录，应用需单独登录" : "需要登录";
   el("display").textContent = info.width + " × " + info.height;
 });
 el("create").onclick = () => run("正在创建独立环境…", async () => {

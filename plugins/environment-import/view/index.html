@@ -16,7 +16,7 @@
       <path fill="currentColor" opacity=".19" d="m48 64 39-19v22L48 86Z"/>
       <path stroke="currentColor" fill="none" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" d="M9 45 48 64l39-19M48 64v20M9 45l15-7m48 0 15 7v22L48 86 9 67ZM48 6v38M34 30l14 14 14-14"/>
     </svg>
-    <h2>从供应商的环境包创建独立环境</h2>
+    <h2>从交付包导入账号</h2>
     <p>选择 AI Butler 导出的 .cagepkg v1 文件，在系统窗口输入密码。<br>文件只在本机解密，确认后才会保存。</p>
     <button id="choose" class="primary" disabled>选择环境包</button>
   </section>
@@ -25,11 +25,14 @@
     <label for="label">账号名称</label>
     <input id="label" maxlength="64" autocomplete="off" spellcheck="false">
     <dl>
-      <div><dt>网页登录数据</dt><dd id="cookies"></dd></div>
-      <div><dt>时区</dt><dd id="zone"></dd></div>
-      <div><dt>浏览器语言</dt><dd id="language"></dd></div>
+      <div><dt>包内账号</dt><dd id="email"></dd></div>
+      <div><dt>包内套餐</dt><dd id="plan"></dd></div>
+      <div><dt>Claude 网页版</dt><dd id="web"></dd></div>
+      <div><dt>浏览器 Cookie</dt><dd id="cookies"></dd></div>
+      <div><dt>Claude Code</dt><dd id="code"></dd></div>
+      <div><dt>Claude Desktop</dt><dd id="desktop"></dd></div>
       <div><dt>显示尺寸</dt><dd id="display"></dd></div>
-      <div><dt>网络</dt><dd>未配置，保持离线</dd></div>
+      <div><dt>网络</dt><dd>待配置，时区和语言随本机线路调整</dd></div>
     </dl>
     <footer><button id="back">取消</button><button id="create" class="primary">创建独立环境</button></footer>
   </section>
@@ -40,7 +43,7 @@
     <button id="another">导入其他环境</button>
   </section>
   <p id="message" role="status" aria-live="polite"></p>
-  <aside>导入浏览器登录数据、时区、语言和显示尺寸。供应商节点不导入。完成环境初始化后自动恢复 Gmail 和 Claude 官网的 Cookie。实际登录状态由网站确认，Code 与 Desktop 仍单独授权。</aside>
+  <aside>仅导入浏览器数据和显示尺寸，不带入供应商线路、插件、密码或密钥。网站可能要求重新登录。Claude Code 和 Desktop 需分别授权。</aside>
 </main>
 </body>
 </html>

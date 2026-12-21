@@ -3,7 +3,7 @@
   "displayName": "Environment Import",
   "description": "Import browser sign-in cookies and settings from a local .cagepkg v1 into a separate profile. Network nodes are excluded.",
   "icon": "icon.svg",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "engines": {
     "cage": ">=0.2.7"
   },

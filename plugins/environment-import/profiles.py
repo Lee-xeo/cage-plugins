@@ -1,10 +1,11 @@
 """Create a new, unopened local profile. Existing user profiles are never edited."""
+import hashlib
 import json
 import os
 import re
 import secrets
-import tempfile
 import shutil
+import tempfile
 from pathlib import Path
 
 from bundle import ImportFailure
@@ -16,12 +17,18 @@ def read_json(path):
 
 
 def write_json(path, content):
-    with path.open("w", encoding="utf-8") as f:
+    with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as f:
         json.dump(content, f, ensure_ascii=False)
         f.flush()
         os.fsync(f.fileno())
-    if os.name != "nt":
-        path.chmod(0o600)
+
+
+def reject_conflict(root, record):
+    for existing in recent(root, private=True):
+        if record.get("email_hash") and existing.get("email_hash") == record["email_hash"]:
+            raise ImportFailure("此邮箱已有独立环境，请从「已导入的环境」打开。")
+        if record["label"].casefold() == existing["label"].casefold():
+            raise ImportFailure("环境名称已使用，请换一个名称。")
 
 
 def create(root, settings, label):
@@ -33,17 +40,19 @@ def create(root, settings, label):
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     identifier = secrets.token_hex(6)
     target = root / identifier
+    record = {"id": identifier, "label": label}
+    if settings.get("email"):
+        record["email_hash"] = hashlib.sha256(settings["email"].casefold().encode()).hexdigest()
+    reject_conflict(root, record)
     # A failed import never publishes a selectable profile. The installed
     # initializer sets private directory permissions, including Windows ACLs.
     with tempfile.TemporaryDirectory(prefix=".new-", dir=root) as temp:
         profile = Path(temp) / "profile"
         native.start(profile, initialize=True)
-        path = profile / "config.json"
-        config = read_json(path)
-        config.update(timezone=settings["timezone"], browser_language=settings["language"])
-        write_json(path, config)
+        if not (profile / "config.json").is_file():
+            raise ImportFailure("应用初始化未生成配置，未创建环境。")
         write_json(profile / "workbench.json", {
-            "auto_timezone": False, "auto_language": False, "host_plugins_off": "commands"
+            "auto_timezone": True, "auto_language": True, "host_plugins_off": "commands"
         })
         w, h = settings["width"], settings["height"]
         write_json(profile / "guest-profile.json", {
@@ -67,21 +76,32 @@ def create(root, settings, label):
             helper = profile / "plugins/browser-restore"
             helper.mkdir(parents=True, mode=0o700)
             write_json(helper / "plugin.json", {
-                "name": "browser-restore", "version": "0.1.0", "kind": "guest",
+                "name": "browser-restore", "version": "0.2.0", "kind": "guest",
                 "description": "Restore the imported browser data.", "permissions": [],
                 "engines": {"cage": ">=0.2.7"},
                 "contributes": {"mcpServers": [{"id": "restore", "command": ["python3", "-I", "-B", "restore.py"]}]}
             })
             shutil.copyfile(Path(__file__).with_name("restore.py"), helper / "restore.py")
             write_json(helper / "browser-data.json", {"account": account, "cookies": cookies})
-        write_json(profile / "import.json", {"id": identifier, "label": label})
-        if target.exists():
-            raise ImportFailure("环境目录已存在，请重试。")
-        profile.rename(target)
+        write_json(profile / "import.json", record)
+        # Only serialize the final conflict check and publication. The OS
+        # releases the lock on close, including when a window is terminated.
+        with (root / ".publish.lock").open("a+b") as lock:
+            if os.name == "nt":
+                import msvcrt
+                lock.seek(0)
+                msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(lock, fcntl.LOCK_EX)
+            reject_conflict(root, record)
+            if target.exists():
+                raise ImportFailure("环境目录已存在，请重试。")
+            profile.rename(target)
     return {"id": identifier, "label": label}
 
 
-def entry(root, identifier):
+def entry(root, identifier, private=False):
     if not isinstance(identifier, str) or not re.fullmatch("[0-9a-f]{12}", identifier):
         return None
     path = root / identifier
@@ -95,15 +115,16 @@ def entry(root, identifier):
         return None
     record = read_json(path / "import.json")
     if isinstance(record, dict) and record.get("id") == identifier and isinstance(record.get("label"), str):
-        return {"id": identifier, "label": record["label"]}
+        return record if private else {"id": identifier, "label": record["label"]}
 
 
-def recent(root):
+def recent(root, private=False):
     result = []
     if root.is_dir() and not root.is_symlink():
-        for path in sorted(root.iterdir(), key=lambda p: p.lstat().st_mtime, reverse=True):
+        candidates = (path for path in root.iterdir() if not path.name.startswith("."))
+        for path in sorted(candidates, key=lambda p: p.lstat().st_mtime, reverse=True):
             try:
-                record = entry(root, path.name)
+                record = entry(root, path.name, private)
                 if record:
                     result.append(record)
             except (OSError, ValueError):

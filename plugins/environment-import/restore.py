@@ -11,26 +11,50 @@ import time
 
 def restore(source, home):
     source.chmod(0o700)
-    (source / 'browser-data.json').chmod(0o600)
-    config = json.loads((source / 'browser-data.json').read_bytes())
+    data = source / 'browser-data.json'
+    receipt = source / '.restored'
+    if receipt.is_symlink():
+        raise ValueError('Invalid receipt path')
+    if receipt.exists():
+        data.unlink(missing_ok=True)
+        return
+    if data.is_symlink():
+        raise ValueError('Invalid browser data path')
+    data.chmod(0o600)
+    config = json.loads(data.read_bytes())
+    restore_profile(config, home)
+    # The sync digest is separate. Restarting this helper needs only a
+    # receipt, never a second copy of the imported browser data.
+    receipt.touch(mode=0o600, exist_ok=False)
+    data.unlink()
+
+
+def restore_profile(config, home):
     account = config['account']
     if not re.fullmatch('[0-9a-f]{24}', account):
         raise ValueError('Invalid account')
-    profile = home / '.local/share/desktop-profiles' / account / 'home/.mozilla/firefox/default'
+    home.mkdir(mode=0o700, exist_ok=True)
+    profile = home
+    for part in ('.local', 'share', 'desktop-profiles', account, 'home', '.mozilla', 'firefox', 'default'):
+        profile = profile / part
+        if profile.is_symlink():
+            raise ValueError('Invalid profile path')
+        profile.mkdir(mode=0o700, exist_ok=True)
     marker = profile / '.imported'
+    target = profile / 'cookies.sqlite'
+    if target.is_symlink() or marker.is_symlink():
+        raise ValueError('Invalid database path')
     if marker.exists():
         return
-    profile.mkdir(parents=True, mode=0o700, exist_ok=True)
-    target = profile / 'cookies.sqlite'
     if target.exists():
-        with sqlite3.connect(f'file:{target}?mode=ro', uri=True) as existing:
+        with sqlite3.connect(target.as_uri() + '?mode=ro', uri=True) as existing:
             try:
                 if existing.execute('SELECT complete FROM browser_data_import').fetchone() == (1,):
                     marker.touch(mode=0o600)
                     return
             except sqlite3.OperationalError:
                 pass
-    if target.exists() or (profile / 'parent.lock').exists() or (profile / 'lock').is_symlink():
+    if target.exists() or any(os.path.lexists(profile / name) for name in ('lock', '.parentlock', 'parent.lock')):
         # Never race a running browser or overwrite its newer cookies.
         raise RuntimeError('Close the account browser and restore into a new profile')
     fd, temporary = tempfile.mkstemp(prefix='.cookies-', dir=profile)
@@ -42,17 +66,17 @@ def restore(source, home):
                 name TEXT, value TEXT, host TEXT, path TEXT, expiry INTEGER,
                 lastAccessed INTEGER, creationTime INTEGER, isSecure INTEGER, isHttpOnly INTEGER,
                 inBrowserElement INTEGER DEFAULT 0, sameSite INTEGER DEFAULT 0,
-                rawSameSite INTEGER DEFAULT 0, schemeMap INTEGER DEFAULT 0,
-                isPartitionedAttributeSet INTEGER DEFAULT 0,
+                schemeMap INTEGER DEFAULT 0,
+                isPartitionedAttributeSet INTEGER DEFAULT 0, updateTime INTEGER,
                 CONSTRAINT moz_uniqueid UNIQUE (name,host,path,originAttributes))''')
-            db.execute('PRAGMA user_version=13')
+            db.execute('PRAGMA user_version=17')
             db.execute('CREATE TABLE browser_data_import (complete INTEGER)')
             db.execute('INSERT INTO browser_data_import VALUES (1)')
             columns = ['name','value','host','path','expiry','lastAccessed','creationTime',
-                       'isSecure','isHttpOnly','sameSite','rawSameSite','originAttributes','isPartitionedAttributeSet','schemeMap']
+                       'isSecure','isHttpOnly','sameSite','updateTime','originAttributes','isPartitionedAttributeSet','schemeMap']
             for c in config['cookies']:
-                if c['expiry'] > time.time():
-                    db.execute('INSERT OR REPLACE INTO moz_cookies (' + ','.join(columns) +
+                if c['expiry'] > time.time_ns() // 1000000:
+                    db.execute('INSERT INTO moz_cookies (' + ','.join(columns) +
                                ') VALUES (' + ','.join('?' for _ in columns) + ')', [c[k] for k in columns])
             db.commit()
         # Link publishes without replacing an existing database.
@@ -71,7 +95,7 @@ def main():
         method = msg.get('method')
         if method == 'initialize':
             result = dict(protocolVersion=msg['params']['protocolVersion'], capabilities={'tools': {}},
-                          serverInfo={'name': 'browser-restore', 'version': '0.1.0'})
+                          serverInfo={'name': 'browser-restore', 'version': '0.2.0'})
         elif method == 'tools/list':
             result = {'tools': []}
         elif method == 'ping':

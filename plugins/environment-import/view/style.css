@@ -38,3 +38,8 @@ ul {list-style:none;padding:0;margin-bottom:22px}
 footer {margin-top:24px;justify-content:flex-end}
 #message {text-align:center;min-height:1.6em;margin:4px 0 14px}
 #message.error {color:var(--danger)}
+#review dd {text-align:right;max-width:100%}
+@media (max-width:480px) {
+  #review dl div {align-items:flex-start;flex-direction:column;gap:3px}
+  #review dd {text-align:left}
+}

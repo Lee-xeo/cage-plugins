@@ -1170,7 +1170,7 @@
     },
     {
       "name": "environment-import",
-      "version": "0.2.0",
+      "version": "0.3.0",
       "description": "Import browser sign-in cookies and settings from a local .cagepkg v1 into a separate profile. Network nodes are excluded.",
       "permissions": [
         "files",
@@ -1280,9 +1280,9 @@
       },
       "runtime": "python3",
       "icon": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/plugins/environment-import/icon.svg",
-      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/environment-import-0.2.0.tar.gz",
-      "sha256": "aacf4462db0b99b98252ad6a93779dfbbffcbd4844cd5bb7c45833666362cbde",
-      "bytes": 14698
+      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/environment-import-0.3.0.tar.gz",
+      "sha256": "b526ebdd6ae780756af6d0a8064f141453fe450c9dff78a50b99986ae7e8ea67",
+      "bytes": 17465
     },
     {
       "name": "excel-workbooks",

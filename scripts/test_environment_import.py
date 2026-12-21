@@ -23,7 +23,7 @@ import server
 PASSWORD = "test-only-密碼"
 
 
-def fixture():
+def fixture(change=None, iterations=200000):
     # Synthetic envelope; never check in a supplier package or real account data.
     data = {
         "bundleVersion": 1, "cage": {"engineType": "claude", "displayName": "Example",
@@ -37,17 +37,19 @@ def fixture():
             "creationUtc": str((int(time.time())+11644473600)*1000000),
             "lastAccessUtc": str((int(time.time())+11644473600)*1000000),
             "isSecure": 1, "isHttpOnly": 1, "sameSite": 1, "topFrameSiteKey": "https://google.com"}],
-        "workspaceFiles": [{"relPath": "../outside", "data": "SECRET"}],
+        "workspaceFiles": [{"relPath": "proxy.json", "base64": "U0VDUkVU"}],
     }
+    if change:
+        change(data)
     plain = gzip.compress(json.dumps(data).encode())
     salt, nonce, aad = bytes(range(16)), bytes(range(16, 32)), b"ai-butler-cage-bundle:v1"
-    key = hashlib.pbkdf2_hmac("sha256", PASSWORD.encode(), salt, 200000, 64)
+    key = hashlib.pbkdf2_hmac("sha256", PASSWORD.encode(), salt, iterations, 64)
     mask = b"".join(hashlib.sha256(key[:32] + nonce + n.to_bytes(4, "big")).digest()
                     for n in range((len(plain)+31)//32))
     encrypted = bytes(a ^ b for a, b in zip(plain, mask))
     mac = hmac.digest(key[32:], aad + salt + nonce + encrypted, "sha256")
     values = {"salt": salt, "nonce": nonce, "aad": aad, "ciphertext": encrypted, "mac": mac}
-    return dict(format="ai-butler-cage-bundle", version=1, iterations=200000,
+    return dict(format="ai-butler-cage-bundle", version=1, iterations=iterations,
                 kdf="pbkdf2-sha256", cipher="sha256-ctr-hmac-sha256-v1", compression="gzip",
                 **{k: base64.b64encode(v).decode() for k, v in values.items()})
 
@@ -65,29 +67,124 @@ class ImportTest(unittest.TestCase):
         with patch.object(native, "dialog", side_effect=[str(self.path), password]):
             return self.app.call("preview_package", {})
 
-    def test_reject_before_writing(self):
-        with self.assertRaisesRegex(bundle.ImportFailure, "密码错误"):
-            self.preview("wrong")
-        f = json.loads(self.path.read_bytes())
-        f["ciphertext"] = base64.b64encode(b"tampered").decode()
-        self.path.write_text(json.dumps(f))
-        with self.assertRaisesRegex(bundle.ImportFailure, "密码错误"):
-            self.preview()
+    def test_mixed_delivery(self):
+        def change(data):
+            cookies = data["portableBrowserCookies"]
+            live = cookies[0]
+            live.update(creationUtc=13457434879836019, lastAccessUtc="13457434879836049",
+                        sameSite=-1, hostKey=".claude.ai", name="sessionKey", topFrameSiteKey="")
+            cookies.extend([dict(live, lastAccessUtc="13457434879836048", valueBase64="b2xk",
+                                 hasCrossSiteAncestor=1),
+                            dict(live, name="temporary", isPersistent=0, expiresUtc=0),
+                            dict(live, name="expired", expiresUtc="11644473600000000")])
+            data["portableDesktopState"] = {"cookies": [
+                dict(live, expiresUtc=0, lastAccessUtc="13457434879836058"),
+                dict(live, name="other", hostKey="notclaude.ai"),
+                dict(live, name="second", topFrameSiteKey="https://example.com", hasCrossSiteAncestor=1)]}
+            data["cage"].update(plan="Max", email="person@example.test")
+        self.path.write_text(json.dumps(fixture(change, 10000)), encoding="utf-8-sig")
+        info = self.preview()
+        self.assertEqual((info["cookie_count"], info["session_count"], info["expired_count"],
+                          info["duplicate_count"]), (2, 1, 2, 1))
+        self.assertTrue(info["web_session"])
+        self.assertFalse(info["desktop_session"])
+        self.assertEqual(info["plan"], "Max")
+        self.assertNotIn("SECRET", json.dumps(info))
+        cookies = self.app.preview[1]["cookies"]
+        self.assertEqual(cookies[0]["value"], "SECRET")
+        self.assertEqual(cookies[0]["creationTime"], 13457434879836019 - 11644473600000000)
+        self.assertEqual(cookies[1]["originAttributes"], "^partitionKey=(https,example.com,f)")
+        self.app.call("cancel_preview", {})
+        self.assertIsNone(self.app.preview)
         self.assertFalse(self.app.root.exists())
 
-    def test_no_secrets_or_mutation(self):
-        def init(path, initialize):
-            self.assertTrue(initialize)
-            path.mkdir()
-            (path / "config.json").write_text("{}")
+    def test_reject_before_writing(self):
+        with self.assertRaisesRegex(bundle.ImportFailure, "密码错误"):
+            self.preview("wrong-password")
+        f = json.loads(self.path.read_bytes())
+        for key in ("ciphertext", "mac", "nonce", "aad"):
+            with self.subTest(key=key):
+                data = bytearray(base64.b64decode(f[key]))
+                data[0] ^= 1
+                self.path.write_text(json.dumps(dict(f, **{key: base64.b64encode(data).decode()})))
+                with self.assertRaisesRegex(bundle.ImportFailure, "密码错误"):
+                    self.preview()
+        self.assertFalse(self.app.root.exists())
 
+    def test_unsafe_paths_rejected_before_creation(self):
+        for paths in (["../etc/passwd"], [r"C:\tmp"], ["x/NUL.txt"], ["vault.enc"],
+                      ["a/B", "A/b"], ["a/b", "a"], ["a", "A/b"], ["folder./a"]):
+            with self.subTest(paths=paths):
+                def change(data):
+                    data["sandboxFiles"] = [{"relPath": name, "base64": ""} for name in paths]
+                self.path.write_text(json.dumps(fixture(change, 10000)))
+                with self.assertRaisesRegex(bundle.ImportFailure, "路径"):
+                    self.preview()
+        self.assertFalse(self.app.root.exists())
+
+    def test_plan_only_no_config_or_grants(self):
+        def change(data):
+            oauth = dict(claudeAiOauth=dict(accessToken="TEST-GRANT", subscriptionType="max",
+                                           rateLimitTier="default_claude_max_20x"))
+            data["cage"]["plan"] = "Pro"
+            data["vmDesktopExtras"] = {"files": {
+                ".claude/.credentials.json": base64.encodebytes(json.dumps(oauth).encode()).decode()}}
+            data["sandboxFiles"] = [{"relPath": "claude-home/settings.json",
+                                     "base64": base64.b64encode(b'{"hooks":"DANGER"}').decode()}]
+            data["portableBrowserCookies"] = []
+        self.path.write_text(json.dumps(fixture(change, 10000)))
+        info = self.preview()
+        self.assertEqual(info["plan"], "Max 20x")
+        self.assertTrue(info["code_present"])
+        self.assertFalse(info["web_session"])
+        self.assertNotIn("TEST-GRANT", json.dumps(self.app.preview))
+        with patch.object(native, "start", side_effect=self.initialize):
+            result = self.app.call("create_profile", info)
+        root = self.app.root / result["id"]
+        self.assertFalse((root / "plugins").exists())
+        for file in root.rglob("*"):
+            if file.is_file():
+                for forbidden in (b"TEST-GRANT", b"DANGER", b"SECRET", b"Europe/Paris", b"fr-FR"):
+                    self.assertNotIn(forbidden, file.read_bytes())
+
+    def test_concurrent_duplicate_preserves_first_environment(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+        gate = Barrier(2, timeout=5)
+
+        def init(path, initialize):
+            self.initialize(path, initialize)
+            gate.wait()
+
+        def create(label):
+            try:
+                return server.profiles.create(self.app.root, dict(width=1600, height=900,
+                    email=label + "@example.test"), label + " copy " + str(label.isupper()))
+            except bundle.ImportFailure as exc:
+                self.assertIn("此邮箱", str(exc))
+                return None
+
+        with patch.object(native, "start", side_effect=init), ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(filter(None, pool.map(create, ["USER", "user"])))
+        self.assertEqual(len(results), 1)
+        self.assertEqual(self.app.call("list_profiles", {})["profiles"], results)
+        self.assertFalse(list(self.app.root.glob(".new-*")))
+        with self.assertRaisesRegex(bundle.ImportFailure, "名称已使用"):
+            server.profiles.create(self.app.root, {}, results[0]["label"].swapcase())
+
+    def initialize(self, path, initialize):
+        self.assertTrue(initialize)
+        path.mkdir()
+        (path / "config.json").write_text("{}")
+
+    def test_no_secrets_or_mutation(self):
         p = self.preview()
-        self.assertEqual((p["timezone"], p["language"], p["width"], p["height"]),
-                         ("Europe/Paris", "fr-FR", 1600, 900))
+        self.assertEqual((p["width"], p["height"]), (1600, 900))
+        self.assertNotIn("Europe/Paris", json.dumps(p))
         self.assertNotIn("cookies", p)
         self.assertEqual(p["cookie_count"], 1)
         args = dict(preview=p["preview"], label="Example")
-        with patch.object(native, "start", side_effect=init):
+        with patch.object(native, "start", side_effect=self.initialize):
             result = self.app.call("create_profile", args)
             with self.assertRaises(bundle.ImportFailure):
                 self.app.call("create_profile", args)
@@ -102,21 +199,29 @@ class ImportTest(unittest.TestCase):
         restore = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(restore)
         home = self.root / "isolated-home"
+        staged = (helper / "browser-data.json").read_bytes()
         restore.restore(helper, home)
+        self.assertFalse((helper / "browser-data.json").exists())
         dbpath = next(home.rglob("cookies.sqlite"))
         with sqlite3.connect(dbpath) as db:
             self.assertEqual(db.execute("select value,originAttributes,isHttpOnly,isSecure from moz_cookies").fetchone(),
                              ("SECRET", "^partitionKey=(https,google.com)", 1, 1))
+            self.assertEqual(db.execute("pragma user_version").fetchone(), (17,))
+            expiry, = db.execute("select expiry from moz_cookies").fetchone()
+            self.assertAlmostEqual(expiry / 1000, time.time() + 86400, delta=10)
             db.execute("delete from moz_cookies")
         # The real MCP entry point consumes the generated payload without model tools.
         message = '{"jsonrpc":"2.0","id":1,"method":"tools/list"}\n'
         proc = subprocess.run([sys.executable, "-I", "-B", str(helper / "restore.py")],
                               input=message, capture_output=True, text=True,
-                              env=dict(os.environ, HOME=str(home)), check=True)
+                              env=dict(os.environ, HOME=str(home), USERPROFILE=str(home)), check=True)
         self.assertEqual(json.loads(proc.stdout)["result"], {"tools": []})
         # Losing the receipt during an interrupted publication also preserves newer data.
         dbpath.with_name('.imported').unlink()
+        (helper / '.restored').unlink()
+        (helper / 'browser-data.json').write_bytes(staged)
         restore.restore(helper, home)
+        self.assertFalse((helper / "browser-data.json").exists())
         # A subsequent plugin startup must not resurrect a signed-out session.
         restore.restore(helper, home)
         with sqlite3.connect(dbpath) as db:
