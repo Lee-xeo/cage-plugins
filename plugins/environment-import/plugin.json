@@ -1,9 +1,9 @@
 {
   "name": "environment-import",
   "displayName": "Environment Import",
-  "description": "Import browser sign-in cookies into an account browser here or a separate environment from a local .cagepkg v1 file. Switching the current route requires confirmation.",
+  "description": "Import browser sign-in cookies here or into a separate environment. Connect an exported residential exit through the local route’s first hop after confirmation.",
   "icon": "icon.svg",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "engines": {
     "cage": ">=0.2.7"
   },

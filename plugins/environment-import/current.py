@@ -64,7 +64,33 @@ def save_receipt(path, record):
         staged.replace(path)
 
 
-def replace_route(profile, node, deadline=None):
+def route_hops(status):
+    result = []
+    for hop in status.get("route_hops") or []:
+        if hop.get("relay"):
+            relay = hop["relay"]
+            result.append({"relay": {k: relay[k] for k in ("strategy", "source_id", "node_ids") if relay.get(k)}})
+        elif hop.get("node_id"):
+            result.append({"node_id": hop["node_id"]})
+    return result
+
+
+def prepare_front(profile, settings):
+    status = agent(profile, "call", "proxy.status")
+    hops = route_hops(status)
+    settings["local_route"] = hops
+    if not hops:
+        return {"available": False, "label": "请先在网络设置中配置本机前置代理"}
+    front = hops[0]
+    if "relay" in front:
+        label = "当前线路的前置代理组"
+    else:
+        label = next((n["name"] for s in status["sources"] for n in s["nodes"]
+                      if n["id"] == front["node_id"]), "当前线路的第一跳")
+    return {"available": True, "label": label}
+
+
+def replace_route(profile, node, deadline=None, local_route=None):
     # The page call has a 60s budget. Importing a source and selecting it
     # are separate controller jobs. Neither may be blindly resubmitted.
     deadline = deadline or time.monotonic() + 24
@@ -79,14 +105,22 @@ def replace_route(profile, node, deadline=None):
     if len(nodes) != 1 or nodes[0].get("blocked_reason") or nodes[0].get("relay_required"):
         return "unselected"
     node_id = nodes[0]["id"]
+    chained = node["type"] in ("socks5", "http")
+    if chained and (not local_route or route_hops(status) != local_route):
+        return "unselected"
     # A network check can fail after the new route has already been saved.
     # Read back the actual selection instead of inferring rollback from exit status.
     try:
-        agent(profile, "call", "proxy.select", body={"node_id": node_id}, deadline=deadline)
+        if chained:
+            agent(profile, "call", "proxy.route", body={"hops": [local_route[0], {"node_id": node_id}]}, deadline=deadline)
+        else:
+            agent(profile, "call", "proxy.select", body={"node_id": node_id}, deadline=deadline)
     except (ImportFailure, subprocess.TimeoutExpired):
         pass
     actual = agent(profile, "call", "proxy.status", deadline=deadline + 4)
     if actual.get("selected") != node_id:
+        return "unverified"
+    if chained and route_hops(actual) != [local_route[0], {"node_id": node_id}]:
         return "unverified"
     return "selected" if actual.get("network_open") else "pending"
 
@@ -98,6 +132,8 @@ def create(profile, settings, label, network):
         raise ImportFailure("请确认保留当前网络还是使用包内线路。")
     if network == "replace" and not node:
         raise ImportFailure("包内没有可应用的完整线路。请保留当前网络。")
+    if network == "replace" and settings.get("needs_front") and not settings.get("local_route"):
+        raise ImportFailure("请先确认本机前置代理，再使用包内出口。")
     with profiles.file_lock(profile / ".browser-import.lock"):
         return import_locked(profile, settings, label, network)
 
@@ -140,6 +176,9 @@ def import_locked(profile, settings, label, network):
         raise ImportFailure("当前环境已暂停联网，未切换线路。请保留当前网络或先恢复环境。")
     if cookies and not (status.get("ready") and status.get("vm_running")):
         raise ImportFailure("请先启动当前环境，环境就绪后即可原地恢复登录数据。")
+    if network == "replace" and settings.get("needs_front"):
+        if route_hops(agent(profile, "call", "proxy.status")) != settings["local_route"]:
+            raise ImportFailure("当前线路已变化，请返回后重新确认本机前置代理。")
     if not existing:
         response = agent(profile, "request", "POST", "/api/claude-account-browsers", body={"label": label})
         entry = response["body"]
@@ -157,7 +196,7 @@ def import_locked(profile, settings, label, network):
             return result
     if network == "replace":
         try:
-            result["network"] = replace_route(profile, settings["node"], deadline)
+            result["network"] = replace_route(profile, settings["node"], deadline, settings.get("local_route"))
         except (ImportFailure, OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError, AttributeError):
             # Account is committed. Never offer a second create on a failed route.
             result["network"] = "unverified"

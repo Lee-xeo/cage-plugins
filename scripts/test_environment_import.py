@@ -33,6 +33,14 @@ def with_line(data):
         "uuid": TEST_UUID, "alterId": 0, "cipher": "auto", "extraFields": {"private": "SECRET"}}}
 
 
+def with_exit(data):
+    data["proxyConfig"] = {"proxyMode": "chain", "middleProxyStripped": False,
+        "middleProxy": {"server": "sender-middle.example", "password": "MIDDLE-SECRET"},
+        "exitProxy": {"protocol": "socks5", "host": "198.51.100.24", "port": 10800,
+                      "username": "EXIT-USER", "password": "EXIT-PASS", "country": "US",
+                      "uri": "socks5://never-use-this-uri.example"}}
+
+
 def fixture(change=None, iterations=200000):
     # Synthetic envelope; never check in a supplier package or real account data.
     data = {
@@ -76,6 +84,66 @@ class ImportTest(unittest.TestCase):
     def preview(self, password=PASSWORD):
         with patch.object(native, "dialog", side_effect=[str(self.path), password]):
             return self.app.call("preview_package", {})
+
+    def test_exit_only_uses_receiver_front_and_drops_sender_middle(self):
+        self.path.write_text(json.dumps(fixture(with_exit)))
+        preview = self.preview()
+        self.assertTrue(preview["needs_front"])
+        self.assertTrue(preview["can_replace"])
+        self.assertNotIn("EXIT-PASS", json.dumps(preview))
+        settings = self.app.preview[1]
+        self.assertEqual(settings["node"], {"name": "SOCKS5 · US", "type": "socks5",
+                         "server": "198.51.100.24", "port": 10800, "username": "EXIT-USER", "password": "EXIT-PASS"})
+        self.assertNotIn("MIDDLE-SECRET", json.dumps(settings))
+        self.assertNotIn("never-use-this-uri", json.dumps(settings))
+        first = {"relay": {"strategy": "fallback", "node_ids": ["local-a", "local-b"]}}
+        prior = {"sources": [{"id": "local", "nodes": [{"id": "local-a", "name": "Local A"}]}],
+                 "route_hops": [first, {"node_id": "old-exit"}]}
+        after_import = dict(prior, sources=prior["sources"] + [{"id": "incoming", "nodes": [{"id": "new-exit"}]}])
+        replies = [prior, {"ready": True, "vm_running": True}, prior,
+                   {"http_status": 200, "body": {"account_id": "a" * 24, "id": "a" * 24, "browser_profile": True}},
+                   {"proxy_import": {"source_id": "incoming", "imported": 1, "skipped": 0}}, after_import,
+                   {}, {"selected": "new-exit", "network_open": False,
+                        "route_hops": [first, {"node_id": "new-exit"}]}]
+        with patch.object(server.current, "agent", side_effect=replies) as api, \
+                patch.object(server.current, "restore_cookies", return_value=1):
+            front = self.app.call("prepare_front", preview)
+            self.assertTrue(front["available"])
+            result = self.app.call("import_here", dict(preview, network="replace"))
+        self.assertEqual(result["network"], "pending")
+        self.assertEqual(api.call_args_list[6].args[1:], ("call", "proxy.route"))
+        self.assertEqual(api.call_args_list[6].kwargs["body"], {"hops": [first, {"node_id": "new-exit"}]})
+        content = api.call_args_list[4].kwargs["body"]["content"]
+        self.assertNotIn("MIDDLE-SECRET", content)
+        self.assertIn("EXIT-PASS", content)
+        self.assertNotIn("EXIT-PASS", json.dumps(result))
+
+    def test_exit_requires_confirmed_front_and_detects_changed_route(self):
+        self.path.write_text(json.dumps(fixture(with_exit)))
+        preview = self.preview()
+        with patch.object(server.current, "agent") as api, self.assertRaisesRegex(bundle.ImportFailure, "前置"):
+            self.app.call("import_here", dict(preview, network="replace"))
+        api.assert_not_called()
+        with patch.object(server.current, "agent", return_value={"sources": [], "route_hops": []}):
+            self.assertFalse(self.app.call("prepare_front", preview)["available"])
+        prior = {"sources": [{"id": "local", "nodes": [{"id": "local-a", "name": "Local A"}]}],
+                 "route_hops": [{"node_id": "local-a"}]}
+        with patch.object(server.current, "agent", return_value=prior):
+            self.assertTrue(self.app.call("prepare_front", preview)["available"])
+        replies = [{"ready": True, "vm_running": True}, dict(prior, route_hops=[{"node_id": "changed"}])]
+        with patch.object(server.current, "agent", side_effect=replies) as api, self.assertRaisesRegex(bundle.ImportFailure, "线路已变化"):
+            self.app.call("import_here", dict(preview, network="replace"))
+        self.assertEqual(api.call_count, 2)
+
+    def test_changed_route_during_source_import_never_falls_back_to_direct(self):
+        settings = bundle.unpack(json.dumps(fixture(with_exit)).encode(), PASSWORD)
+        replies = [{"proxy_import": {"source_id": "incoming", "imported": 1, "skipped": 0}},
+                   {"sources": [{"id": "incoming", "nodes": [{"id": "exit"}]}],
+                    "route_hops": [{"node_id": "changed"}]}]
+        with patch.object(server.current, "agent", side_effect=replies) as api:
+            result = server.current.replace_route(self.root, settings["node"], local_route=[{"node_id": "front"}])
+        self.assertEqual(result, "unselected")
+        self.assertEqual(api.call_count, 2)
 
     def test_in_place_restores_cookies_and_resumes_a_lost_receipt(self):
         guest_home = self.root / "isolated-home"

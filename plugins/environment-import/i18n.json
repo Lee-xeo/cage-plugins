@@ -1,11 +1,11 @@
 {
   "zh-CN": {
     "displayName": "环境导入",
-    "description": "从 .cagepkg v1 恢复浏览器登录数据，可导入当前环境或新建独立环境。切换当前线路前需确认。"
+    "description": "从 .cagepkg v1 恢复浏览器登录数据，可导入当前环境或新建独立环境。包内出口可搭配本机前置代理，切换前需确认。"
   },
   "zh-TW": {
     "displayName": "環境匯入",
-    "description": "從 .cagepkg v1 還原瀏覽器登入資料，可匯入目前環境或建立獨立環境。切換目前線路前需確認。"
+    "description": "從 .cagepkg v1 還原瀏覽器登入資料，可匯入目前環境或建立獨立環境。包內出口可搭配本機前置代理，切換前需確認。"
   },
   "ru": {
     "displayName": "Импорт окружения",

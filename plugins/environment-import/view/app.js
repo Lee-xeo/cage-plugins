@@ -1,7 +1,7 @@
 "use strict";
 const el = id => document.getElementById(id);
 const pending = new Map();
-let next = 0, preview = null;
+let next = 0, preview = null, needsFront = false, hasLine = false;
 function request(method, params) {
   return new Promise((resolve, reject) => {
     const id = ++next;
@@ -102,6 +102,8 @@ el("choose").onclick = () => run("请在系统窗口中选择文件并输入密�
   if (typeof info.can_replace !== "boolean") throw new Error("请重新加载插件后再导入。");
   show("review");
   preview = info.preview;
+  needsFront = Boolean(info.needs_front);
+  hasLine = info.can_replace;
   el("label").value = info.label;
   el("email").textContent = info.email || "未提供邮箱";
   el("plan").textContent = info.plan || "未标注";
@@ -126,10 +128,22 @@ el("create").onclick = () => run("正在准备导入…", async () => {
     saved([await tool("create_profile", {preview, label})], true);
     return;
   }
+  el("replace").hidden = !hasLine;
+  el("replace-title").textContent = "覆盖当前网络并导入";
+  let front = null;
+  if (needsFront) {
+    front = await tool("prepare_front", {preview});
+    el("replace").hidden = !front.available;
+    el("replace-title").textContent = "使用本机前置与包内出口并导入";
+    el("effect").textContent = front.label + " → " + el("line").textContent +
+      "。替换当前出口，影响当前环境的所有账号。原线路仍保留。";
+  }
   show("confirm");
-  el("question").textContent = el("replace").hidden ? "保留当前网络并导入？" : "是否覆盖当前环境的网络设置？";
+  el("question").textContent = el("replace").hidden ? "保留当前网络并导入？"
+    : needsFront ? "使用本机前置连接包内出口？" : "是否覆盖当前环境的网络设置？";
   el("summary").textContent = "将在当前环境新增「" + label + "」。" +
-    (el("replace").hidden ? el("line").textContent + "，只能保留当前网络。" : "同一环境的所有账号共用网络。");
+    (el("replace").hidden ? (front?.label || el("line").textContent) + "，本次保留当前网络。"
+      : "同一环境的所有账号共用网络。");
   el("question").focus();
 });
 el("return").onclick = () => {

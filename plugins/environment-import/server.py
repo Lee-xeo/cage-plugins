@@ -22,6 +22,7 @@ def tool(name, description, *keys):
 TOOLS = [
     tool("preview_package", "选择本地环境包，在系统对话框输入密码并预览可导入的设置。"),
     tool("cancel_preview", "清除上一次预览的环境数据。"),
+    tool("prepare_front", "确认当前线路的第一跳，供包内出口使用。", "preview"),
     tool("import_here", "在当前环境新增账号浏览器，按确认结果保留或切换网络。", "preview", "label", "network"),
     tool("create_profile", "为已预览的设置创建独立本地环境配置。", "preview", "label"),
     tool("list_profiles", "列出此插件导入的环境。"),
@@ -43,12 +44,16 @@ class Importer:
             token = secrets.token_hex(12)
             self.preview = token, settings
             fields = ("label", "email", "plan", "width", "height", "session_count", "expired_count",
-                      "duplicate_count", "web_session", "desktop_session", "code_present", "line")
+                      "duplicate_count", "web_session", "desktop_session", "code_present", "line", "needs_front")
             return dict({k: settings[k] for k in fields}, preview=token,
                         can_replace=bool(settings["node"]), cookie_count=len(settings["cookies"]))
         if name == "cancel_preview":
             self.preview = None
             return {"cancelled": True}
+        if name == "prepare_front":
+            if not self.preview or args.get("preview") != self.preview[0]:
+                raise ImportFailure("预览已失效，请重新选择环境包。")
+            return current.prepare_front(self.root.parent, self.preview[1])
         if name in ("create_profile", "import_here"):
             if not self.preview or args.get("preview") != self.preview[0]:
                 raise ImportFailure("预览已失效，请重新选择环境包。")
@@ -71,7 +76,7 @@ class Importer:
     def respond(self, method, params):
         if method == "initialize":
             return {"protocolVersion": params["protocolVersion"], "capabilities": {"tools": {}},
-                    "serverInfo": {"name": "environment-import", "version": "0.4.1"}}
+                    "serverInfo": {"name": "environment-import", "version": "0.5.0"}}
         if method == "ping":
             return {}
         if method == "tools/list":

@@ -58,7 +58,8 @@ def unpack(raw, password):
             raise ImportFailure("环境数据版本不受支持。")
         check_paths(payload)
         node, line = package_line(payload)
-        return dict(preferences(payload), node=node, line=line, **browser_cookies(payload))
+        return dict(preferences(payload), node=node, line=line,
+                    needs_front=bool(node and node["type"] in ("socks5", "http")), **browser_cookies(payload))
     except (KeyError, ValueError, TypeError, AttributeError, RecursionError, EOFError, OSError, zlib.error):
         raise ImportFailure("环境包内容不完整或格式错误，请重新导出。") from None
 
@@ -112,7 +113,34 @@ def package_line(payload):
     if not config:
         return None, "包内没有网络线路"
     unavailable = None, "包内线路不完整或格式暂不支持"
-    if not isinstance(config, dict) or not isinstance(config.get("mihomoNode"), dict):
+    if not isinstance(config, dict):
+        return unavailable
+    # v1.2 exports only the final residential exit. The sender's middle
+    # proxy and historical bindings never become part of the local route.
+    if "exitProxy" in config or config.get("protocol") in ("socks5", "http", "https"):
+        source = config.get("exitProxy") if "exitProxy" in config else config
+        if config.get("exportExitCredentials") is False or not isinstance(source, dict):
+            return unavailable
+        protocol = source.get("protocol")
+        host, port = source.get("host"), source.get("port")
+        if (protocol not in ("socks5", "http", "https")
+                or not isinstance(host, str) or not re.fullmatch(r"[A-Za-z0-9.-]{1,253}", host)
+                or type(port) is not int or not 1 <= port <= 65535):
+            return unavailable
+        country = source.get("country")
+        title = protocol.upper() + (" · " + country if isinstance(country, str) and re.fullmatch("[A-Z]{2}", country) else "")
+        node = {"name": title, "type": "http" if protocol == "https" else protocol,
+                "server": host, "port": port}
+        if protocol == "https":
+            node["tls"] = True
+        for key in ("username", "password"):
+            value = source.get(key, "")
+            if not isinstance(value, str) or len(value) > 4096 or re.search(r"[\x00-\x1f\x7f]", value):
+                return unavailable
+            if value:
+                node[key] = value
+        return node, title + "（包内出口）"
+    if not isinstance(config.get("mihomoNode"), dict):
         return unavailable
     source = config["mihomoNode"]
     extras = source.get("extraFields") or {}
