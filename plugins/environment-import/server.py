@@ -23,7 +23,7 @@ TOOLS = [
     tool("preview_package", "选择本地环境包，在系统对话框输入密码并预览可导入的设置。"),
     tool("cancel_preview", "清除上一次预览的环境数据。"),
     tool("prepare_network", "准备包内出口，先在工作台配置中转并检查网络。", "preview"),
-    tool("import_here", "网络就绪后，在当前环境新增账号浏览器并恢复浏览器 Cookie。", "preview", "label"),
+    tool("import_here", "网络就绪后，恢复包内浏览器登录态及 Claude Code、Desktop 授权。", "preview", "label"),
     tool("create_profile", "为已预览的设置创建独立本地环境配置。", "preview", "label"),
     tool("list_profiles", "列出此插件导入的环境。"),
     tool("open_profile", "在独立应用窗口中打开已导入的环境。", "id"),
@@ -46,7 +46,8 @@ class Importer:
             fields = ("label", "email", "plan", "width", "height", "session_count", "expired_count",
                       "duplicate_count", "web_session", "desktop_session", "code_present", "line", "needs_front")
             return dict({k: settings[k] for k in fields}, preview=token,
-                        can_replace=bool(settings["node"]), cookie_count=len(settings["cookies"]))
+                        can_replace=bool(settings["node"]), cookie_count=len(settings["cookies"]),
+                        code_auth_present=bool(settings.get("code_auth")), desktop_auth_present=bool(settings.get("desktop_auth")))
         if name == "cancel_preview":
             self.preview = None
             return {"cancelled": True}

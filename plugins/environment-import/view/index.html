@@ -34,8 +34,8 @@
       <div class="local-only"><dt>包内线路</dt><dd id="line"></dd></div>
       <div><dt>Claude 网页版</dt><dd id="web"></dd></div>
       <div><dt>浏览器 Cookie</dt><dd id="cookies"></dd></div>
-      <div class="separate-only"><dt>Claude Code</dt><dd id="code"></dd></div>
-      <div class="separate-only"><dt>Claude Desktop</dt><dd id="desktop"></dd></div>
+      <div><dt>Claude Code</dt><dd id="code"></dd></div>
+      <div><dt>Claude Desktop</dt><dd id="desktop"></dd></div>
       <div class="separate-only"><dt>显示尺寸</dt><dd id="display"></dd></div>
       <div class="separate-only"><dt>网络</dt><dd>待配置，时区和语言随本机线路调整</dd></div>
     </dl>
@@ -50,6 +50,10 @@
   <section id="done" hidden>
     <h2 id="created" tabindex="-1"></h2>
     <p id="result"></p>
+    <dl>
+      <div><dt>Claude Code</dt><dd id="result-code"></dd></div>
+      <div><dt>Claude Desktop</dt><dd id="result-desktop"></dd></div>
+    </dl>
     <p>从当前工作台的「浏览器」打开该账号，确认 Claude 和 Gmail 的登录状态。网站可能要求重新验证。</p>
     <button id="again">继续导入</button>
   </section>
@@ -60,7 +64,7 @@
     <button id="another">导入其他环境</button>
   </section>
   <p id="message" role="status" aria-live="polite"></p>
-  <aside>只在本机处理你有权使用的环境包。不导入账号密码、保险箱或插件。Claude Code 和 Desktop 需分别授权。</aside>
+  <aside>在本机恢复包内提供的浏览器登录态及 Claude Code、Desktop 授权；未提供的项目需另行登录。不安装包内插件。</aside>
 </main>
 </body>
 </html>

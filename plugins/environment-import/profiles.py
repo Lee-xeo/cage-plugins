@@ -90,17 +90,18 @@ def create(root, settings, label):
             "browser_instance_id": account, "desktop_instance_id": account
         }]})
         cookies = settings.get("cookies", [])
-        if cookies:
+        if cookies or settings.get("code_auth") or settings.get("desktop_auth"):
             helper = profile / "plugins/browser-restore"
             helper.mkdir(parents=True, mode=0o700)
             write_json(helper / "plugin.json", {
                 "name": "browser-restore", "version": "0.2.1", "kind": "guest",
-                "description": "Restore the imported browser data.", "permissions": [],
+                "description": "Restore the imported browser and application authorization data.", "permissions": [],
                 "engines": {"cage": ">=0.2.7"},
                 "contributes": {"mcpServers": [{"id": "restore", "command": ["python3", "-I", "-B", "restore.py"]}]}
             })
             shutil.copyfile(Path(__file__).with_name("restore.py"), helper / "restore.py")
-            write_json(helper / "browser-data.json", {"account": account, "cookies": cookies})
+            write_json(helper / "browser-data.json", {"account": account, "cookies": cookies,
+                       "code_auth": settings.get("code_auth"), "desktop_auth": settings.get("desktop_auth")})
         write_json(profile / "import.json", record)
         # Only serialize the final conflict check and publication. The OS
         # releases the lock on close, including when a window is terminated.

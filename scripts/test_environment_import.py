@@ -96,7 +96,7 @@ class ImportTest(unittest.TestCase):
         replies = [{"proxy_import": {"source_id": "incoming", "imported": 1, "skipped": 0}},
                    {"sources": [{"id": "incoming", "nodes": [{"id": "new-exit"}]}]}]
         with patch.object(server.current, "agent", side_effect=replies) as api, \
-                patch.object(server.current, "restore_cookies") as cookies:
+                patch.object(server.current, "restore_data") as cookies:
             network = self.app.call("prepare_network", preview)
             self.assertEqual(network, {"exit_node_id": "new-exit"})
             self.assertEqual(self.app.call("prepare_network", preview), network)
@@ -120,7 +120,7 @@ class ImportTest(unittest.TestCase):
         for network in [{"network_open": False, "selected": "new-exit"},
                         {"network_open": True, "selected": "other-exit"}]:
             with patch.object(server.current, "agent", side_effect=[{"ready": True, "vm_running": True}, network]) as api, \
-                    patch.object(server.current, "restore_cookies") as cookies, \
+                    patch.object(server.current, "restore_data") as cookies, \
                     self.assertRaisesRegex(bundle.ImportFailure, "网络尚未就绪"):
                 self.app.call("import_here", preview)
             self.assertEqual(api.call_count, 2)
@@ -226,7 +226,7 @@ class ImportTest(unittest.TestCase):
         replies = [{"ready": True, "vm_running": True}, {"network_open": True},
                    {"http_status": 200, "body": {"account_id": "a" * 24, "id": "a" * 24, "browser_profile": True}}]
         with patch.object(server.current, "agent", side_effect=replies) as api, \
-                patch.object(server.current, "restore_cookies", return_value=1):
+                patch.object(server.current, "restore_data", return_value={"cookie_count": 1, "code": "missing", "desktop": "missing"}):
             result = self.app.call("import_here", p)
             self.assertEqual(result["network"], "kept")
             self.assertEqual(api.call_count, 3)
@@ -246,7 +246,7 @@ class ImportTest(unittest.TestCase):
                    {"ready": True, "vm_running": True}, {"network_open": True, "selected": "new-exit"},
                    {"http_status": 200, "body": {"account_id": "a" * 24, "id": "a" * 24, "browser_profile": True}}]
         with patch.object(server.current, "agent", side_effect=replies) as api, \
-                patch.object(server.current, "restore_cookies", return_value=1):
+                patch.object(server.current, "restore_data", return_value={"cookie_count": 1, "code": "missing", "desktop": "missing"}):
             self.assertEqual(self.app.call("prepare_network", p), {"exit_node_id": "new-exit"})
             result = self.app.call("import_here", p)
         self.assertEqual((result["network"], result["cookies"]), ("selected", "restored"))
@@ -293,7 +293,7 @@ class ImportTest(unittest.TestCase):
         replies = [{"ready": True, "vm_running": True}, {"network_open": True, "selected": "new-exit"},
                    {"http_status": 200, "body": {"account_id": "b" * 24, "id": "b" * 24, "browser_profile": True}}]
         with patch.object(server.current, "agent", side_effect=replies) as api, \
-                patch.object(server.current, "restore_cookies", return_value=1):
+                patch.object(server.current, "restore_data", return_value={"cookie_count": 1, "code": "missing", "desktop": "missing"}):
             self.assertEqual(self.app.call("import_here", p)["network"], "selected")
         self.assertEqual(sum(c.args[1] == "request" for c in api.call_args_list), 1)
         self.assertIsNone(self.app.preview)
@@ -353,7 +353,7 @@ class ImportTest(unittest.TestCase):
                     self.preview()
         self.assertFalse(self.app.root.exists())
 
-    def test_plan_only_no_config_or_grants(self):
+    def test_code_authorization_is_imported_without_hooks_or_other_grants(self):
         def change(data):
             oauth = dict(claudeAiOauth=dict(accessToken="TEST-GRANT", subscriptionType="max",
                                            rateLimitTier="default_claude_max_20x"))
@@ -368,14 +368,18 @@ class ImportTest(unittest.TestCase):
         self.assertEqual(info["plan"], "Max 20x")
         self.assertTrue(info["code_present"])
         self.assertFalse(info["web_session"])
-        self.assertNotIn("TEST-GRANT", json.dumps(self.app.preview))
+        self.assertNotIn("TEST-GRANT", json.dumps(info))
+        self.assertTrue(info["code_auth_present"])
         with patch.object(native, "start", side_effect=self.initialize):
             result = self.app.call("create_profile", info)
         root = self.app.root / result["id"]
-        self.assertFalse((root / "plugins").exists())
+        helper = root / "plugins/browser-restore"
+        staged = json.loads((helper / "browser-data.json").read_bytes())
+        self.assertEqual(staged["code_auth"]["credentials"]["claudeAiOauth"]["accessToken"], "TEST-GRANT")
+        self.assertNotIn("DANGER", json.dumps(staged))
         for file in root.rglob("*"):
             if file.is_file():
-                for forbidden in (b"TEST-GRANT", b"DANGER", b"SECRET", b"Europe/Paris", b"fr-FR"):
+                for forbidden in (b"DANGER", b"SECRET", b"Europe/Paris", b"fr-FR"):
                     self.assertNotIn(forbidden, file.read_bytes())
 
     def test_concurrent_duplicate_preserves_first_environment(self):

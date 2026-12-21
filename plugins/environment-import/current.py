@@ -1,4 +1,4 @@
-"""Restore cookies into a new account browser in the current environment."""
+"""Restore browser and client login data into the selected environment."""
 import hashlib
 import json
 import os
@@ -37,24 +37,32 @@ def agent(profile, *command, body=None, deadline=None):
     return reply["data"]
 
 
-def restore_cookies(profile, account, cookies, deadline=None):
+def restore_data(profile, account, cookies, deadline=None, code_auth=None, desktop_auth=None, code_account=None):
     if not re.fullmatch("[0-9a-f]{24}", account):
         raise ImportFailure("账号浏览器标识无效，未恢复登录数据。")
     cli, _ = native.binaries()
     program = Path(__file__).with_name("restore.py").read_text(encoding="utf-8")
+    payload = {"account": account, "cookies": cookies}
+    if code_auth:
+        payload.update(code_auth=code_auth, code_account=code_account or account)
+    if desktop_auth:
+        payload["desktop_auth"] = desktop_auth
     proc = subprocess.run(
         [str(cli), "run", "--workdir", "/tmp", "python3", "-I", "-c", program, "--stdin"],
         env=dict(os.environ, CLAUDE_CAGE_CONFIG=str(profile / "config.json")),
-        input=json.dumps({"account": account, "cookies": cookies}).encode(),
+        input=json.dumps(payload).encode(),
         capture_output=True, timeout=min(18, max(1, deadline - time.monotonic())) if deadline else 18,
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     if proc.returncode:
-        raise ImportFailure("账号已创建，浏览器登录数据尚未恢复。请重新选择同一环境包重试。")
+        raise ImportFailure("账号已创建，登录数据尚未全部恢复。请重新选择同一环境包重试。")
     result = json.loads(proc.stdout)
     count = result["cookie_count"]
     if type(count) is not int or not 0 <= count <= len(cookies):
         raise ImportFailure("无法确认浏览器登录数据的恢复结果。")
-    return count
+    for kind in ("code", "desktop"):
+        if result.get(kind) not in ("missing", "restored", "queued", "failed"):
+            raise ImportFailure("无法确认客户端授权的恢复结果。")
+    return result
 
 
 def save_receipt(path, record):
@@ -107,6 +115,8 @@ def import_locked(profile, settings, label):
                                      sort_keys=True).encode()).hexdigest()
     receipt = receipts / (digest + ".json")
     record = profiles.read_json(receipt) if receipt.exists() else None
+    wanted_auth = {kind: hashlib.sha256(json.dumps(settings[kind + "_auth"], sort_keys=True).encode()).hexdigest()
+                   for kind in ("code", "desktop") if settings.get(kind + "_auth")}
 
     # This catalog is read only. Use the same locked creation endpoint as
     # the account panel, never write a registry or an existing browser home.
@@ -117,7 +127,7 @@ def import_locked(profile, settings, label):
     if existing:
         if label != record["label"] or existing.get("browser_instance_id") != record["browser"]:
             raise ImportFailure("该环境包已有导入记录，请使用原账号名称重试或在账号面板核对。")
-        if record.get("complete"):
+        if record.get("complete") and all(record.get("authorizations", {}).get(k) == v for k, v in wanted_auth.items()):
             raise ImportFailure("该环境包已导入，请从当前工作台的「浏览器」打开该账号，无需重复导入。")
     if not accounts and roster.get("unbound_browser"):
         raise ImportFailure("当前浏览器尚未绑定账号。请先在账号面板确认归属，或改用独立环境。")
@@ -132,7 +142,7 @@ def import_locked(profile, settings, label):
         raise ImportFailure("请先解锁当前环境，再导入账号。")
     if status.get("network_paused"):
         raise ImportFailure("当前环境已暂停联网，请先恢复网络，再导入账号数据。")
-    if cookies and not (status.get("ready") and status.get("vm_running")):
+    if (cookies or wanted_auth) and not (status.get("ready") and status.get("vm_running")):
         raise ImportFailure("请先启动当前环境，环境就绪后即可原地恢复登录数据。")
     network = agent(profile, "call", "proxy.status")
     if not network.get("network_open") or (settings.get("network_node") and network.get("selected") != settings["network_node"]):
@@ -144,14 +154,37 @@ def import_locked(profile, settings, label):
             raise ImportFailure("未能确认账号浏览器是否已创建，请先检查账号面板。")
         record = {"account": entry["account_id"], "browser": entry["id"], "label": label}
         save_receipt(receipt, record)
-    result = {"label": label, "network": "selected" if settings.get("network_node") else "kept", "cookies": "empty", "cookie_count": 0}
-    if cookies:
+    prior_browser = bool(record.get("complete"))
+    result = {"label": label, "network": "selected" if settings.get("network_node") else "kept",
+              "cookies": "kept" if prior_browser else "empty", "cookie_count": 0,
+              "code": "pending" if settings.get("code_auth") else "missing",
+              "desktop": "pending" if settings.get("desktop_auth") else "missing"}
+    if cookies or wanted_auth:
         try:
-            result["cookie_count"] = restore_cookies(profile, record["browser"], cookies, deadline)
-            result["cookies"] = "restored"
+            restored = restore_data(profile, record["browser"], [] if prior_browser else cookies, deadline,
+                                    code_auth=settings.get("code_auth"), desktop_auth=settings.get("desktop_auth"),
+                                    code_account=(existing or {}).get("profile_id") or record["account"])
+            result.update({k: restored[k] for k in ("cookie_count", "code", "desktop")})
+            if cookies and not prior_browser:
+                result["cookies"] = "restored"
         except (ImportFailure, OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError):
             result["cookies"] = "pending"
             return result
-    record.update(complete=True)
+    imported_auth = record.setdefault("authorizations", {})
+    for kind, digest in wanted_auth.items():
+        # A queued Desktop import can still fail on first launch. Keep it
+        # retryable until that application's own receipt confirms completion.
+        if result[kind] == "restored":
+            imported_auth[kind] = digest
+    record.update(complete="failed" not in (result["code"], result["desktop"]))
     save_receipt(receipt, record)
+    if result["code"] == "restored":
+        try:
+            # Reuse the account panel's official CLI probe, including drafts
+            # that were already checked before their credentials arrived.
+            agent(profile, "request", "POST", "/api/claude-accounts",
+                  body={"action": "refresh", "id": record["account"]}, deadline=deadline)
+        except (ImportFailure, OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError):
+            # Local restoration and upstream authorization validity are separate.
+            pass
     return result

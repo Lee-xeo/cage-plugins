@@ -59,7 +59,7 @@ def unpack(raw, password):
         check_paths(payload)
         node, line = package_line(payload)
         return dict(preferences(payload), node=node, line=line,
-                    needs_front=bool(node), **browser_cookies(payload))
+                    needs_front=bool(node), **browser_cookies(payload), **authorizations(payload))
     except (KeyError, ValueError, TypeError, AttributeError, RecursionError, EOFError, OSError, zlib.error):
         raise ImportFailure("环境包内容不完整或格式错误，请重新导出。") from None
 
@@ -193,8 +193,8 @@ def preferences(payload):
 
 
 def code_metadata(payload):
-    # Only read the plan from known files. Never extract package paths, settings,
-    # keyrings, commands or the source machine's service grants.
+    # Read Claude OAuth only from known credential files. Other service grants
+    # and executable settings do not belong to this authorization.
     extras = (payload.get("vmDesktopExtras") or {}).get("files") or {}
     candidates = [extras.get(".claude/.credentials.json")]
     for item in payload.get("sandboxFiles") or []:
@@ -207,6 +207,89 @@ def code_metadata(payload):
             if isinstance(oauth, dict) and oauth:
                 return oauth
     return {}
+
+
+def authorizations(payload):
+    oauth = code_metadata(payload)
+    code = None
+    if oauth.get("accessToken") or oauth.get("refreshToken"):
+        for key in ("accessToken", "refreshToken"):
+            value = oauth.get(key)
+            if value is not None and (not isinstance(value, str) or len(value) > 32768 or re.search(r"[\x00-\x1f\x7f]", value)):
+                raise ImportFailure("Claude Code 授权格式无效。")
+        code = {"credentials": {"claudeAiOauth": oauth}, "global": {}}
+
+    files = dict((payload.get("vmDesktopExtras") or {}).get("files") or {})
+    for item in payload.get("sandboxFiles") or []:
+        path = item["relPath"]
+        if path == "claude-home/.claude.json" and code:
+            data = json.loads(base64.b64decode(item["base64"], validate=True))
+            if isinstance(data, dict):
+                code["global"] = {k: data[k] for k in ("oauthAccount", "hasCompletedOnboarding", "lastOnboardingVersion") if k in data}
+        if path.startswith("claude-desktop/"):
+            files.setdefault(".config/Claude/" + path.removeprefix("claude-desktop/"), item["base64"])
+    if code and not code["global"] and files.get(".claude/.claude.json"):
+        data = json.loads(base64.b64decode(files[".claude/.claude.json"], validate=True))
+        if isinstance(data, dict):
+            code["global"] = {k: data[k] for k in ("oauthAccount", "hasCompletedOnboarding", "lastOnboardingVersion") if k in data}
+
+    source = payload.get("portableDesktopState") or {}
+    desktop_files = {}
+    for path, encoded in files.items():
+        if not path.startswith(".config/Claude/"):
+            continue
+        relative = path.removeprefix(".config/Claude/")
+        if (relative in ("Cookies", "Network/Cookies", "Local State", "Preferences", "Secure Preferences", "config.json")
+                or relative.startswith(("Local Storage/", "Session Storage/", "IndexedDB/", "WebStorage/"))):
+            base64.b64decode(encoded, validate=True)
+            desktop_files[relative] = encoded
+    cookies = []
+    for row in source.get("cookies") or []:
+        host, name = row["hostKey"].lower(), row["name"]
+        value = base64.b64decode(row["valueBase64"], validate=True).decode("utf-8")
+        path = row.get("path", "/")
+        if (not re.fullmatch(r"\.?[a-z0-9-]+(?:\.[a-z0-9-]+)*", host) or not name or not path.startswith("/")
+                or any(re.search(r"[\x00-\x1f\x7f]", field) for field in (name, value, path))):
+            raise ImportFailure("Claude Desktop Cookie 格式无效。")
+        cookie = {"name": name, "value": value, "url": ("https://" if row.get("isSecure") else "http://") + host.lstrip('.') + path, "path": path,
+                  "secure": bool(row.get("isSecure")), "httpOnly": bool(row.get("isHttpOnly"))}
+        if host.startswith('.'):
+            cookie['domain'] = host
+        if row.get("isPersistent") and row.get("expiresUtc"):
+            expires = timestamp(row["expiresUtc"]) / 1000000
+            if expires <= time.time():
+                continue
+            cookie["expires"] = expires
+        same_site = {-1: None, 0: "None", 1: "Lax", 2: "Strict"}.get(row.get("sameSite", -1))
+        if same_site:
+            cookie["sameSite"] = same_site
+        top = row.get("topFrameSiteKey")
+        if top:
+            url = urlsplit(top)
+            if url.scheme not in ("https", "http") or not url.hostname or url.username or url.password:
+                raise ImportFailure("Claude Desktop Cookie 分区格式无效。")
+            cookie['partitionKey'] = {'topLevelSite': top, 'hasCrossSiteAncestor': bool(row.get('hasCrossSiteAncestor'))}
+        cookies.append(cookie)
+    secrets = []
+    for item in source.get("safeStorageSecrets") or []:
+        if not isinstance(item, dict):
+            raise ImportFailure("Claude Desktop 授权密钥格式无效。")
+        attributes = item.get("attributes")
+        if attributes is None and isinstance(item.get("service"), str) and isinstance(item.get("account"), str):
+            attributes = {"service": item["service"], "account": item["account"]}
+        if not isinstance(attributes, dict) or not attributes or not all(isinstance(k, str) and isinstance(v, str) for k, v in attributes.items()):
+            raise ImportFailure("Claude Desktop 授权密钥缺少属性。请使用包含可迁移授权的导出格式。")
+        encoded = item.get("secretBase64") or item.get("valueBase64")
+        if not encoded and isinstance(item.get("secret"), str):
+            encoded = base64.b64encode(item["secret"].encode()).decode()
+        if not isinstance(encoded, str):
+            raise ImportFailure("Claude Desktop 授权密钥缺少内容。")
+        base64.b64decode(encoded, validate=True)
+        secrets.append({"label": str(item.get("label") or item.get("service") or "Application login"),
+                        "attributes": attributes, "secretBase64": encoded,
+                        "contentType": item.get("contentType") or "text/plain"})
+    desktop = {"cookies": cookies, "secrets": secrets, "files": desktop_files} if cookies or secrets or desktop_files else None
+    return {"code_auth": code, "desktop_auth": desktop}
 
 
 def read_package(path):
