@@ -1170,8 +1170,8 @@
     },
     {
       "name": "environment-import",
-      "version": "0.4.0",
-      "description": "Add an account browser here or create a separate environment from a local .cagepkg v1 file. Switching the current route requires confirmation.",
+      "version": "0.4.1",
+      "description": "Import browser sign-in cookies into an account browser here or a separate environment from a local .cagepkg v1 file. Switching the current route requires confirmation.",
       "permissions": [
         "files",
         "commands"
@@ -1183,11 +1183,11 @@
       "i18n": {
         "zh-CN": {
           "displayName": "环境导入",
-          "description": "从 .cagepkg v1 在当前环境新增账号浏览器，或新建独立环境。切换当前线路前需确认。"
+          "description": "从 .cagepkg v1 恢复浏览器登录数据，可导入当前环境或新建独立环境。切换当前线路前需确认。"
         },
         "zh-TW": {
           "displayName": "環境匯入",
-          "description": "從 .cagepkg v1 在目前環境新增帳號瀏覽器，或建立獨立環境。切換目前線路前需確認。"
+          "description": "從 .cagepkg v1 還原瀏覽器登入資料，可匯入目前環境或建立獨立環境。切換目前線路前需確認。"
         },
         "ru": {
           "displayName": "Импорт окружения",
@@ -1280,9 +1280,9 @@
       },
       "runtime": "python3",
       "icon": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/plugins/environment-import/icon.svg",
-      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/environment-import-0.4.0.tar.gz",
-      "sha256": "0ac8c149f1b0914b68cb53da170b5bd9496ec64c58b4a627bd4800f5019ca156",
-      "bytes": 21793
+      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/environment-import-0.4.1.tar.gz",
+      "sha256": "d7d916e9b7c845872a75963896f79cea6a7430d5b3f452dd2e0f88e6072df2b7",
+      "bytes": 22996
     },
     {
       "name": "excel-workbooks",

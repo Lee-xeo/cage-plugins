@@ -19,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "plugins/environmen
 import bundle
 import native
 import server
+import restore
 
 PASSWORD = "test-only-密碼"
 
@@ -76,17 +77,92 @@ class ImportTest(unittest.TestCase):
         with patch.object(native, "dialog", side_effect=[str(self.path), password]):
             return self.app.call("preview_package", {})
 
+    def test_in_place_restores_cookies_and_resumes_a_lost_receipt(self):
+        guest_home = self.root / "isolated-home"
+        guest_home.mkdir()
+        catalog = self.root / "claude-accounts.json"
+        created = []
+        cookie_settings = bundle.unpack(self.path.read_bytes(), PASSWORD)
+        # Existing accounts retain their own browser data.
+        old_id = "e" * 24
+        restore.restore_profile({"account": old_id, "cookies": cookie_settings["cookies"]}, guest_home)
+        old_db = next(guest_home.rglob("cookies.sqlite"))
+        old_data = old_db.read_bytes()
+        catalog.write_text(json.dumps({"accounts": [{"id": old_id, "label": "Existing",
+                                                     "browser_instance_id": old_id}]}))
+
+        def controller(profile, *command, body=None, **kwargs):
+            if command == ("call", "status"):
+                return {"ready": True, "vm_running": True}
+            self.assertEqual(command, ("request", "POST", "/api/claude-account-browsers"))
+            new_id = "a" * 24
+            accounts = json.loads(catalog.read_bytes())["accounts"]
+            accounts.append({"id": new_id, "label": body["label"], "browser_instance_id": new_id})
+            catalog.write_text(json.dumps({"accounts": accounts}))
+            created.append(new_id)
+            return {"http_status": 200, "body": {"account_id": new_id, "id": new_id, "browser_profile": True}}
+
+        run = subprocess.run
+        deliveries = []
+
+        def deliver(command, **kwargs):
+            self.assertEqual(command[1:4], ["run", "--workdir", "/tmp"])
+            self.assertEqual(Path(kwargs["env"]["CLAUDE_CAGE_CONFIG"]), self.root / "config.json")
+            self.assertNotIn("SECRET", str(command))
+            payload = json.loads(kwargs["input"])
+            self.assertEqual(payload, {"account": "a" * 24, "cookies": cookie_settings["cookies"]})
+            env = dict(kwargs["env"], HOME=str(guest_home), USERPROFILE=str(guest_home))
+            proc = run([sys.executable, *command[5:]], **dict(kwargs, env=env))
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertNotIn(b"SECRET", proc.stdout)
+            deliveries.append(proc)
+            # Restore finished, but its acknowledgement was interrupted.
+            if len(deliveries) == 1:
+                raise subprocess.TimeoutExpired(command, 18)
+            return proc
+
+        with patch.object(server.current, "agent", side_effect=controller), \
+                patch.object(server.current.subprocess, "run", side_effect=deliver), \
+                patch.object(native, "binaries", return_value=(Path(sys.executable), Path(sys.executable))):
+            preview = self.preview()
+            first = self.app.call("import_here", dict(preview, network="keep"))
+            self.assertEqual(first["cookies"], "pending")
+            # Restarting the importer still resumes the same newly allocated account.
+            self.app = server.Importer(self.app.root)
+            preview = self.preview()
+            result = self.app.call("import_here", dict(preview, network="keep"))
+            self.assertEqual((result["cookies"], result["cookie_count"], result["network"]), ("restored", 1, "kept"))
+            self.assertEqual(created, ["a" * 24])
+            self.assertEqual(len(deliveries), 2)
+            new_db = guest_home / ".local/share/desktop-profiles" / ("a" * 24) / "home/.mozilla/firefox/default/cookies.sqlite"
+            with sqlite3.connect(new_db) as db:
+                self.assertEqual(db.execute("select value, originAttributes from moz_cookies").fetchall(),
+                                 [("SECRET", "^partitionKey=(https,google.com)")])
+                db.execute("delete from moz_cookies")
+            # Reopening the same import must not resurrect a logged-out session.
+            with self.assertRaisesRegex(bundle.ImportFailure, "已导入"):
+                self.app.call("import_here", dict(self.preview(), network="keep"))
+            self.assertEqual(len(deliveries), 2)
+            with sqlite3.connect(new_db) as db:
+                self.assertEqual(db.execute("select count(*) from moz_cookies").fetchone(), (0,))
+        self.assertEqual(old_db.read_bytes(), old_data)
+        self.assertFalse(self.app.root.exists())
+        for file in (self.root / "browser-imports").glob("*.json"):
+            self.assertNotIn(b"SECRET", file.read_bytes())
+
     def test_in_place_requires_a_decision_and_preserves_network(self):
         p = self.preview()
         for decision in [None, "replace", "yes"]:
             with self.assertRaises(bundle.ImportFailure):
                 self.app.call("import_here", dict(p, network=decision))
         self.assertFalse(self.app.root.exists())
-        with patch.object(server.current, "agent", return_value={
-                "http_status": 200, "body": {"account_id": "a" * 24, "browser_profile": True}}) as api:
+        with patch.object(server.current, "agent", side_effect=[
+                {"ready": True, "vm_running": True},
+                {"http_status": 200, "body": {"account_id": "a" * 24, "id": "a" * 24, "browser_profile": True}}]) as api, \
+                patch.object(server.current, "restore_cookies", return_value=1):
             result = self.app.call("import_here", dict(p, network="keep"))
             self.assertEqual(result["network"], "kept")
-            self.assertEqual(api.call_count, 1)
+            self.assertEqual(api.call_count, 2)
             self.assertEqual(api.call_args.args, (self.root, "request", "POST", "/api/claude-account-browsers"))
             self.assertEqual(api.call_args.kwargs["body"], {"label": "Example"})
             self.assertNotIn("SECRET", json.dumps(result))
@@ -99,13 +175,14 @@ class ImportTest(unittest.TestCase):
         p = self.preview()
         self.assertTrue(p["can_replace"])
         self.assertNotIn(TEST_UUID, json.dumps(p))
-        replies = [{"network_paused": False}, {"http_status": 200, "body": {
-            "account_id": "a" * 24, "browser_profile": True}},
+        replies = [{"network_paused": False, "ready": True, "vm_running": True}, {"http_status": 200, "body": {
+            "account_id": "a" * 24, "id": "a" * 24, "browser_profile": True}},
             {"proxy_import": {"source_id": "incoming", "imported": 1, "skipped": 0}},
             {"sources": [{"id": "old", "nodes": [{"id": "else"}]},
                          {"id": "incoming", "nodes": [{"id": "new"}]}]},
             {}, {"selected": "new", "network_open": True}]
-        with patch.object(server.current, "agent", side_effect=replies) as api:
+        with patch.object(server.current, "agent", side_effect=replies) as api, \
+                patch.object(server.current, "restore_cookies", return_value=1):
             result = self.app.call("import_here", dict(p, network="replace"))
         self.assertEqual(result["network"], "selected")
         self.assertNotIn(TEST_UUID, json.dumps(result))
@@ -144,12 +221,13 @@ class ImportTest(unittest.TestCase):
             with self.assertRaisesRegex(bundle.ImportFailure, "暂停"):
                 self.app.call("import_here", args)
             self.assertEqual(api.call_count, 1)
-        replies = [{"network_paused": False}, {"http_status": 200, "body": {
-            "account_id": "b" * 24, "browser_profile": True}},
+        replies = [{"network_paused": False, "ready": True, "vm_running": True}, {"http_status": 200, "body": {
+            "account_id": "b" * 24, "id": "b" * 24, "browser_profile": True}},
             {"proxy_import": {"source_id": "incoming", "imported": 1, "skipped": 0}},
             {"sources": [{"id": "incoming", "nodes": [{"id": "new"}]}]},
             bundle.ImportFailure("failed check"), {"selected": "new", "network_open": False}]
-        with patch.object(server.current, "agent", side_effect=replies):
+        with patch.object(server.current, "agent", side_effect=replies), \
+                patch.object(server.current, "restore_cookies", return_value=1):
             self.assertEqual(self.app.call("import_here", args)["network"], "pending")
             with self.assertRaisesRegex(bundle.ImportFailure, "失效"):
                 self.app.call("import_here", args)

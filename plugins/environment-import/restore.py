@@ -45,13 +45,13 @@ def restore_profile(config, home):
     if target.is_symlink() or marker.is_symlink():
         raise ValueError('Invalid database path')
     if marker.exists():
-        return
+        return cookie_count(target)
     if target.exists():
         with sqlite3.connect(target.as_uri() + '?mode=ro', uri=True) as existing:
             try:
                 if existing.execute('SELECT complete FROM browser_data_import').fetchone() == (1,):
                     marker.touch(mode=0o600)
-                    return
+                    return cookie_count(target)
             except sqlite3.OperationalError:
                 pass
     if target.exists() or any(os.path.lexists(profile / name) for name in ('lock', '.parentlock', 'parent.lock')):
@@ -82,11 +82,21 @@ def restore_profile(config, home):
         # Link publishes without replacing an existing database.
         os.link(temporary, target)
         marker.touch(mode=0o600)
+        return cookie_count(target)
     finally:
         os.unlink(temporary)
 
 
+def cookie_count(target):
+    with sqlite3.connect(target.as_uri() + '?mode=ro', uri=True) as db:
+        return db.execute('SELECT count(*) FROM moz_cookies').fetchone()[0]
+
+
 def main():
+    if sys.argv[1:] == ['--stdin']:
+        count = restore_profile(json.load(sys.stdin), Path.home())
+        print(json.dumps({'cookie_count': count}), flush=True)
+        return
     restore(Path(__file__).resolve().parent, Path.home())
     for line in sys.stdin:
         msg = json.loads(line)
@@ -95,7 +105,7 @@ def main():
         method = msg.get('method')
         if method == 'initialize':
             result = dict(protocolVersion=msg['params']['protocolVersion'], capabilities={'tools': {}},
-                          serverInfo={'name': 'browser-restore', 'version': '0.2.0'})
+                          serverInfo={'name': 'browser-restore', 'version': '0.2.1'})
         elif method == 'tools/list':
             result = {'tools': []}
         elif method == 'ping':

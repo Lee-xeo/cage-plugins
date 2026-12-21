@@ -86,7 +86,7 @@ function updateMode() {
   const local = el("inplace").checked;
   document.querySelector("main").classList.toggle("separate", !local);
   el("create").textContent = local ? "下一步" : "创建独立环境";
-  el("modeHint").textContent = local ? "新增账号浏览器，保留已有账号。登录需官方授权，不迁移 Cookie。"
+  el("modeHint").textContent = local ? "在当前环境新增账号浏览器，导入浏览器 Cookie，保留已有账号。"
     : "新建独立环境，导入浏览器 Cookie 和显示尺寸，网络需另行配置。";
 }
 el("inplace").onchange = updateMode;
@@ -151,8 +151,11 @@ for (const network of ["keep", "replace"]) {
     const record = await tool("import_here", {preview, label: el("label").value.trim(), network});
     show("done");
     el("created").textContent = "已新增「" + record.label + "」";
-    el("result").textContent = outcomes[record.network];
-    el("result").className = ["kept", "selected"].includes(record.network) ? "" : "warning";
+    const cookies = record.cookies === "restored" ? "已恢复 " + record.cookie_count + " 条浏览器 Cookie。"
+      : record.cookies === "pending" ? "浏览器登录数据尚未恢复，网络未改动。请重新选择同一环境包重试，将继续使用该账号。"
+      : "包内没有可恢复的浏览器 Cookie。";
+    el("result").textContent = cookies + (record.cookies === "pending" ? "" : outcomes[record.network]);
+    el("result").className = record.cookies !== "pending" && ["kept", "selected"].includes(record.network) ? "" : "warning";
     el("created").focus();
   });
 }

@@ -1,7 +1,11 @@
-"""Register an account browser through the local controller that owns this plugin."""
+"""Restore cookies into a new account browser in the current environment."""
+import hashlib
 import json
+import os
 from pathlib import Path
+import re
 import subprocess
+import tempfile
 import time
 
 from bundle import ImportFailure
@@ -33,10 +37,37 @@ def agent(profile, *command, body=None, deadline=None):
     return reply["data"]
 
 
-def replace_route(profile, node):
+def restore_cookies(profile, account, cookies, deadline=None):
+    if not re.fullmatch("[0-9a-f]{24}", account):
+        raise ImportFailure("账号浏览器标识无效，未恢复登录数据。")
+    cli, _ = native.binaries()
+    program = Path(__file__).with_name("restore.py").read_text(encoding="utf-8")
+    proc = subprocess.run(
+        [str(cli), "run", "--workdir", "/tmp", "python3", "-I", "-c", program, "--stdin"],
+        env=dict(os.environ, CLAUDE_CAGE_CONFIG=str(profile / "config.json")),
+        input=json.dumps({"account": account, "cookies": cookies}).encode(),
+        capture_output=True, timeout=min(18, max(1, deadline - time.monotonic())) if deadline else 18,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    if proc.returncode:
+        raise ImportFailure("账号已创建，浏览器登录数据尚未恢复。请重新选择同一环境包重试。")
+    result = json.loads(proc.stdout)
+    count = result["cookie_count"]
+    if type(count) is not int or not 0 <= count <= len(cookies):
+        raise ImportFailure("无法确认浏览器登录数据的恢复结果。")
+    return count
+
+
+def save_receipt(path, record):
+    with tempfile.TemporaryDirectory(prefix=".receipt-", dir=path.parent) as tmp:
+        staged = Path(tmp) / "receipt.json"
+        profiles.write_json(staged, record)
+        staged.replace(path)
+
+
+def replace_route(profile, node, deadline=None):
     # The page call has a 60s budget. Importing a source and selecting it
     # are separate controller jobs. Neither may be blindly resubmitted.
-    deadline = time.monotonic() + 36
+    deadline = deadline or time.monotonic() + 24
     job = agent(profile, "call", "proxy.import", body={
         "name": "导入线路", "content": json.dumps({"proxies": [node]})
     }, deadline=deadline)
@@ -67,34 +98,69 @@ def create(profile, settings, label, network):
         raise ImportFailure("请确认保留当前网络还是使用包内线路。")
     if network == "replace" and not node:
         raise ImportFailure("包内没有可应用的完整线路。请保留当前网络。")
+    with profiles.file_lock(profile / ".browser-import.lock"):
+        return import_locked(profile, settings, label, network)
+
+
+def import_locked(profile, settings, label, network):
+    deadline = time.monotonic() + 50
+    cookies = settings.get("cookies", [])
+    # Receipts contain identifiers and a digest only. The Cookie values
+    # travel over stdin and are never staged on the host for this mode.
+    receipts = profile / "browser-imports"
+    receipts.mkdir(mode=0o700, exist_ok=True)
+    digest = hashlib.sha256(json.dumps({"email": settings.get("email"), "cookies": cookies},
+                                     sort_keys=True).encode()).hexdigest()
+    receipt = receipts / (digest + ".json")
+    record = profiles.read_json(receipt) if receipt.exists() else None
 
     # This catalog is read only. Use the same locked creation endpoint as
     # the account panel, never write a registry or an existing browser home.
     catalog = profile / "claude-accounts.json"
     roster = profiles.read_json(catalog) if catalog.exists() else {}
     accounts = roster.get("accounts", [])
+    existing = next((a for a in accounts if record and a["id"] == record["account"]), None)
+    if existing:
+        if label != record["label"] or existing.get("browser_instance_id") != record["browser"]:
+            raise ImportFailure("该环境包已有导入记录，请使用原账号名称重试或在账号面板核对。")
+        if record.get("complete"):
+            raise ImportFailure("该环境包已导入，请从当前工作台的「浏览器」打开该账号，无需重复导入。")
     if not accounts and roster.get("unbound_browser"):
         raise ImportFailure("当前浏览器尚未绑定账号。请先在账号面板确认归属，或改用独立环境。")
     names = {label.casefold()}
     if settings.get("email"):
         names.add(settings["email"].casefold())
-    for account in accounts:
+    for account in accounts if not existing else []:
         if any((account.get(key) or "").casefold() in names for key in ("email", "label", "browser_label")):
             raise ImportFailure("当前环境已有同邮箱或同名账号，请在账号面板核对。")
-    if network == "replace":
-        status = agent(profile, "call", "status")
-        if status.get("network_paused") or status.get("account_locked"):
-            raise ImportFailure("当前环境已暂停联网或已锁定，未切换线路。请保留当前网络或先恢复环境。")
-
-    response = agent(profile, "request", "POST", "/api/claude-account-browsers", body={"label": label})
-    entry = response["body"]
-    if response.get("http_status") != 200 or not entry.get("browser_profile") or not entry.get("account_id"):
-        raise ImportFailure("未能确认账号浏览器是否已创建，请先检查账号面板。")
-    result = {"label": label, "network": "kept"}
+    status = agent(profile, "call", "status")
+    if status.get("account_locked"):
+        raise ImportFailure("请先解锁当前环境，再导入账号。")
+    if network == "replace" and status.get("network_paused"):
+        raise ImportFailure("当前环境已暂停联网，未切换线路。请保留当前网络或先恢复环境。")
+    if cookies and not (status.get("ready") and status.get("vm_running")):
+        raise ImportFailure("请先启动当前环境，环境就绪后即可原地恢复登录数据。")
+    if not existing:
+        response = agent(profile, "request", "POST", "/api/claude-account-browsers", body={"label": label})
+        entry = response["body"]
+        if response.get("http_status") != 200 or not entry.get("browser_profile") or not entry.get("account_id"):
+            raise ImportFailure("未能确认账号浏览器是否已创建，请先检查账号面板。")
+        record = {"account": entry["account_id"], "browser": entry["id"], "label": label}
+        save_receipt(receipt, record)
+    result = {"label": label, "network": "kept", "cookies": "empty", "cookie_count": 0}
+    if cookies:
+        try:
+            result["cookie_count"] = restore_cookies(profile, record["browser"], cookies, deadline)
+            result["cookies"] = "restored"
+        except (ImportFailure, OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError):
+            result["cookies"] = "pending"
+            return result
     if network == "replace":
         try:
-            result["network"] = replace_route(profile, node)
+            result["network"] = replace_route(profile, settings["node"], deadline)
         except (ImportFailure, OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError, AttributeError):
             # Account is committed. Never offer a second create on a failed route.
             result["network"] = "unverified"
+    record.update(complete=True)
+    save_receipt(receipt, record)
     return result

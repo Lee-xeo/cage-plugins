@@ -6,6 +6,7 @@ import re
 import secrets
 import shutil
 import tempfile
+from contextlib import contextmanager
 from pathlib import Path
 
 from bundle import ImportFailure
@@ -21,6 +22,19 @@ def write_json(path, content):
         json.dump(content, f, ensure_ascii=False)
         f.flush()
         os.fsync(f.fileno())
+
+
+@contextmanager
+def file_lock(path):
+    with path.open("a+b") as lock:
+        if os.name == "nt":
+            import msvcrt
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
 
 
 def reject_conflict(root, record):
@@ -80,7 +94,7 @@ def create(root, settings, label):
             helper = profile / "plugins/browser-restore"
             helper.mkdir(parents=True, mode=0o700)
             write_json(helper / "plugin.json", {
-                "name": "browser-restore", "version": "0.2.0", "kind": "guest",
+                "name": "browser-restore", "version": "0.2.1", "kind": "guest",
                 "description": "Restore the imported browser data.", "permissions": [],
                 "engines": {"cage": ">=0.2.7"},
                 "contributes": {"mcpServers": [{"id": "restore", "command": ["python3", "-I", "-B", "restore.py"]}]}
@@ -90,14 +104,7 @@ def create(root, settings, label):
         write_json(profile / "import.json", record)
         # Only serialize the final conflict check and publication. The OS
         # releases the lock on close, including when a window is terminated.
-        with (root / ".publish.lock").open("a+b") as lock:
-            if os.name == "nt":
-                import msvcrt
-                lock.seek(0)
-                msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
-            else:
-                import fcntl
-                fcntl.flock(lock, fcntl.LOCK_EX)
+        with file_lock(root / ".publish.lock"):
             reject_conflict(root, record)
             if target.exists():
                 raise ImportFailure("环境目录已存在，请重试。")
