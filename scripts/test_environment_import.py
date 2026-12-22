@@ -382,6 +382,71 @@ class ImportTest(unittest.TestCase):
                 for forbidden in (b"DANGER", b"SECRET", b"Europe/Paris", b"fr-FR"):
                     self.assertNotIn(forbidden, file.read_bytes())
 
+    def test_incomplete_desktop_authorization_does_not_block_browser_or_code(self):
+        def change(data):
+            data["portableDesktopState"] = {"safeStorageSecrets": [{"secret": "DESKTOP-SECRET"}]}
+            data["vmDesktopExtras"] = {"files": {".claude/.credentials.json": base64.b64encode(
+                b'{"claudeAiOauth":{"accessToken":"CODE-SECRET"}}').decode()}}
+        self.path.write_text(json.dumps(fixture(change, 10000)))
+        preview = self.preview()
+        self.assertEqual(preview["cookie_count"], 1)
+        self.assertTrue(preview["code_auth_present"])
+        self.assertEqual(preview["desktop_auth_status"], "unsupported")
+        self.assertNotIn("SECRET", json.dumps(preview))
+        self.app.call("prepare_network", preview)
+        replies = [{"ready": True, "vm_running": True}, {"network_open": True},
+                   {"http_status": 200, "body": {"account_id": "a" * 24, "id": "a" * 24, "browser_profile": True}}, {}]
+        home = self.root / "isolated-home"
+
+        def restore_in_home(profile, account, cookies, deadline, **auth):
+            return restore.restore_account(dict(account=account, cookies=cookies, **auth), home)
+
+        with patch.object(server.current, "agent", side_effect=replies), \
+                patch.object(server.current, "restore_data", side_effect=restore_in_home) as restore_data:
+            result = self.app.call("import_here", preview)
+        self.assertEqual((result["cookies"], result["code"], result["desktop"]), ("restored", "restored", "unsupported"))
+        self.assertEqual(restore_data.call_args.kwargs["code_auth"]["credentials"]["claudeAiOauth"]["accessToken"], "CODE-SECRET")
+        self.assertIsNone(restore_data.call_args.kwargs["desktop_auth"])
+        with sqlite3.connect(next(home.rglob("cookies.sqlite"))) as db:
+            self.assertEqual(db.execute("select value from moz_cookies").fetchall(), [("SECRET",)])
+        self.assertEqual(json.loads(next(home.rglob(".credentials.json")).read_bytes())["claudeAiOauth"]["accessToken"], "CODE-SECRET")
+
+    def test_malformed_code_does_not_block_browser_or_desktop_in_independent_environment(self):
+        for credentials in ("not-base64", base64.b64encode(b"not-json").decode(),
+                            base64.b64encode(b'{"claudeAiOauth":{"accessToken":123}}').decode()):
+            with self.subTest(credentials=credentials), tempfile.TemporaryDirectory() as target:
+                def change(data):
+                    data["vmDesktopExtras"] = {"files": {
+                        ".claude/.credentials.json": credentials,
+                        ".config/Claude/Local State": base64.b64encode(b'{"test":"DESKTOP-STATE"}').decode()}}
+                self.path.write_text(json.dumps(fixture(change, 10000)))
+                self.app = server.Importer(Path(target) / "imports")
+                preview = self.preview()
+                self.assertEqual(preview["cookie_count"], 1)
+                self.assertEqual(preview["code_auth_status"], "unsupported")
+                self.assertTrue(preview["desktop_auth_present"])
+                with patch.object(native, "start", side_effect=self.initialize):
+                    result = self.app.call("create_profile", preview)
+                data = json.loads((self.app.root / result["id"] / "plugins/browser-restore/browser-data.json").read_bytes())
+                self.assertEqual(len(data["cookies"]), 1)
+                self.assertIsNone(data["code_auth"])
+                self.assertIn("Local State", data["desktop_auth"]["files"])
+
+    def test_malformed_desktop_cookies_do_not_block_browser_import(self):
+        self.path.write_text(json.dumps(fixture(lambda data: data.update(
+            portableDesktopState={"cookies": [{"name": "incomplete"}]}), 10000)))
+        preview = self.preview()
+        self.assertEqual(preview["cookie_count"], 1)
+        self.assertEqual(preview["desktop_auth_status"], "unsupported")
+
+    def test_optional_desktop_errors_do_not_hide_invalid_browser_cookies(self):
+        def change(data):
+            data["portableBrowserCookies"][0]["valueBase64"] = "not-base64"
+            data["portableDesktopState"] = {"cookies": [{"name": "incomplete"}]}
+        self.path.write_text(json.dumps(fixture(change, 10000)))
+        with self.assertRaises(bundle.ImportFailure):
+            self.preview()
+
     def test_concurrent_duplicate_preserves_first_environment(self):
         from concurrent.futures import ThreadPoolExecutor
         from threading import Barrier

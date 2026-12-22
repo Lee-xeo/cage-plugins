@@ -112,8 +112,13 @@ el("choose").onclick = () => run("请在系统窗口中选择文件并输入密�
   detail.textContent = "跳过 " + info.expired_count + " 条过期、" + info.session_count +
     " 条临时记录，合并 " + info.duplicate_count + " 条重复记录";
   el("cookies").append(detail);
-  el("code").textContent = info.code_auth_present ? "包内有授权，将恢复到此账号" : "包内未提供授权";
-  el("desktop").textContent = info.desktop_auth_present ? "包内有授权，首次打开应用时恢复" : "包内未提供授权";
+  for (const kind of ["code", "desktop"]) {
+    const status = info[kind + "_auth_status"];
+    el(kind).textContent = info[kind + "_auth_present"]
+      ? (kind === "code" ? "包内有授权，将恢复到此账号" : "包内有授权，首次打开应用时恢复")
+      : authorizationOutcomes[status || "missing"];
+    el(kind).className = status === "unsupported" ? "warning" : "";
+  }
   el("display").textContent = info.width + " × " + info.height;
 });
 async function configureNetwork() {
@@ -153,6 +158,7 @@ const outcomes = {
 };
 const authorizationOutcomes = {
   missing: "包内未提供授权",
+  unsupported: "授权数据不完整或格式暂不支持，已跳过此项；可继续导入，之后另行登录",
   restored: "授权数据已恢复，登录状态由客户端确认",
   queued: "授权已准备，首次打开应用时恢复",
   failed: "授权未恢复；现有数据已保留，请关闭客户端后用同一包重试",
@@ -171,7 +177,7 @@ el("import").onclick = () => run("正在恢复账号登录态与客户端授权�
     el("created").focus();
     for (const kind of ["code", "desktop"]) {
       el("result-" + kind).textContent = authorizationOutcomes[record[kind] || "missing"];
-      el("result-" + kind).className = ["failed", "pending"].includes(record[kind]) ? "warning" : "";
+      el("result-" + kind).className = ["failed", "pending", "unsupported"].includes(record[kind]) ? "warning" : "";
     }
 });
 el("history").onclick = () => run("正在读取已导入的环境…", async () => {

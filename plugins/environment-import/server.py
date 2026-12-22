@@ -44,7 +44,8 @@ class Importer:
             token = secrets.token_hex(12)
             self.preview = token, settings
             fields = ("label", "email", "plan", "width", "height", "session_count", "expired_count",
-                      "duplicate_count", "web_session", "desktop_session", "code_present", "line", "needs_front")
+                      "duplicate_count", "web_session", "desktop_session", "code_present", "line", "needs_front",
+                      "code_auth_status", "desktop_auth_status")
             return dict({k: settings[k] for k in fields}, preview=token,
                         can_replace=bool(settings["node"]), cookie_count=len(settings["cookies"]),
                         code_auth_present=bool(settings.get("code_auth")), desktop_auth_present=bool(settings.get("desktop_auth")))
@@ -77,7 +78,7 @@ class Importer:
     def respond(self, method, params):
         if method == "initialize":
             return {"protocolVersion": params["protocolVersion"], "capabilities": {"tools": {}},
-                    "serverInfo": {"name": "environment-import", "version": "0.6.0"}}
+                    "serverInfo": {"name": "environment-import", "version": "0.6.1"}}
         if method == "ping":
             return {}
         if method == "tools/list":
