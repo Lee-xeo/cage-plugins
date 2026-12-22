@@ -21,6 +21,9 @@ class ImportFailure(Exception):
     pass
 
 
+OPTIONAL_AUTH_ERRORS = (ImportFailure, KeyError, ValueError, TypeError, AttributeError, OverflowError)
+
+
 def unpack(raw, password):
     try:
         if not isinstance(password, str) or len(password) < 6:
@@ -58,8 +61,9 @@ def unpack(raw, password):
             raise ImportFailure("环境数据版本不受支持。")
         check_paths(payload)
         node, line = package_line(payload)
-        return dict(preferences(payload), node=node, line=line,
-                    needs_front=bool(node), **browser_cookies(payload), **authorizations(payload))
+        auth, oauth = authorizations(payload)
+        return dict(preferences(payload, oauth), node=node, line=line,
+                    needs_front=bool(node), **browser_cookies(payload), **auth)
     except (KeyError, ValueError, TypeError, AttributeError, RecursionError, EOFError, OSError, zlib.error):
         raise ImportFailure("环境包内容不完整或格式错误，请重新导出。") from None
 
@@ -167,7 +171,7 @@ def package_line(payload):
             "network": "tcp", "alterId": 0, "cipher": "auto"}, title
 
 
-def preferences(payload):
+def preferences(payload, oauth):
     account = payload["cage"]
     if account.get("engineType", "claude") != "claude":
         raise ImportFailure("当前仅支持 Claude 环境。")
@@ -183,7 +187,6 @@ def preferences(payload):
     if not (type(width) is int and type(height) is int and 800 <= width <= 3840 and 600 <= height <= 2160):
         width, height = 1920, 1080
     plans = {"max": "Max", "pro": "Pro", "free": "Free", "team": "Team", "enterprise": "Enterprise"}
-    oauth = code_metadata(payload)
     plan = plans.get(str(oauth.get("subscriptionType")).lower()) or plans.get(str(account.get("plan")).lower(), "")
     tier = oauth.get("rateLimitTier")
     if plan == "Max" and tier in ("default_claude_max_5x", "default_claude_max_20x"):
@@ -210,7 +213,28 @@ def code_metadata(payload):
 
 
 def authorizations(payload):
-    oauth = code_metadata(payload)
+    result, oauth = {}, {}
+    for kind in ("code", "desktop"):
+        try:
+            if kind == "code":
+                oauth = code_metadata(payload)
+                auth = code_authorization(payload, oauth)
+            else:
+                auth = desktop_authorization(payload)
+            result[kind + "_auth"] = auth
+            result[kind + "_auth_status"] = "available" if auth else "missing"
+        except OPTIONAL_AUTH_ERRORS:
+            # Optional application data must never reject a usable browser or
+            # the other application's authorization. Do not expose raw errors:
+            # decoder messages may include credentials from the package.
+            result[kind + "_auth"] = None
+            result[kind + "_auth_status"] = "unsupported"
+            if kind == "code":
+                oauth = {}
+    return result, oauth
+
+
+def code_authorization(payload, oauth):
     code = None
     if oauth.get("accessToken") or oauth.get("refreshToken"):
         for key in ("accessToken", "refreshToken"):
@@ -226,13 +250,20 @@ def authorizations(payload):
             data = json.loads(base64.b64decode(item["base64"], validate=True))
             if isinstance(data, dict):
                 code["global"] = {k: data[k] for k in ("oauthAccount", "hasCompletedOnboarding", "lastOnboardingVersion") if k in data}
-        if path.startswith("claude-desktop/"):
-            files.setdefault(".config/Claude/" + path.removeprefix("claude-desktop/"), item["base64"])
     if code and not code["global"] and files.get(".claude/.claude.json"):
         data = json.loads(base64.b64decode(files[".claude/.claude.json"], validate=True))
         if isinstance(data, dict):
             code["global"] = {k: data[k] for k in ("oauthAccount", "hasCompletedOnboarding", "lastOnboardingVersion") if k in data}
 
+    return code
+
+
+def desktop_authorization(payload):
+    files = dict((payload.get("vmDesktopExtras") or {}).get("files") or {})
+    for item in payload.get("sandboxFiles") or []:
+        path = item["relPath"]
+        if path.startswith("claude-desktop/"):
+            files.setdefault(".config/Claude/" + path.removeprefix("claude-desktop/"), item["base64"])
     source = payload.get("portableDesktopState") or {}
     desktop_files = {}
     for path, encoded in files.items():
@@ -288,8 +319,7 @@ def authorizations(payload):
         secrets.append({"label": str(item.get("label") or item.get("service") or "Application login"),
                         "attributes": attributes, "secretBase64": encoded,
                         "contentType": item.get("contentType") or "text/plain"})
-    desktop = {"cookies": cookies, "secrets": secrets, "files": desktop_files} if cookies or secrets or desktop_files else None
-    return {"code_auth": code, "desktop_auth": desktop}
+    return {"cookies": cookies, "secrets": secrets, "files": desktop_files} if cookies or secrets or desktop_files else None
 
 
 def read_package(path):
@@ -331,7 +361,16 @@ def partition(cookie):
 
 def browser_cookies(payload):
     browser = payload.get("portableBrowserCookies", [])
-    desktop = (payload.get("portableDesktopState") or {}).get("cookies", [])
+    try:
+        desktop = (payload.get("portableDesktopState") or {}).get("cookies", [])
+        return collect_browser_cookies(browser, desktop)
+    except OPTIONAL_AUTH_ERRORS:
+        # Desktop cookies are only a supplemental source. Validate the main
+        # browser records again on their own, so their errors remain fatal.
+        return collect_browser_cookies(browser, [])
+
+
+def collect_browser_cookies(browser, desktop):
     if any(not isinstance(rows, list) or len(rows) > 10000 for rows in (browser, desktop)):
         raise ImportFailure("浏览器 Cookie 数据格式无效。")
     now = time.time_ns() // 1000000

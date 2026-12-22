@@ -157,14 +157,17 @@ def import_locked(profile, settings, label):
     prior_browser = bool(record.get("complete"))
     result = {"label": label, "network": "selected" if settings.get("network_node") else "kept",
               "cookies": "kept" if prior_browser else "empty", "cookie_count": 0,
-              "code": "pending" if settings.get("code_auth") else "missing",
-              "desktop": "pending" if settings.get("desktop_auth") else "missing"}
+              "code": "pending" if settings.get("code_auth") else settings.get("code_auth_status", "missing"),
+              "desktop": "pending" if settings.get("desktop_auth") else settings.get("desktop_auth_status", "missing")}
     if cookies or wanted_auth:
         try:
             restored = restore_data(profile, record["browser"], [] if prior_browser else cookies, deadline,
                                     code_auth=settings.get("code_auth"), desktop_auth=settings.get("desktop_auth"),
                                     code_account=(existing or {}).get("profile_id") or record["account"])
-            result.update({k: restored[k] for k in ("cookie_count", "code", "desktop")})
+            result["cookie_count"] = restored["cookie_count"]
+            for kind in ("code", "desktop"):
+                if settings.get(kind + "_auth"):
+                    result[kind] = restored[kind]
             if cookies and not prior_browser:
                 result["cookies"] = "restored"
         except (ImportFailure, OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError):

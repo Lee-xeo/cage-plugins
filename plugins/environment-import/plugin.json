@@ -3,7 +3,7 @@
   "displayName": "Claude Account Import",
   "description": "Configure and verify the network, then restore the packaged browser login and Claude Code and Desktop authorization. Report missing authorization separately.",
   "icon": "icon.png",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "engines": {
     "cage": ">=0.2.8"
   },

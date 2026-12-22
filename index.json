@@ -1278,7 +1278,7 @@
     },
     {
       "name": "environment-import",
-      "version": "0.6.0",
+      "version": "0.6.1",
       "description": "Configure and verify the network, then restore the packaged browser login and Claude Code and Desktop authorization. Report missing authorization separately.",
       "permissions": [
         "files",
@@ -1388,9 +1388,9 @@
       },
       "runtime": "python3",
       "icon": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/plugins/environment-import/icon.png",
-      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/environment-import-0.6.0.tar.gz",
-      "sha256": "3b0bd7400ef19e41ce09a6a1c8ec3c0414c7ba8740f5946c20f3ddbe93b86322",
-      "bytes": 66332
+      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/environment-import-0.6.1.tar.gz",
+      "sha256": "534cfbad9ba140ebe952f8ddb4f219964da914f1096d07bbd467d38ba0abe4a5",
+      "bytes": 66758
     },
     {
       "name": "excel-workbooks",
