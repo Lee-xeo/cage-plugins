@@ -5,12 +5,12 @@ import os
 import re
 import secrets
 import shutil
-import tempfile
 from contextlib import contextmanager
 from pathlib import Path
 
 from bundle import ImportFailure
 import native
+import legacy
 
 
 def read_json(path):
@@ -53,6 +53,45 @@ def validate_label(label):
     return label.strip()
 
 
+@contextmanager
+def unpublished(root, target):
+    # A name is advertised only once import.json has been committed. Allocate
+    # the final path upfront because Lima names depend on its socket budget.
+    if root.is_symlink():
+        raise ImportFailure("导入目录不能是链接。")
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    target.mkdir(mode=0o700)
+    try:
+        native.start(target, initialize=True)
+        if not (target / "config.json").is_file():
+            raise ImportFailure("应用初始化未生成配置，未创建环境。")
+        yield target
+    except BaseException:
+        def clear_readonly(fn, path, _):
+            os.chmod(path, 0o600)
+            fn(path)
+        if not (target / "import.json").exists():
+            shutil.rmtree(target, onerror=clear_readonly)
+        raise
+
+
+def publish(root, profile, record):
+    with file_lock(root / ".publish.lock"):
+        reject_conflict(root, record)
+        pending = profile / ".import-pending"
+        write_json(pending, record)
+        pending.rename(profile / "import.json")
+    return {"id": record["id"], "label": record["label"]}
+
+
+def restore_disk(root, request):
+    identifier = secrets.token_hex(6)
+    with unpublished(root, root / identifier) as profile:
+        write_json(profile / "workbench.json", {"host_plugins_off": "commands"})
+        native.restore(profile, request)
+        return publish(root, profile, {"id": identifier, "label": "整盘恢复 " + identifier[:6]})
+
+
 def create(root, settings, label):
     label = validate_label(label)
     if root.is_symlink():
@@ -69,11 +108,7 @@ def create(root, settings, label):
     reject_conflict(root, record)
     # A failed import never publishes a selectable profile. The installed
     # initializer sets private directory permissions, including Windows ACLs.
-    with tempfile.TemporaryDirectory(prefix=".new-", dir=root) as temp:
-        profile = Path(temp) / "profile"
-        native.start(profile, initialize=True)
-        if not (profile / "config.json").is_file():
-            raise ImportFailure("应用初始化未生成配置，未创建环境。")
+    with unpublished(root, target) as profile:
         write_json(profile / "workbench.json", {
             "auto_timezone": not settings.get("timezone"), "auto_language": True, "host_plugins_off": "commands"
         })
@@ -97,17 +132,25 @@ def create(root, settings, label):
             # Only modify the private, unpublished config created just above.
             with (profile / "config.json").open("w", encoding="utf-8") as f:
                 json.dump(config, f)
-        write_json(profile / "guest-profile.json", guest)
-        if migration:
-            native.migration_info(profile, "--check-migration")
+        if migration and settings.get("legacy"):
+            legacy.clone(root.parent, profile, settings)
+        else:
+            write_json(profile / "guest-profile.json", guest)
+            if migration:
+                native.migration_info(profile, "--check-migration")
         # A draft must not claim a verified email, active plan or authorization.
         if not settings.get("device_only"):
             account = secrets.token_hex(12)
-            write_json(profile / "claude-accounts.json", {"last_number": 1, "accounts": [{
+            roster = {"last_number": 1, "accounts": [{
                 "number": 1, "id": account, "label": label, "source": "managed",
                 "status": "signed_out", "enabled": False, "browser_profile": True,
                 "browser_instance_id": account, "desktop_instance_id": account
-            }]})
+            }]}
+            if settings.get("browser_label"):
+                roster["accounts"][0]["browser_label"] = settings["browser_label"]
+            if settings.get("desktop_label"):
+                roster["desktop_labels"] = {account: settings["desktop_label"]}
+            write_json(profile / "claude-accounts.json", roster)
             cookies = settings.get("cookies", [])
             if cookies or settings.get("code_auth") or settings.get("desktop_auth"):
                 helper = profile / "plugins/browser-restore"
@@ -121,15 +164,7 @@ def create(root, settings, label):
                 shutil.copyfile(Path(__file__).with_name("restore.py"), helper / "restore.py")
                 write_json(helper / "browser-data.json", {"account": account, "cookies": cookies,
                            "code_auth": settings.get("code_auth"), "desktop_auth": settings.get("desktop_auth")})
-        write_json(profile / "import.json", record)
-        # Only serialize the final conflict check and publication. The OS
-        # releases the lock on close, including when a window is terminated.
-        with file_lock(root / ".publish.lock"):
-            reject_conflict(root, record)
-            if target.exists():
-                raise ImportFailure("环境目录已存在，请重试。")
-            profile.rename(target)
-    return {"id": identifier, "label": label}
+        return publish(root, profile, record)
 
 
 def entry(root, identifier, private=False):

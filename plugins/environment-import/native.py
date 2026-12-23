@@ -39,8 +39,9 @@ $pick.Filter = 'Environment package (*.cagepkg)|*.cagepkg'
 if ($pick.ShowDialog() -ne 'OK') { exit 1 }
 [Console]::WriteLine($pick.FileName)
 """)
+    script = script.replace(".cagepkg", suffix)
     if save:
-        script = script.replace("OpenFileDialog", "SaveFileDialog").replace(".cagepkg", suffix)
+        script = script.replace("OpenFileDialog", "SaveFileDialog")
     if secret:
         script = script.replace("Environment package password", prompt)
     exe = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
@@ -55,6 +56,8 @@ def dialog(secret, deadline, *, save=False, suffix=".cagepkg", prompt="输入环
                   if secret else 'POSIX path of (choose file with prompt "选择 .cagepkg 环境包")')
         if save:
             script = 'POSIX path of (choose file name with prompt "保存到新文件" default name "' + suggestion + '")'
+        elif not secret:
+            script = script.replace(".cagepkg", suffix)
         elif secret:
             script = script.replace("{prompt}", prompt)
         cmd = ["/usr/bin/osascript", "-e", "activate", "-e", script]
@@ -63,11 +66,11 @@ def dialog(secret, deadline, *, save=False, suffix=".cagepkg", prompt="输入环
     elif shutil.which("zenity"):
         cmd = ["zenity"] + (["--password", "--title=" + prompt] if secret else
                             ["--file-selection", "--save", "--filename=" + suggestion] if save else
-                            ["--file-selection", "--title=选择环境包", "--file-filter=*.cagepkg"])
+                            ["--file-selection", "--title=选择环境包", "--file-filter=*" + suffix])
     elif shutil.which("kdialog"):
         cmd = ["kdialog"] + (["--password", prompt] if secret else
                              ["--getsavefilename", str(Path.home() / suggestion), "*" + suffix] if save else
-                             ["--getopenfilename", str(Path.home()), "*.cagepkg"])
+                             ["--getopenfilename", str(Path.home()), "*" + suffix])
     else:
         raise ImportFailure("请安装 zenity 或 kdialog 后再导入。")
     result = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True,
@@ -156,6 +159,9 @@ def migration_info(profile, flag):
 
 
 def snapshot(profile):
+    if capabilities(profile).get("legacy"):
+        import legacy
+        return legacy.snapshot(profile)
     return migration_info(profile, "--migration")
 
 
@@ -169,8 +175,8 @@ def save_new(target, raw):
         os.link(staged, target)
 
 
-def export(profile, source):
-    if source not in ("device", "original", "combined", "disk"):
+def export(profile, source, account=None):
+    if source not in ("device", "original", "combined", "disk", "local", "local_device"):
         raise ImportFailure("请选择导出内容。")
     deadline = time.monotonic() + 50
     disk = source == "disk"
@@ -179,7 +185,12 @@ def export(profile, source):
         original = select(for_export=True, deadline=deadline)
         if not original:
             return None
-    if source == "original":
+    if source in ("local", "local_device"):
+        if not account:
+            raise ImportFailure("请先选择本机账号。")
+        payload = export_payload(snapshot(profile)) if source == "local_device" else {"bundleVersion": 1}
+        payload.update(deviceOnly=False, cage=account)
+    elif source == "original":
         payload = dict(original["account"], bundleVersion=1)
     elif not disk:
         payload = export_payload(snapshot(profile), original)
@@ -212,3 +223,44 @@ def export(profile, source):
     with process.stdin:
         process.stdin.write(json.dumps({"path": str(target), "password": password}).encode())
     return process
+
+
+def capabilities(profile):
+    cli, _ = binaries()
+    proc = subprocess.run([str(cli), "info", "--migration-capabilities"], env=environment(profile),
+                          stdin=subprocess.DEVNULL, capture_output=True, timeout=10,
+                          creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    if not proc.returncode:
+        result = json.loads(proc.stdout)
+        if result.get("migration") == 1:
+            return result
+    version = subprocess.run([str(cli), "version"], stdin=subprocess.DEVNULL, capture_output=True,
+                             timeout=8, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    return {"legacy": not version.returncode and version.stdout.strip() == b"0.2.8"}
+
+
+def select_restore():
+    deadline = time.monotonic() + 50
+    filename = dialog(False, deadline, suffix=".tar.gz.age")
+    if not filename:
+        return
+    path = Path(filename)
+    if not path.is_absolute() or not filename.endswith(".tar.gz.age") or not path.is_file():
+        raise ImportFailure("请选择本机完整的 .tar.gz.age 备份。")
+    password = dialog(True, deadline, prompt="输入整盘备份密码")
+    if password:
+        return {"path": filename, "password": password}
+
+
+def restore(profile, request):
+    cli, _ = binaries()
+    result = subprocess.run([str(cli), "info", "--restore-disk"], input=json.dumps(request).encode(),
+                            env=environment(profile), capture_output=True,
+                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    if result.returncode:
+        for reason in ("备份的处理器架构或虚拟化驱动与本机不匹配", "磁盘备份无效、已损坏或密码错误"):
+            if reason.encode() in result.stderr:
+                raise ImportFailure(reason)
+        raise ImportFailure("恢复失败，请检查磁盘空间和备份文件，已有容器未变更。")
+    if json.loads(result.stdout).get("restored") is not True:
+        raise ImportFailure("无法确认虚拟磁盘是否恢复成功。")

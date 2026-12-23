@@ -154,7 +154,10 @@ def import_locked(profile, settings, label):
     # travel over stdin and are never staged on the host for this mode.
     receipts = profile / "browser-imports"
     receipts.mkdir(mode=0o700, exist_ok=True)
-    digest = hashlib.sha256(json.dumps({"email": settings.get("email"), "cookies": cookies},
+    identity = {"email": settings.get("email"), "cookies": cookies}
+    if not identity["email"] and not cookies and not (settings.get("code_auth") or settings.get("desktop_auth")):
+        identity["label"] = settings.get("label")
+    digest = hashlib.sha256(json.dumps(identity,
                                      sort_keys=True).encode()).hexdigest()
     receipt = receipts / (digest + ".json")
     record = profiles.read_json(receipt) if receipt.exists() else None
@@ -197,6 +200,13 @@ def import_locked(profile, settings, label):
             raise ImportFailure("未能确认账号浏览器是否已创建，请先检查账号面板。")
         record = {"account": entry["account_id"], "browser": entry["id"], "label": label}
         save_receipt(receipt, record)
+    if not record.get("complete"):
+        for field in ("browser_label", "desktop_label"):
+            if settings.get(field):
+                response = agent(profile, "request", "POST", "/api/desktop-instances/" + record["browser"] + "/metadata",
+                                 body={"label": settings[field], "browser": field == "browser_label"})
+                if response.get("http_status") != 200:
+                    raise ImportFailure("账号已保留，名称尚未恢复，请用同一包重试。")
     prior_browser = bool(record.get("complete"))
     result = {"label": label, "network": "selected" if settings.get("network_node") else "kept",
               "cookies": "kept" if prior_browser else "empty", "cookie_count": 0,
@@ -275,3 +285,26 @@ def migration_status(profile, settings):
     if job.get("running") is False:
         settings["device_ready"] = True
     return {"running": not settings.get("device_ready")}
+
+
+def portable_accounts(profile):
+    """Read the current account panel, never the original import or routes."""
+    path = profile / "claude-accounts.json"
+    if not path.exists():
+        return {}
+    if path.is_symlink() or not path.is_file():
+        raise ImportFailure("账号列表路径无效。")
+    records = {}
+    roster = profiles.read_json(path)
+    for item in roster["accounts"]:
+        identifier = item["id"]
+        if not re.fullmatch("[0-9a-f]{24}", identifier) or identifier in records:
+            raise ImportFailure("当前账号列表无效。")
+        label = item.get("label") or item.get("browser_label") or item.get("email") or item.get("name")
+        if not label:
+            continue
+        records[identifier] = dict(engineType="claude", displayName=profiles.validate_label(label),
+                                   email=item.get("email", ""), plan=item.get("plan", ""),
+                                   organization=item.get("organization", ""), browserLabel=item.get("browser_label", ""),
+                                   desktopLabel=roster.get("desktop_labels", {}).get(item.get("desktop_instance_id"), ""))
+    return records

@@ -1278,8 +1278,8 @@
     },
     {
       "name": "environment-import",
-      "version": "0.7.0",
-      "description": "Move device settings or account data, export encrypted packages, and back up a stopped environment’s disk.",
+      "version": "0.8.0",
+      "description": "Move device settings or account data, export encrypted packages, and back up or restore an offline disk.",
       "permissions": [
         "files",
         "commands"
@@ -1291,7 +1291,7 @@
       "i18n": {
         "zh-CN": {
           "displayName": "容器迁移",
-          "description": "导入设备配置或账号，按需导出加密轻量包，或在停机后备份整盘。"
+          "description": "迁移设备和账号，导出本机轻量包，或备份整盘并恢复为独立容器。"
         },
         "zh-TW": {
           "displayName": "容器遷移",
@@ -1388,9 +1388,9 @@
       },
       "runtime": "python3",
       "icon": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/plugins/environment-import/icon.png",
-      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/environment-import-0.7.0.tar.gz",
-      "sha256": "3133fa964fef41536d79bb8335dcbae39e79c147f1a2a354fe8e630af59de168",
-      "bytes": 73803
+      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/environment-import-0.8.0.tar.gz",
+      "sha256": "5d5fb0b7cbee0ff16a184689b9002a6debf326782917f2ec37d6d4b3985c5c19",
+      "bytes": 79206
     },
     {
       "name": "excel-workbooks",

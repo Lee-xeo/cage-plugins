@@ -30,6 +30,9 @@ class MigrationTest(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
         self.app = server.Importer(self.root / "imports")
+        caps = patch.object(self.app, "capabilities", return_value={"migration": 1, "disk": True, "restore": True})
+        caps.start()
+        self.addCleanup(caps.stop)
         self.source = self.root / "original.cagepkg"
         self.source.write_text(json.dumps(fixture(device_package, 10000)))
 
@@ -233,3 +236,72 @@ class MigrationTest(unittest.TestCase):
                 patch.object(subprocess, "run", side_effect=run):
             self.assertTrue(server.current.agent(profile, "call", "proxy.status")["network_open"])
         self.assertEqual([call.args[3] for call in registry.OpenKey.call_args_list], [257, 513])
+
+    def test_export_selected_live_account_with_device_does_not_need_original(self):
+        self.source.unlink()
+        selected = {"id": "d"*24, "email": "me@example.org", "label":"工作", "browser_label":"账号浏览器",
+                    "desktop_instance_id": "c"*24, "organization":"Example", "plan":"pro", "proxy_node_id":"PRIVATE"}
+        catalog = self.root / "claude-accounts.json"
+        catalog.write_text(json.dumps({"accounts":[{"id": "a"*24, "label":"Other"},selected],
+                                       "desktop_labels":{"c"*24:"桌面"}}))
+        snapshot = dict(migration=dict(hardware=DEVICE, machineId=MID), width=1600, height=900,
+                        browserWidth=1024, browserHeight=720, webgl="native", canvas="native",
+                        country="MY", timezone="Asia/Kuala_Lumpur")
+        with patch.object(server.current, "agent", return_value={"account_locked":False}), \
+                patch.object(native, "snapshot", return_value=snapshot) as device, \
+                patch.object(native, "select", side_effect=AssertionError("asked for original")):
+            choices = self.app.call("export_choices", {})["accounts"]
+            self.assertNotIn(selected["id"], json.dumps(choices))
+            for source in ("local", "local_device"):
+                path = self.root / (source+".cagepkg")
+                with patch.object(native, "dialog", side_effect=[str(path), PASSWORD, PASSWORD]):
+                    args = dict(source=source, selection=choices[1]["selection"])
+                    self.assertFalse(self.app.call("export_current",args)["cancelled"])
+                data = bundle.unpack(path.read_bytes(),PASSWORD)
+                self.assertEqual(data["email"],"me@example.org")
+                self.assertEqual(data["browser_label"],"账号浏览器")
+                self.assertEqual(data["desktop_label"],"桌面")
+                self.assertEqual(data["organization"],"Example")
+                self.assertIsNone(data["node"])
+                self.assertEqual(data["migration"], snapshot["migration"] if source=="local_device" else None)
+                self.assertNotIn(b"me@example.org",path.read_bytes())
+            self.assertEqual(device.call_count,1)
+            catalog.write_text('{"accounts":[]}')
+            with self.assertRaisesRegex(bundle.ImportFailure,"变化"):
+                self.app.call("export_current",args)
+
+    def test_legacy_plugin_never_modifies_an_existing_guest(self):
+        import legacy
+        with patch.object(self.app,"capabilities",return_value={"legacy":True}):
+            info = self.preview(self.source)
+            self.assertTrue(info["legacy"])
+            self.assertFalse(info["can_overwrite"])
+        template = "provision:\n- mode: dependency\n  script: 'echo ok'\nguestIdentity:\n" + "".join(
+            f"  {k}: {v}\n" for k,v in dict(DEVICE, hostname="DESKTOP-A").items())
+        device = self.app.preview[1]["migration"]
+        rendered = legacy.render(template, device)
+        self.assertEqual(legacy.hardware(rendered)[1],DEVICE)
+        self.assertIn(MID,rendered)
+        self.assertNotIn(MID,template)
+        with self.assertRaises(bundle.ImportFailure):
+            legacy.render(template,dict(device,machineId="0"*30+";x"))
+        with self.assertRaises(bundle.ImportFailure):
+            legacy.render(template,dict(device,hardware=dict(DEVICE,hostname="invalid\nname")))
+
+    def test_restore_publishes_only_after_success(self):
+        def initialize(profile,initialize):
+            (profile/"config.json").write_text("{}")
+        with patch.object(native,"start",side_effect=initialize),patch.object(native,"select_restore",return_value={"password":PASSWORD}):
+            for ok in (False,True):
+                with patch.object(native,"restore",side_effect=None if ok else bundle.ImportFailure("错误")):
+                    status=self.app.call("restore_disk",{})
+                    self.assertTrue(status["running"])
+                    self.app.pending.exception(timeout=5)
+                    if not ok:
+                        with self.assertRaises(bundle.ImportFailure):
+                            self.app.call("profile_status",{})
+                        self.assertEqual(list(self.app.root.iterdir()),[])
+                    else:
+                        result=self.app.call("profile_status",{})
+                        self.assertEqual(self.app.call("list_profiles",{})["profiles"],[result["profile"]])
+                        self.assertNotIn(PASSWORD,json.dumps(result))

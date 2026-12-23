@@ -99,12 +99,55 @@ function updateMode() {
   el("location").textContent = [packageInfo.country, packageInfo.timezone].filter(Boolean).join(" · ");
 }
 el("mode").onchange = updateMode;
-el("export").onclick = () => show("exportView");
+el("repackage").ontoggle = () => {
+  if (!el("repackage").open && ["original", "combined"].includes(selected("source"))) {
+    document.querySelector('[value="device"]').checked = true;
+    el("exportView").onchange();
+  }
+};
+el("export").onclick = () => run("正在读取本机账号…", async () => {
+  const choices = await tool("export_choices");
+  const accounts = choices.accounts;
+  const previous = document.querySelector('input[name="account"]:checked')?.closest("label").textContent;
+  el("accounts").replaceChildren();
+  for (const account of accounts) {
+    const row = document.createElement("label");
+    const radio = document.createElement("input");
+    radio.type = "radio";
+    radio.name = "account";
+    radio.value = account.selection;
+    radio.checked = account === accounts[0];
+    const text = document.createElement("span");
+    text.textContent = account.label;
+    if (account.email && account.email !== account.label) {
+      const email = document.createElement("small");
+      email.textContent = account.email;
+      text.append(email);
+    }
+    row.append(radio, text);
+    el("accounts").append(row);
+    if (row.textContent === previous) radio.checked = true;
+  }
+  el("localChoice").hidden = el("bothChoice").hidden = !accounts.length;
+  el("backupChoice").hidden = !choices.disk;
+  el("restoreChoice").hidden = !choices.restore;
+  el("diskUnavailable").hidden = Boolean(choices.disk || choices.restore);
+  el("diskActions").hidden = !el("diskUnavailable").hidden;
+  const choice = document.querySelector('input[name="source"]:checked');
+  if (!el("exportView").dataset.initialized || choice.closest("label").hidden) {
+    document.querySelector(accounts.length ? '[value="local_device"]' : '[value="device"]').checked = true;
+  }
+  el("exportView").dataset.initialized = "true";
+  show("exportView");
+  el("exportView").onchange();
+});
 el("home").onclick = el("exportBack").onclick = () => show("pick");
 el("exportView").onchange = () => {
-  const disk = selected("source") === "disk";
+  const source = selected("source");
+  const disk = source === "disk";
+  el("accountList").hidden = !["local", "local_device"].includes(source);
   el("diskHint").hidden = !disk;
-  el("save").textContent = disk ? "备份整盘" : "导出轻量包";
+  el("save").textContent = disk ? "备份整盘" : source === "restore" ? "一键恢复" : "导出轻量包";
 };
 function finish(title, detail) {
   show("finished");
@@ -117,17 +160,29 @@ async function waitFor(result, name, args) {
     await new Promise(resolve => setTimeout(resolve, 1500));
     result = await tool(name, args);
   }
+  return result;
 }
 el("save").onclick = () => run("请在系统窗口中选择文件并设置密码…", async () => {
   const source = selected("source");
-  const result = await tool("export_package", {source});
+  if (source === "restore") {
+    const result = await tool("restore_disk");
+    if (result.cancelled) return;
+    el("message").textContent = "正在校验并恢复磁盘，请保持页面打开…";
+    const record = (await waitFor(result, "profile_status")).profile;
+    saved([record], true);
+    el("hint").textContent = "已恢复到独立容器。打开后请先确认网络和账号，原容器未更改。";
+    return;
+  }
+  const result = ["local", "local_device"].includes(source)
+    ? await tool("export_current", {source, selection: selected("account")})
+    : await tool("export_package", {source});
   if (result.cancelled) return;
   if (result.running) {
     el("message").textContent = "正在加密备份整盘，完成前请保持此页面打开…";
     await waitFor(result, "backup_status");
   }
   finish(source === "disk" ? "整盘备份已保存" : "轻量包已导出",
-    source === "disk" ? "请妥善保存 .tar.gz.age 文件和密码。用 age 解密后可提取磁盘。" : "在目标电脑选择已保存的 .cagepkg 文件并输入密码即可导入。");
+    source === "disk" ? "请妥善保存 .tar.gz.age 文件和密码。可在「导出与整盘恢复」中恢复到独立容器。" : "在目标电脑选择已保存的 .cagepkg 文件并输入密码即可导入。");
 });
 el("back").onclick = el("cancel").onclick = () => run("正在清除预览…", async () => {
   await tool("cancel_preview");
@@ -144,13 +199,13 @@ el("choose").onclick = () => run("请在系统窗口中选择文件并输入密�
   el("overwriteChoice").hidden = !info.can_overwrite;
   el("accountChoice").hidden = Boolean(info.device_only);
   el("newHint").textContent = info.has_device ? "使用包内设备和显示配置，当前环境保持不变。" : "使用新设备和包内显示尺寸，当前环境保持不变。";
-  el("limit").textContent = !info.has_device ? "包内没有硬件信息。" : !info.can_overwrite ? "当前环境已有账号或待确认的登录，不能覆盖设备。" : "";
+  el("limit").textContent = !info.has_device ? "包内没有硬件信息。" : info.legacy ? "Cage 0.2.8 可复制已安装的基础系统来创建设备，当前环境保持不变。" : !info.can_overwrite ? "当前环境已有账号或待确认的登录，不能覆盖设备。" : "";
   for (const key of ["email", "plan", "web", "cookies", "code", "desktop"]) el(key).parentElement.hidden = Boolean(info.device_only);
   document.querySelector('input[value="' + (info.has_device ? "separate" : "account") + '"]').checked = true;
   updateMode();
   el("label").value = info.label;
   el("email").textContent = info.email || "未提供邮箱";
-  el("plan").textContent = info.plan || "未标注";
+  el("plan").textContent = [info.plan, info.organization].filter(Boolean).join(" · ") || "未标注";
   el("line").textContent = info.line;
   el("exitChoice").hidden = !info.can_replace;
   el("useExit").checked = info.can_replace;
@@ -201,7 +256,12 @@ el("create").onclick = () => run("正在准备网络配置…", async () => {
   const label = el("label").value.trim();
   if (!label && !el("label").hidden) throw new Error("请填写名称。");
   if (selected("mode") === "separate") {
-    saved([await tool("create_profile", {preview, label})], true);
+    let record = await tool("create_profile", {preview, label});
+    if (record.running) {
+      el("message").textContent = "正在复制本机基础系统，请保持页面打开…";
+      record = (await waitFor(record, "profile_status")).profile;
+    }
+    saved([record], true);
     return;
   }
   await configureNetwork();

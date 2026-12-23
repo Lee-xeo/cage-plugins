@@ -19,21 +19,34 @@
     <h2>迁移容器到这台电脑</h2>
     <p>选择 .cagepkg 文件，在本机解密后选择导入方式。</p>
     <button id="choose" class="primary" disabled>选择环境包</button>
-    <button id="export" disabled>导出或备份</button>
+    <button id="export" disabled>导出与整盘恢复</button>
   </section>
   <section id="exportView" hidden>
     <h2>导出轻量包</h2>
-    <p>使用密码加密，不包含代理和项目文件。设备信息取自运行中的本机容器。账号数据来自你选择的原包，不会读取当前登录凭据。</p>
-    <fieldset>
-      <label><input type="radio" name="source" value="device" checked><span>仅本机设备<small>保留硬件标识、显示设置、地区和时区。换机后重新登录。</small></span></label>
-      <label><input type="radio" name="source" value="original"><span>仅原包账号<small>从原包保留可迁移的浏览器和客户端授权。</small></span></label>
-      <label><input type="radio" name="source" value="combined"><span>本机设备和原包账号<small>需要选择与当前设备匹配的原包。</small></span></label>
+    <p>文件使用密码加密，不包含代理和项目文件。</p>
+    <fieldset id="sources">
+      <label id="bothChoice"><input type="radio" name="source" value="local_device"><span>本机账号和设备<small>同时迁移所选账号资料、硬件标识、显示设置、地区和时区。</small></span></label>
+      <label id="localChoice"><input type="radio" name="source" value="local"><span>仅本机账号</span></label>
+      <label><input type="radio" name="source" value="device" checked><span>仅本机设备<small>请先启动要导出的容器。</small></span></label>
     </fieldset>
+    <div id="accountList" hidden>
+      <h2>选择本机账号</h2>
+      <fieldset id="accounts"></fieldset>
+      <small>保留账号名称、邮箱、组织、套餐、浏览器和 Desktop 名称。导入后需重新登录。</small>
+    </div>
+    <details id="repackage"><summary>重新打包已有文件</summary>
+      <fieldset>
+        <label><input type="radio" name="source" value="original"><span>仅原包账号<small>保留原包内可迁移的浏览器和客户端授权。</small></span></label>
+        <label><input type="radio" name="source" value="combined"><span>本机设备和原包账号<small>需要原包与当前设备匹配。</small></span></label>
+      </fieldset>
+    </details>
     <h2>整盘离线备份</h2>
-    <fieldset>
-      <label><input type="radio" name="source" value="disk"><span>备份已停止的虚拟机<small>请先停止环境。加密的 .tar.gz.age 包含虚拟磁盘和设备配置，可能含登录凭据及应用内的代理设置。宿主机共享目录不在备份内。</small></span></label>
+    <small id="diskUnavailable" hidden>整盘备份与恢复需要支持此功能的新版 Cage。</small>
+    <fieldset id="diskActions">
+      <label id="backupChoice"><input type="radio" name="source" value="disk"><span>备份整盘<small>先停止环境。备份含磁盘、设备及账号目录映射，可能含登录凭据和应用内代理设置，不含主机共享文件夹。</small></span></label>
+      <label id="restoreChoice"><input type="radio" name="source" value="restore"><span>一键恢复到独立容器<small>选择可信的 .tar.gz.age 备份并输入密码。架构和驱动须匹配，不覆盖当前容器。</small></span></label>
     </fieldset>
-    <p id="diskHint" hidden>用 age 解密后可提取磁盘文件。此备份不能通过轻量包入口直接启动。请保管好密码。</p>
+    <p id="diskHint" hidden>请妥善保管密码，备份完成前保持工作台打开。</p>
     <footer><button id="exportBack">返回</button><button id="save" class="primary">导出轻量包</button></footer>
   </section>
   <section id="finished" hidden>

@@ -297,7 +297,11 @@ def preferences(payload, oauth):
     tier = oauth.get("rateLimitTier")
     if plan == "Max" and tier in ("default_claude_max_5x", "default_claude_max_20x"):
         plan += " " + tier.rsplit("_", 1)[1]
+    def title(key, limit=64):
+        value = account.get(key)
+        return value.strip() if isinstance(value, str) and value.isprintable() and len(value) <= limit else ""
     return dict(label=label.strip() or "Claude", email=email, plan=plan, code_present=bool(oauth),
+                browser_label=title("browserLabel"), desktop_label=title("desktopLabel", 100), organization=title("organization"),
                 width=width, height=height, device_only=payload.get("deviceOnly") is True,
                 **device_settings(identity, width, height))
 

@@ -59,3 +59,8 @@ input[type="radio"] {flex:none;width:16px;height:16px;margin:3px 0 0;accent-colo
 #export {margin:5px;padding:9px 20px}
 #compatibility {margin-top:16px}
 #finishTitle:focus {outline:none}
+#accounts {max-height:190px;overflow:auto;margin-bottom:8px}
+fieldset span {min-width:0;overflow-wrap:anywhere}
+#repackage {margin:20px 0;padding:14px 0;border-block:1px solid var(--line)}
+summary {cursor:pointer;color:var(--focus)}
+#diskUnavailable {margin-top:8px}

@@ -1,7 +1,7 @@
 {
   "zh-CN": {
     "displayName": "容器迁移",
-    "description": "导入设备配置或账号，按需导出加密轻量包，或在停机后备份整盘。"
+    "description": "迁移设备和账号，导出本机轻量包，或备份整盘并恢复为独立容器。"
   },
   "zh-TW": {
     "displayName": "容器遷移",

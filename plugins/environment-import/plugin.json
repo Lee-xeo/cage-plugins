@@ -1,9 +1,9 @@
 {
   "name": "environment-import",
   "displayName": "Container Migration",
-  "description": "Move device settings or account data, export encrypted packages, and back up a stopped environment’s disk.",
+  "description": "Move device settings or account data, export encrypted packages, and back up or restore an offline disk.",
   "icon": "icon.png",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "engines": {
     "cage": ">=0.2.8"
   },

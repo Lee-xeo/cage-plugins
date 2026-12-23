@@ -1,4 +1,5 @@
 """App-only MCP server. Only the native picker selects a package."""
+from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
 import secrets
@@ -21,6 +22,10 @@ def tool(name, description, *keys):
 
 
 TOOLS = [
+    tool("export_choices", "读取当前容器的可导出账号和支持的备份类型。"),
+    tool("export_current", "选择一个本机账号，可附带设备配置。", "source", "selection"),
+    tool("restore_disk", "从本机选择加密磁盘备份，恢复为独立容器。"),
+    tool("profile_status", "检查独立容器的创建或恢复进度。"),
     tool("export_package", "使用本机系统窗口加密导出轻量包或备份已停止环境的磁盘。", "source"),
     tool("backup_status", "查看本机磁盘备份进度。"),
     tool("migrate_device", "在无账号的本机环境应用设备信息并重启。", "preview"),
@@ -75,8 +80,48 @@ class Importer:
         self.root = root
         self.backup = None
         self.preview = None
+        self.pending = None
+        self.selections = {}
+        self.pool = ThreadPoolExecutor(max_workers=1)
+
+    def capabilities(self):
+        return native.capabilities(self.root.parent)
 
     def call(self, name, args):
+        if name == "profile_status":
+            if not self.pending:
+                raise ImportFailure("请从独立环境列表核对恢复结果。")
+            if not self.pending.done():
+                return {"running": True}
+            task, self.pending = self.pending, None
+            return {"running": False, "profile": task.result()}
+        if name == "export_choices":
+            if (self.root.parent / "claude-accounts.json").exists() and current.agent(self.root.parent, "call", "status").get("account_locked"):
+                raise ImportFailure("请先解锁当前环境。")
+            self.selections = {secrets.token_hex(12): (identifier, account)
+                               for identifier, account in current.portable_accounts(self.root.parent).items()}
+            return {"accounts": [{"selection": token, "label": account["displayName"], "email": account["email"]}
+                                 for token, (_, account) in self.selections.items()], **self.capabilities()}
+        if name == "export_current":
+            if args["source"] not in ("local", "local_device") or args["selection"] not in self.selections:
+                raise ImportFailure("请重新选择本机账号。")
+            identifier, account = self.selections[args["selection"]]
+            if current.agent(self.root.parent, "call", "status").get("account_locked") or current.portable_accounts(self.root.parent).get(identifier) != account:
+                raise ImportFailure("账号信息已变化，请解锁后重新选择。")
+            return {"cancelled": not native.export(self.root.parent, args["source"], account)}
+        if name in ("restore_disk", "create_profile") and self.pending:
+            if not self.pending.done():
+                raise ImportFailure("容器任务仍在运行，请稍后从独立环境列表查看。")
+            task, self.pending = self.pending, None
+            task.result()
+        if name == "restore_disk":
+            if not self.capabilities().get("restore"):
+                raise ImportFailure("整盘恢复需要支持恢复的新版 Cage。")
+            request = native.select_restore()
+            if not request:
+                return {"cancelled": True}
+            self.pending = self.pool.submit(profiles.restore_disk, self.root, request)
+            return {"running": True}
         if name == "export_package":
             if self.backup is not None and self.backup.poll() is None:
                 raise ImportFailure("磁盘备份仍在进行中。")
@@ -102,14 +147,16 @@ class Importer:
             settings = native.select()
             if not settings:
                 return {"cancelled": True}
+            caps = self.capabilities() if settings["migration"] else {}
+            settings["legacy"] = bool(caps.get("legacy"))
             token = secrets.token_hex(12)
             self.preview = token, settings
-            fields = ("label", "email", "plan", "width", "height", "session_count", "expired_count",
+            fields = ("label", "email", "plan", "organization", "width", "height", "session_count", "expired_count",
                       "duplicate_count", "web_session", "desktop_session", "code_present", "line", "needs_front",
                       "code_auth_status", "desktop_auth_status", "country", "timezone", "device_only")
             return dict({k: settings[k] for k in fields}, preview=token,
                         has_device=bool(settings["migration"]),
-                        can_overwrite=bool(settings["migration"]) and current.empty_environment(self.root.parent),
+                        legacy=settings["legacy"], can_overwrite=bool(caps.get("migration")) and current.empty_environment(self.root.parent),
                         can_replace=bool(settings["node"]), cookie_count=len(settings["cookies"]),
                         code_auth_present=bool(settings.get("code_auth")), desktop_auth_present=bool(settings.get("desktop_auth")))
         if name == "cancel_preview":
@@ -120,10 +167,16 @@ class Importer:
                 raise ImportFailure("预览已失效，请重新选择环境包。")
             settings = self.preview[1]
             if name == "create_profile":
+                if settings["legacy"]:
+                    self.pending = self.pool.submit(profiles.create, self.root, settings, args.get("label"))
+                    self.preview = None
+                    return {"running": True}
                 record = profiles.create(self.root, settings, args.get("label"))
                 self.preview = None
                 return record
             if name == "migrate_device":
+                if settings["legacy"]:
+                    raise ImportFailure("当前版本仅支持新建独立容器。")
                 return current.migrate(self.root.parent, settings)
             if name == "migration_status":
                 status = current.migration_status(self.root.parent, settings)

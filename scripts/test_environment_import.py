@@ -474,7 +474,7 @@ class ImportTest(unittest.TestCase):
 
     def initialize(self, path, initialize):
         self.assertTrue(initialize)
-        path.mkdir()
+        path.mkdir(exist_ok=True)
         (path / "config.json").write_text("{}")
 
     def test_no_secrets_or_mutation(self):
