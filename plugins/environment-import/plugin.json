@@ -3,9 +3,9 @@
   "displayName": "Container Migration",
   "description": "Move device settings or account data, export encrypted packages, and back up or restore an offline disk.",
   "icon": "icon.png",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "engines": {
-    "cage": ">=0.2.8"
+    "cage": ">=0.2.9"
   },
   "kind": "host",
   "platforms": [

@@ -1278,7 +1278,7 @@
     },
     {
       "name": "environment-import",
-      "version": "0.8.0",
+      "version": "0.9.0",
       "description": "Move device settings or account data, export encrypted packages, and back up or restore an offline disk.",
       "permissions": [
         "files",
@@ -1362,7 +1362,7 @@
       ],
       "kind": "host",
       "engines": {
-        "cage": ">=0.2.8"
+        "cage": ">=0.2.9"
       },
       "contributes": {
         "mcpServers": [
@@ -1388,9 +1388,9 @@
       },
       "runtime": "python3",
       "icon": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/plugins/environment-import/icon.png",
-      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/environment-import-0.8.0.tar.gz",
-      "sha256": "5d5fb0b7cbee0ff16a184689b9002a6debf326782917f2ec37d6d4b3985c5c19",
-      "bytes": 79206
+      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/environment-import-0.9.0.tar.gz",
+      "sha256": "e934dafa711b9119f0e19543fe1f43e0c29754a0647f1e7805444305815c0cbe",
+      "bytes": 84998
     },
     {
       "name": "excel-workbooks",
