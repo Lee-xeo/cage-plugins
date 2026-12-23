@@ -175,7 +175,7 @@ def save_new(target, raw):
         os.link(staged, target)
 
 
-def export(profile, source, account=None):
+def export(profile, source, account=None, capture=None):
     if source not in ("device", "original", "combined", "disk", "local", "local_device"):
         raise ImportFailure("请选择导出内容。")
     deadline = time.monotonic() + 50
@@ -189,7 +189,7 @@ def export(profile, source, account=None):
         if not account:
             raise ImportFailure("请先选择本机账号。")
         payload = export_payload(snapshot(profile)) if source == "local_device" else {"bundleVersion": 1}
-        payload.update(deviceOnly=False, cage=account)
+        payload.update(deviceOnly=False, cage={k: v for k, v in account.items() if not k.startswith('_')})
     elif source == "original":
         payload = dict(original["account"], bundleVersion=1)
     elif not disk:
@@ -212,6 +212,8 @@ def export(profile, source, account=None):
     if repeated != password:
         raise ImportFailure("两次输入的密码不一致，未导出。")
     if not disk:
+        if capture:
+            payload.update(capture())
         raw = pack(payload, password)
         unpack(raw, password)
         save_new(target, raw)

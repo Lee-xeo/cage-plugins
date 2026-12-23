@@ -173,9 +173,13 @@ el("save").onclick = () => run("请在系统窗口中选择文件并设置密码
     el("hint").textContent = "已恢复到独立容器。打开后请先确认网络和账号，原容器未更改。";
     return;
   }
-  const result = ["local", "local_device"].includes(source)
+  let result = ["local", "local_device"].includes(source)
     ? await tool("export_current", {source, selection: selected("account")})
     : await tool("export_package", {source});
+  if (["local", "local_device"].includes(source)) {
+    el("message").textContent = "请完成系统窗口中的保存和密码设置。正在导出账号登录数据，请保持页面打开…";
+    result = await waitFor(result, "export_status");
+  }
   if (result.cancelled) return;
   if (result.running) {
     el("message").textContent = "正在加密备份整盘，完成前请保持此页面打开…";
@@ -183,6 +187,10 @@ el("save").onclick = () => run("请在系统窗口中选择文件并设置密码
   }
   finish(source === "disk" ? "整盘备份已保存" : "轻量包已导出",
     source === "disk" ? "请妥善保存 .tar.gz.age 文件和密码。可在「导出与整盘恢复」中恢复到独立容器。" : "在目标电脑选择已保存的 .cagepkg 文件并输入密码即可导入。");
+  if (result.included) {
+    el("finishDetail").textContent += " " + [["browser", "浏览器"], ["code", "Claude Code"], ["desktop", "Desktop"]]
+      .map(([key, label]) => label + "：" + (result.included[key] ? "已包含登录数据" : "本机没有登录数据")).join("；") + "。";
+  }
 });
 el("back").onclick = el("cancel").onclick = () => run("正在清除预览…", async () => {
   await tool("cancel_preview");
@@ -210,12 +218,12 @@ el("choose").onclick = () => run("请在系统窗口中选择文件并输入密�
   el("exitChoice").hidden = !info.can_replace;
   el("useExit").checked = info.can_replace;
   el("useExit").onchange();
-  el("web").textContent = info.web_session ? "有未过期的登录记录，待网站确认" : "需要登录";
-  el("cookies").textContent = "将导入 " + info.cookie_count + " 条";
+  el("web").textContent = info.browser_state_present ? "已包含浏览器登录数据，待网站确认" : info.web_session ? "有未过期的登录记录，待网站确认" : "需要登录";
+  el("cookies").textContent = info.browser_state_present ? "保留原浏览器的 Cookie 和网站存储" : "将导入 " + info.cookie_count + " 条";
   const detail = document.createElement("small");
   detail.textContent = "跳过 " + info.expired_count + " 条过期、" + info.session_count +
     " 条临时记录，合并 " + info.duplicate_count + " 条重复记录";
-  el("cookies").append(detail);
+  if (!info.browser_state_present) el("cookies").append(detail);
   for (const kind of ["code", "desktop"]) {
     const status = info[kind + "_auth_status"];
     el(kind).textContent = info[kind + "_auth_present"]
@@ -301,7 +309,7 @@ el("import").onclick = () => run("正在恢复账号登录态与客户端授权�
     const record = await tool("import_here", {preview, label: el("label").value.trim()});
     show("done");
     el("created").textContent = (overwrite ? "设备已更新，已导入「" : "已导入「") + record.label + "」";
-    const cookies = record.cookies === "restored" ? "已恢复 " + record.cookie_count + " 条浏览器 Cookie。"
+    const cookies = record.cookies === "restored" ? record.browser_state ? "已恢复浏览器 Cookie 和网站存储。" : "已恢复 " + record.cookie_count + " 条浏览器 Cookie。"
       : record.cookies === "kept" ? "已保留此前导入的浏览器登录态。"
       : record.cookies === "pending" ? "账号已保留，登录数据尚未全部恢复。请重新选择同一环境包重试，将继续使用该账号。"
       : "包内没有可恢复的浏览器 Cookie。";

@@ -11,6 +11,7 @@ import stat
 import time
 import zlib
 from urllib.parse import urlsplit
+from restore import validate_browser, login_file
 
 MAX_FILE = 32 << 20
 MAX_CONTENT = 64 << 20
@@ -69,6 +70,10 @@ def crypt_blocks(data, key, nonce):
 def pack(payload, password):
     if len(password) < 10:
         raise ImportFailure("导出密码至少需要 10 个字符。")
+    # Older importers must reject full browser snapshots, rather than silently
+    # importing only the account label and losing the session.
+    if payload.get('browserState'):
+        payload = dict(payload, bundleVersion=2)
     data = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode()
     if len(data) > MAX_CONTENT:
         raise ImportFailure("导出内容超过轻量包大小限制。")
@@ -113,6 +118,8 @@ def account_data(payload, settings):
     # keyring, disk or project. Carry only the original portable account fields.
     account = {"engineType": "claude", "displayName": settings["label"], "email": settings["email"]}
     result = {"cage": account}
+    if settings.get("browser_state"):
+        result["browserState"] = settings["browser_state"]
     if settings["cookies"]:
         result["portableBrowserCookies"] = payload.get("portableBrowserCookies", [])
     files = {}
@@ -127,7 +134,7 @@ def account_data(payload, settings):
         files.update({".config/Claude/" + k: v for k, v in desktop["files"].items()})
     if files:
         result["vmDesktopExtras"] = {"files": files}
-    if not (settings["cookies"] or settings["code_auth"] or desktop):
+    if not (settings["cookies"] or settings.get("browser_state") or settings["code_auth"] or desktop):
         raise ImportFailure("原包没有可迁移的账号数据。")
     return result
 
@@ -160,13 +167,13 @@ def unpack(raw, password, *, for_export=False):
         if len(content) > MAX_CONTENT:
             raise ImportFailure("解压后的数据超过 64 MiB，请使用轻量环境包。")
         payload = json.loads(content)
-        if not isinstance(payload, dict) or type(payload.get("bundleVersion")) is not int or payload["bundleVersion"] != 1:
+        if not isinstance(payload, dict) or type(payload.get("bundleVersion")) is not int or payload["bundleVersion"] not in (1, 2):
             raise ImportFailure("环境数据版本不受支持。")
         check_paths(payload)
         node, line = package_line(payload)
         auth, oauth = authorizations(payload)
         settings = dict(preferences(payload, oauth), node=node, line=line,
-                    needs_front=bool(node), **browser_cookies(payload), **auth)
+                    needs_front=bool(node), browser_state=browser_state(payload), **browser_cookies(payload), **auth)
         if for_export:
             return {"settings": settings, "account": account_data(payload, settings)}
         return settings
@@ -381,8 +388,9 @@ def desktop_authorization(payload):
         if not path.startswith(".config/Claude/"):
             continue
         relative = path.removeprefix(".config/Claude/")
-        if (relative in ("Cookies", "Network/Cookies", "Local State", "Preferences", "Secure Preferences", "config.json")
-                or relative.startswith(("Local Storage/", "Session Storage/", "IndexedDB/", "WebStorage/"))):
+        if login_file(relative, 'desktop') or relative in ('Local State', 'Preferences', 'Secure Preferences'):
+            if any(p in ('', '.', '..') or '\\' in p for p in relative.split('/')):
+                raise ImportFailure("Claude Desktop 授权路径无效。")
             base64.b64decode(encoded, validate=True)
             desktop_files[relative] = encoded
     cookies = []
@@ -431,6 +439,16 @@ def desktop_authorization(payload):
                         "attributes": attributes, "secretBase64": encoded,
                         "contentType": item.get("contentType") or "text/plain"})
     return {"cookies": cookies, "secrets": secrets, "files": desktop_files} if cookies or secrets or desktop_files else None
+
+
+def browser_state(payload):
+    state = payload.get('browserState')
+    if state is None:
+        return None
+    validate_browser(state)
+    # Reuse the same Secret Service record validation as Desktop.
+    secrets = desktop_authorization({'portableDesktopState': {'safeStorageSecrets': state.get('secrets', [])}})
+    return dict(engine=state['engine'], files=state['files'], secrets=secrets['secrets'] if secrets else [])
 
 
 def read_package(path):

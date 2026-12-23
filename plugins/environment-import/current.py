@@ -39,7 +39,7 @@ def run_agent(profile, command, body, deadline, allow_pending):
     remaining = 10 if deadline is None else deadline - time.monotonic()
     if remaining < 1:
         raise ImportFailure("操作超时，请检查当前网络设置。")
-    if command[0] == "call" and body is not None:
+    if command[0] == "call" and body is not None or command[0] == 'job' and deadline is not None:
         args.extend(["--wait", f"{max(1, int(remaining) - 2)}s"])
     # Never pass node credentials in arguments or forward raw CLI output.
     proc = subprocess.run(args, input=json.dumps(body).encode() if body is not None else b"",
@@ -75,25 +75,29 @@ def run_agent(profile, command, body, deadline, allow_pending):
     return reply["data"]
 
 
-def restore_data(profile, account, cookies, deadline=None, code_auth=None, desktop_auth=None, code_account=None):
-    if not re.fullmatch("[0-9a-f]{24}", account):
-        raise ImportFailure("账号浏览器标识无效，未恢复登录数据。")
+def guest_login_data(profile, payload, timeout=30):
     cli, _ = native.binaries()
     program = Path(__file__).with_name("restore.py").read_text(encoding="utf-8")
+    proc = subprocess.run(
+        [str(cli), "run", "--workdir", "/tmp", "python3", "-I", "-c", program, "--stdin"],
+        env=native.environment(profile), input=json.dumps(payload).encode(), capture_output=True,
+        timeout=timeout, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    if proc.returncode:
+        raise ImportFailure("未能完整读取或恢复登录数据。请检查账号浏览器和 Desktop，原有数据已保留。")
+    return json.loads(proc.stdout)
+
+
+def restore_data(profile, account, cookies, deadline=None, code_auth=None, desktop_auth=None, code_account=None, browser_state=None):
+    if not re.fullmatch("[0-9a-f]{24}", account):
+        raise ImportFailure("账号浏览器标识无效，未恢复登录数据。")
     payload = {"account": account, "cookies": cookies}
+    if browser_state:
+        payload['browser_state'] = browser_state
     if code_auth:
         payload.update(code_auth=code_auth, code_account=code_account or account)
     if desktop_auth:
         payload["desktop_auth"] = desktop_auth
-    proc = subprocess.run(
-        [str(cli), "run", "--workdir", "/tmp", "python3", "-I", "-c", program, "--stdin"],
-        env=dict(os.environ, CLAUDE_CAGE_CONFIG=str(profile / "config.json")),
-        input=json.dumps(payload).encode(),
-        capture_output=True, timeout=min(18, max(1, deadline - time.monotonic())) if deadline else 18,
-        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    if proc.returncode:
-        raise ImportFailure("账号已创建，登录数据尚未全部恢复。请重新选择同一环境包重试。")
-    result = json.loads(proc.stdout)
+    result = guest_login_data(profile, payload, min(30, max(1, deadline - time.monotonic())) if deadline else 30)
     count = result["cookie_count"]
     if type(count) is not int or not 0 <= count <= len(cookies):
         raise ImportFailure("无法确认浏览器登录数据的恢复结果。")
@@ -155,6 +159,8 @@ def import_locked(profile, settings, label):
     receipts = profile / "browser-imports"
     receipts.mkdir(mode=0o700, exist_ok=True)
     identity = {"email": settings.get("email"), "cookies": cookies}
+    if settings.get('browser_state'):
+        identity['browser_state'] = settings['browser_state']
     if not identity["email"] and not cookies and not (settings.get("code_auth") or settings.get("desktop_auth")):
         identity["label"] = settings.get("label")
     digest = hashlib.sha256(json.dumps(identity,
@@ -188,7 +194,7 @@ def import_locked(profile, settings, label):
         raise ImportFailure("请先解锁当前环境，再导入账号。")
     if status.get("network_paused"):
         raise ImportFailure("当前环境已暂停联网，请先恢复网络，再导入账号数据。")
-    if (cookies or wanted_auth) and not (status.get("ready") and status.get("vm_running")):
+    if (cookies or wanted_auth or settings.get('browser_state')) and not (status.get("ready") and status.get("vm_running")):
         raise ImportFailure("请先启动当前环境，环境就绪后即可原地恢复登录数据。")
     network = agent(profile, "call", "proxy.status")
     if not network.get("network_open") or (settings.get("network_node") and network.get("selected") != settings["network_node"]):
@@ -212,17 +218,19 @@ def import_locked(profile, settings, label):
               "cookies": "kept" if prior_browser else "empty", "cookie_count": 0,
               "code": "pending" if settings.get("code_auth") else settings.get("code_auth_status", "missing"),
               "desktop": "pending" if settings.get("desktop_auth") else settings.get("desktop_auth_status", "missing")}
-    if cookies or wanted_auth:
+    if cookies or wanted_auth or settings.get('browser_state'):
         try:
             restored = restore_data(profile, record["browser"], [] if prior_browser else cookies, deadline,
                                     code_auth=settings.get("code_auth"), desktop_auth=settings.get("desktop_auth"),
-                                    code_account=(existing or {}).get("profile_id") or record["account"])
+                                    code_account=(existing or {}).get("profile_id") or record["account"],
+                                    **({'browser_state': settings['browser_state']} if settings.get('browser_state') else {}))
             result["cookie_count"] = restored["cookie_count"]
             for kind in ("code", "desktop"):
                 if settings.get(kind + "_auth"):
                     result[kind] = restored[kind]
-            if cookies and not prior_browser:
+            if (cookies or settings.get('browser_state')) and not prior_browser:
                 result["cookies"] = "restored"
+                result['browser_state'] = bool(settings.get('browser_state'))
         except (ImportFailure, OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError):
             result["cookies"] = "pending"
             return result
@@ -306,5 +314,73 @@ def portable_accounts(profile):
         records[identifier] = dict(engineType="claude", displayName=profiles.validate_label(label),
                                    email=item.get("email", ""), plan=item.get("plan", ""),
                                    organization=item.get("organization", ""), browserLabel=item.get("browser_label", ""),
-                                   desktopLabel=roster.get("desktop_labels", {}).get(item.get("desktop_instance_id"), ""))
+                                   desktopLabel=roster.get("desktop_labels", {}).get(item.get("desktop_instance_id"), ""),
+                                   _browser=item.get('browser_instance_id', ''), _desktop=item.get('desktop_instance_id', ''),
+                                   _code='' if item.get('code_unlinked') else ('default' if item.get('source') == 'default' else item.get('profile_id') or identifier))
     return records
+
+
+def export_account(profile, identifier, account):
+    status = agent(profile, 'call', 'status')
+    if status.get('account_locked') or not status.get('ready') or not status.get('vm_running'):
+        raise ImportFailure('请先启动并解锁当前环境，再导出登录态。')
+    if portable_accounts(profile).get(identifier) != account:
+        raise ImportFailure('账号信息已变化，请重新选择。')
+    reply = agent(profile, 'request', 'GET', '/api/desktop-instances')
+    if reply.get('http_status') != 200:
+        raise ImportFailure('无法确认账号窗口状态，未导出。')
+    running = {i['id']: i for i in reply['body']['instances']}
+    ids = list(dict.fromkeys(i for i in (account['_browser'], account['_desktop']) if i))
+    request = dict(browser=account['_browser'], desktop=account['_desktop'], code=account['_code'])
+    keyrings = guest_login_data(profile, dict(request, operation='inventory'))['keyrings']
+    secrets, started, stopped = {}, [], []
+    def action(instance, verb):
+        endpoint = '/api/claude-desktop/' + verb if instance == 'default' else '/api/desktop-instances/' + instance + '/' + verb
+        result = agent(profile, 'request', 'POST', endpoint,
+                       body={}, deadline=time.monotonic() + 15, allow_pending=True)
+        if result.get('http_status') != 200:
+            raise ImportFailure('账号窗口未完成操作，未导出登录态。')
+        job = result.get('body', {})
+        if job.get('running'):
+            job = agent(profile, 'job', job['id'], deadline=time.monotonic() + 240, allow_pending=True)
+        if job.get('running') or job.get('error') or job.get('canceled'):
+            raise ImportFailure('账号窗口任务未完成，未导出登录态。')
+    try:
+        for instance in ids:
+            if instance != 'default' and not re.fullmatch('[0-9a-f]{24}', instance):
+                raise ImportFailure('账号窗口标识无效。')
+            if instance not in keyrings:
+                continue
+            if not running.get(instance, {}).get('running'):
+                started.append(instance)
+                action(instance, 'browser' if instance == account['_browser'] else 'start')
+            secrets[instance] = guest_login_data(profile, {'operation': 'secrets', 'account': instance})['secrets']
+        for instance in ids:
+            if not running.get(instance, {}).get('running') and instance not in started:
+                continue
+            stopped.append(instance)
+            action(instance, 'stop')
+        data = guest_login_data(profile, dict(request, operation='snapshot'))
+        if data.get('browserState'):
+            data['browserState']['secrets'] = secrets.get(account['_browser'], [])
+        if account['_desktop']:
+            data['portableDesktopState'] = {'safeStorageSecrets': secrets.get(account['_desktop'], [])}
+        if portable_accounts(profile).get(identifier) != account or agent(profile, 'call', 'status').get('account_locked'):
+            raise ImportFailure('账号信息或解锁状态已变化，未导出。')
+        return dict(data, cage={k: v for k, v in account.items() if not k.startswith('_')})
+    finally:
+        failed = False
+        for instance in started:
+            if instance not in stopped:
+                try:
+                    action(instance, 'stop')
+                except (ImportFailure, OSError, subprocess.SubprocessError):
+                    failed = True
+        for instance in stopped:
+            if running.get(instance, {}).get('running'):
+                try:
+                    action(instance, 'browser' if running[instance].get('browser_only') else 'start')
+                except (ImportFailure, OSError, subprocess.SubprocessError):
+                    failed = True
+        if failed:
+            raise ImportFailure('部分账号窗口未能恢复，未完成导出。请从账号面板重新打开，已有登录数据已保留。')

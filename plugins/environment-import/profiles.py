@@ -152,7 +152,7 @@ def create(root, settings, label):
                 roster["desktop_labels"] = {account: settings["desktop_label"]}
             write_json(profile / "claude-accounts.json", roster)
             cookies = settings.get("cookies", [])
-            if cookies or settings.get("code_auth") or settings.get("desktop_auth"):
+            if cookies or settings.get("browser_state") or settings.get("code_auth") or settings.get("desktop_auth"):
                 helper = profile / "plugins/browser-restore"
                 helper.mkdir(parents=True, mode=0o700)
                 write_json(helper / "plugin.json", {
@@ -163,6 +163,7 @@ def create(root, settings, label):
                 })
                 shutil.copyfile(Path(__file__).with_name("restore.py"), helper / "restore.py")
                 write_json(helper / "browser-data.json", {"account": account, "cookies": cookies,
+                           "browser_state": settings.get("browser_state"),
                            "code_auth": settings.get("code_auth"), "desktop_auth": settings.get("desktop_auth")})
         return publish(root, profile, record)
 

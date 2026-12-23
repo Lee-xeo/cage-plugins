@@ -6,8 +6,11 @@ import subprocess
 from unittest.mock import patch
 import tempfile
 import unittest
+import base64
+import sqlite3
+import time
 
-from scripts.test_environment_import import bundle, native, server, fixture, PASSWORD, TEST_UUID, with_exit
+from scripts.test_environment_import import bundle, native, server, restore, fixture, PASSWORD, TEST_UUID, with_exit
 
 
 DEVICE = {"hostname": "DESKTOP-TEST", "uuid": TEST_UUID, "macAddress": "02:01:02:03:04:05",
@@ -240,14 +243,54 @@ class MigrationTest(unittest.TestCase):
     def test_export_selected_live_account_with_device_does_not_need_original(self):
         self.source.unlink()
         selected = {"id": "d"*24, "email": "me@example.org", "label":"工作", "browser_label":"账号浏览器",
-                    "desktop_instance_id": "c"*24, "organization":"Example", "plan":"pro", "proxy_node_id":"PRIVATE"}
+                    "browser_instance_id": "b"*24, "desktop_instance_id": "c"*24,
+                    "profile_id": "e"*24, "organization":"Example", "plan":"pro", "proxy_node_id":"PRIVATE"}
         catalog = self.root / "claude-accounts.json"
         catalog.write_text(json.dumps({"accounts":[{"id": "a"*24, "label":"Other"},selected],
                                        "desktop_labels":{"c"*24:"桌面"}}))
         snapshot = dict(migration=dict(hardware=DEVICE, machineId=MID), width=1600, height=900,
                         browserWidth=1024, browserHeight=720, webgl="native", canvas="native",
                         country="MY", timezone="Asia/Kuala_Lumpur")
-        with patch.object(server.current, "agent", return_value={"account_locked":False}), \
+        home = self.root / 'source-home'
+        browser = home / ('.local/share/desktop-profiles/' + 'b'*24 + '/home/.mozilla/firefox/default')
+        browser.mkdir(parents=True)
+        with sqlite3.connect(browser / 'cookies.sqlite') as db:
+            db.execute('CREATE TABLE moz_cookies (name TEXT, value TEXT, expiry INTEGER)')
+            db.execute('INSERT INTO moz_cookies VALUES (?, ?, ?)', ('sessionKey', 'BROWSER-GRANT', int(time.time()) + 86400))
+        storage = browser / 'storage/default/https+++claude.ai/ls'
+        storage.mkdir(parents=True)
+        (storage / 'data.sqlite').write_bytes(b'WEBSITE-STATE')
+        code = home / ('.local/share/workbench/claude-accounts/' + 'e'*24 + '/config')
+        code.mkdir(parents=True)
+        (code / '.credentials.json').write_text(json.dumps({'claudeAiOauth': {'accessToken': 'CODE-GRANT', 'refreshToken': 'REFRESH-GRANT'}}))
+        (code / 'settings.json').write_text('PRIVATE-PROXY-SETTINGS')
+        desktop = home / ('.local/share/desktop-profiles/' + 'c'*24 + '/data')
+        desktop.mkdir(parents=True)
+        (desktop / 'Cookies').write_bytes(b'ENCRYPTED-DESKTOP-GRANT')
+        desktop_config = {'oauth:tokenCache': 'ENCRYPTED-OAUTH-GRANT', 'oauth:tokenCacheV2': 'ENCRYPTED-V2-GRANT',
+                          'oauth:staleSessionLatch': 'SIGNED-OUT-MARKER', 'proxy': 'PRIVATE-DESKTOP-CONFIG',
+                          'mcpServers': {'private': 'PRIVATE-COMMAND'}}
+        (desktop / 'config.json').write_text(json.dumps(desktop_config))
+        (desktop / ('wipe-owed-oauth-tokenCache.' + 'f'*64)).touch()
+        key = {'label': 'Claude Safe Storage', 'attributes': {'application': 'Claude'},
+               'secretBase64': base64.b64encode(b'KEYRING-GRANT').decode(), 'contentType': 'text/plain'}
+        calls = []
+        def controller(profile, *args, **kwargs):
+            calls.append(args)
+            if args == ('call', 'status'):
+                return {'account_locked': False, 'ready': True, 'vm_running': True, 'portable_browser_state': 1}
+            if args == ('request', 'GET', '/api/desktop-instances'):
+                return {'http_status': 200, 'body': {'instances': [dict(id='b'*24, running=True, browser_only=True), dict(id='c'*24, running=False)]}}
+            return {'http_status': 200}
+        def guest(profile, data, *args):
+            if data['operation'] == 'inventory':
+                return restore.login_inventory(data, home)
+            if data['operation'] == 'secrets':
+                return {'secrets': [key]}
+            with patch.object(restore.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, 'inactive', '')):
+                return restore.snapshot_account(data, home)
+        with patch.object(server.current, "agent", side_effect=controller), \
+                patch.object(server.current, 'guest_login_data', side_effect=guest), \
                 patch.object(native, "snapshot", return_value=snapshot) as device, \
                 patch.object(native, "select", side_effect=AssertionError("asked for original")):
             choices = self.app.call("export_choices", {})["accounts"]
@@ -256,7 +299,11 @@ class MigrationTest(unittest.TestCase):
                 path = self.root / (source+".cagepkg")
                 with patch.object(native, "dialog", side_effect=[str(path), PASSWORD, PASSWORD]):
                     args = dict(source=source, selection=choices[1]["selection"])
-                    self.assertFalse(self.app.call("export_current",args)["cancelled"])
+                    self.assertTrue(self.app.call("export_current",args)['running'])
+                    self.app.export_job.result(timeout=10)
+                    exported = self.app.call('export_status', {})
+                    self.assertFalse(exported['cancelled'])
+                    self.assertEqual(exported['included'], dict(browser=True, code=True, desktop=True))
                 data = bundle.unpack(path.read_bytes(),PASSWORD)
                 self.assertEqual(data["email"],"me@example.org")
                 self.assertEqual(data["browser_label"],"账号浏览器")
@@ -265,6 +312,24 @@ class MigrationTest(unittest.TestCase):
                 self.assertIsNone(data["node"])
                 self.assertEqual(data["migration"], snapshot["migration"] if source=="local_device" else None)
                 self.assertNotIn(b"me@example.org",path.read_bytes())
+                self.assertEqual(data['code_auth']['credentials']['claudeAiOauth']['refreshToken'], 'REFRESH-GRANT')
+                target_home = self.root / ('target-' + source)
+                result = restore.restore_account(dict(account='f'*24, cookies=data['cookies'], browser_state=data['browser_state'],
+                    code_auth=data['code_auth'], desktop_auth=data['desktop_auth']), target_home)
+                self.assertEqual((result['code'], result['desktop']), ('restored', 'queued'))
+                restored_browser = next(target_home.rglob('cookies.sqlite'))
+                with sqlite3.connect(restored_browser) as db:
+                    self.assertEqual(db.execute('SELECT value FROM moz_cookies').fetchone(), ('BROWSER-GRANT',))
+                self.assertEqual(next(target_home.rglob('data.sqlite')).read_bytes(), b'WEBSITE-STATE')
+                self.assertEqual(next(target_home.rglob('Cookies')).read_bytes(), b'ENCRYPTED-DESKTOP-GRANT')
+                self.assertEqual(json.loads(next(target_home.rglob('authorization.json')).read_bytes())['secrets'], [key])
+                restored_config = json.loads(next(target_home.rglob('config.json')).read_bytes())
+                self.assertEqual(restored_config, {k:v for k,v in desktop_config.items() if k.startswith('oauth:')})
+                self.assertEqual(len(list(target_home.rglob('wipe-owed-oauth-tokenCache.*'))), 1)
+                self.assertNotIn('PRIVATE', json.dumps(data))
+                with patch.object(native, 'select', return_value=data):
+                    self.assertNotIn('GRANT', json.dumps(self.app.call('preview_package', {})))
+            self.assertEqual(sum(c[-1].endswith('/browser') for c in calls if c[0] == 'request'), 2)
             self.assertEqual(device.call_count,1)
             catalog.write_text('{"accounts":[]}')
             with self.assertRaisesRegex(bundle.ImportFailure,"变化"):
@@ -287,6 +352,86 @@ class MigrationTest(unittest.TestCase):
             legacy.render(template,dict(device,machineId="0"*30+";x"))
         with self.assertRaises(bundle.ImportFailure):
             legacy.render(template,dict(device,hardware=dict(DEVICE,hostname="invalid\nname")))
+
+    def test_browser_restore_resumes_interruption_without_resurrecting_signed_out_data(self):
+        home = self.root / 'target'
+        home.mkdir()
+        state = {'engine': 'chrome', 'files': {'Default/Network/Cookies': base64.b64encode(b'logged-in').decode()},
+                 'secrets': [{'label': 'Chrome', 'attributes': {'application': 'chrome'}, 'secretBase64': 'dGVzdA=='}]}
+        publish = restore.publish
+        def interrupted(path, data):
+            if path.name == 'browser-state.json':
+                raise OSError('interrupted after profile publication')
+            return publish(path, data)
+        with patch.object(restore, 'publish', side_effect=interrupted), self.assertRaises(OSError):
+            restore.restore_browser(state, home, 'a'*24)
+        restore.restore_browser(state, home, 'a'*24)
+        cookies = next(home.rglob('Cookies'))
+        cookies.write_bytes(b'signed-out')
+        restore.restore_browser(state, home, 'a'*24)
+        self.assertEqual(cookies.read_bytes(), b'signed-out')
+
+    def test_browser_snapshot_rejects_executable_settings_and_linked_data(self):
+        for name in ('../cookies.sqlite', 'prefs.js', 'user.js', 'extensions/tool.js', 'storage/default/file++++project/ls/data.sqlite'):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                restore.validate_browser({'engine': 'firefox', 'files': {name: 'dGVzdA=='}})
+        home = self.root / 'source'
+        browser = home / ('.local/share/desktop-profiles/' + 'a'*24 + '/home/.mozilla/firefox/default')
+        browser.mkdir(parents=True)
+        private = self.root / 'private'
+        private.write_text('other-account')
+        (browser / 'cookies.sqlite').symlink_to(private)
+        with patch.object(restore.subprocess, 'run', return_value=subprocess.CompletedProcess([],0,'inactive','')), self.assertRaises(ValueError):
+            restore.snapshot_account({'browser': 'a'*24}, home)
+
+    def test_snapshot_includes_login_rows_committed_only_to_sqlite_wal(self):
+        root = self.root / 'browser'
+        root.mkdir()
+        with sqlite3.connect(root / 'cookies.sqlite') as source:
+            source.execute('PRAGMA journal_mode=WAL')
+            source.execute('CREATE TABLE login (value TEXT)')
+            source.execute('INSERT INTO login VALUES (?)', ('current-session',))
+            source.commit()
+            self.assertTrue((root / 'cookies.sqlite-wal').exists())
+            snapshot = restore.read_login_files(root, 'firefox')
+            self.assertEqual(set(snapshot), {'cookies.sqlite'})
+            with sqlite3.connect(':memory:') as target:
+                target.deserialize(base64.b64decode(snapshot['cookies.sqlite']))
+                self.assertEqual(target.execute('SELECT value FROM login').fetchall(), [('current-session',)])
+
+    def test_old_core_refuses_native_browser_state_instead_of_claiming_import_success(self):
+        data = bundle.unpack(self.source.read_bytes(), PASSWORD)
+        data['browser_state'] = {'engine': 'firefox', 'files': {}, 'secrets': []}
+        with patch.object(native, 'select', return_value=data), patch.object(server.current, 'agent', return_value={}):
+            with self.assertRaisesRegex(bundle.ImportFailure, '先更新'):
+                self.app.call('preview_package', {})
+
+    def test_export_waits_for_window_close_and_reopens_it_when_snapshot_fails(self):
+        account = {'_browser': 'a'*24, '_desktop': '', '_code': '', 'displayName': 'Test'}
+        events = []
+        def controller(profile, *args, **kwargs):
+            if args == ('call', 'status'):
+                return dict(ready=True, vm_running=True)
+            if args == ('request', 'GET', '/api/desktop-instances'):
+                return {'http_status': 200, 'body': {'instances': [dict(id='a'*24, running=True, browser_only=True)]}}
+            if args[0] == 'job':
+                events.append(args[1] + '-done')
+                self.assertGreater(kwargs['deadline'], time.monotonic())
+                return {'running': False}
+            verb = args[-1].rsplit('/',1)[1]
+            events.append(verb)
+            return {'http_status': 200, 'body': {'id': verb, 'running': True}}
+        def guest(profile, payload):
+            if payload['operation'] == 'inventory':
+                return {'keyrings': []}
+            self.assertEqual(events, ['stop', 'stop-done'])
+            raise bundle.ImportFailure('snapshot interrupted')
+        with patch.object(server.current, 'portable_accounts', return_value={'b'*24: account}), \
+                patch.object(server.current, 'agent', side_effect=controller), \
+                patch.object(server.current, 'guest_login_data', side_effect=guest):
+            with self.assertRaisesRegex(bundle.ImportFailure, 'interrupted'):
+                server.current.export_account(self.root, 'b'*24, account)
+        self.assertEqual(events, ['stop', 'stop-done', 'browser', 'browser-done'])
 
     def test_restore_publishes_only_after_success(self):
         def initialize(profile,initialize):

@@ -9,7 +9,7 @@ import time
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from bundle import ImportFailure
+from bundle import ImportFailure, authorizations
 import native
 import profiles
 import current
@@ -24,6 +24,7 @@ def tool(name, description, *keys):
 TOOLS = [
     tool("export_choices", "读取当前容器的可导出账号和支持的备份类型。"),
     tool("export_current", "选择一个本机账号，可附带设备配置。", "source", "selection"),
+    tool("export_status", "查看账号登录数据的导出进度。"),
     tool("restore_disk", "从本机选择加密磁盘备份，恢复为独立容器。"),
     tool("profile_status", "检查独立容器的创建或恢复进度。"),
     tool("export_package", "使用本机系统窗口加密导出轻量包或备份已停止环境的磁盘。", "source"),
@@ -81,6 +82,7 @@ class Importer:
         self.backup = None
         self.preview = None
         self.pending = None
+        self.export_job = None
         self.selections = {}
         self.pool = ThreadPoolExecutor(max_workers=1)
 
@@ -88,6 +90,13 @@ class Importer:
         return native.capabilities(self.root.parent)
 
     def call(self, name, args):
+        if name == 'export_status':
+            if not self.export_job:
+                raise ImportFailure('未找到账号导出任务，请核对保存文件。')
+            if not self.export_job.done():
+                return {'running': True}
+            task, self.export_job = self.export_job, None
+            return dict(task.result(), running=False)
         if name == "profile_status":
             if not self.pending:
                 raise ImportFailure("请从独立环境列表核对恢复结果。")
@@ -103,12 +112,29 @@ class Importer:
             return {"accounts": [{"selection": token, "label": account["displayName"], "email": account["email"]}
                                  for token, (_, account) in self.selections.items()], **self.capabilities()}
         if name == "export_current":
+            if self.export_job:
+                raise ImportFailure('账号导出任务尚未结束，请先查看导出结果。')
             if args["source"] not in ("local", "local_device") or args["selection"] not in self.selections:
                 raise ImportFailure("请重新选择本机账号。")
             identifier, account = self.selections[args["selection"]]
             if current.agent(self.root.parent, "call", "status").get("account_locked") or current.portable_accounts(self.root.parent).get(identifier) != account:
                 raise ImportFailure("账号信息已变化，请解锁后重新选择。")
-            return {"cancelled": not native.export(self.root.parent, args["source"], account)}
+            summary = {}
+            def capture():
+                data = current.export_account(self.root.parent, identifier, account)
+                auth, _ = authorizations(data)
+                if any(auth[k + '_auth_status'] == 'unsupported' for k in ('code', 'desktop')):
+                    raise ImportFailure('本机客户端授权未能完整读取，未导出。请检查账号后重试。')
+                summary.update(browser=bool(data.get('browserState', {}).get('files')),
+                               code=bool(auth['code_auth']), desktop=bool(auth['desktop_auth']))
+                if not any(summary.values()):
+                    raise ImportFailure('本机账号没有可导出的登录数据，请先完成登录。')
+                return data
+            def save():
+                return {"cancelled": not native.export(self.root.parent, args["source"], account, capture=capture),
+                        "included": summary}
+            self.export_job = self.pool.submit(save)
+            return {'running': True}
         if name in ("restore_disk", "create_profile") and self.pending:
             if not self.pending.done():
                 raise ImportFailure("容器任务仍在运行，请稍后从独立环境列表查看。")
@@ -147,6 +173,8 @@ class Importer:
             settings = native.select()
             if not settings:
                 return {"cancelled": True}
+            if settings.get('browser_state') and current.agent(self.root.parent, 'call', 'status').get('portable_browser_state') != 1:
+                raise ImportFailure('当前 Cage 尚不支持完整浏览器登录态恢复，请先更新 Cage 再导入。')
             caps = self.capabilities() if settings["migration"] else {}
             settings["legacy"] = bool(caps.get("legacy"))
             token = secrets.token_hex(12)
@@ -155,6 +183,7 @@ class Importer:
                       "duplicate_count", "web_session", "desktop_session", "code_present", "line", "needs_front",
                       "code_auth_status", "desktop_auth_status", "country", "timezone", "device_only")
             return dict({k: settings[k] for k in fields}, preview=token,
+                        browser_state_present=bool(settings.get('browser_state')),
                         has_device=bool(settings["migration"]),
                         legacy=settings["legacy"], can_overwrite=bool(caps.get("migration")) and current.empty_environment(self.root.parent),
                         can_replace=bool(settings["node"]), cookie_count=len(settings["cookies"]),
