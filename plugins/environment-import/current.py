@@ -13,7 +13,22 @@ import native
 import profiles
 
 
-def agent(profile, *command, body=None, deadline=None):
+class AgentFailure(ImportFailure):
+    def __init__(self, message, code, proc, http=None):
+        super().__init__(message)
+        self.code, self.returncode, self.http = code, proc.returncode, http
+
+
+def agent(profile, *command, body=None, deadline=None, allow_pending=False):
+    operation = command[1] if command[0] == "call" else command[0]
+    try:
+        return run_agent(profile, command, body, deadline, allow_pending)
+    except Exception as exc:
+        exc.operation = operation
+        raise
+
+
+def run_agent(profile, command, body, deadline, allow_pending):
     config = profile / "config.json"
     if config.is_symlink() or not config.is_file():
         raise ImportFailure("未找到当前环境的配置。请从本机工作台打开插件。")
@@ -26,14 +41,37 @@ def agent(profile, *command, body=None, deadline=None):
         raise ImportFailure("操作超时，请检查当前网络设置。")
     if command[0] == "call" and body is not None:
         args.extend(["--wait", f"{max(1, int(remaining) - 2)}s"])
-    # The page, process arguments and errors never receive node credentials.
+    # Never pass node credentials in arguments or forward raw CLI output.
     proc = subprocess.run(args, input=json.dumps(body).encode() if body is not None else b"",
                           capture_output=True, timeout=remaining,
                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    reply = json.loads(proc.stdout)
-    if (proc.returncode or reply.get("status") != "completed"
-            or Path(reply["config_path"]).resolve() != config.resolve()):
-        raise ImportFailure("当前环境未完成操作。请确认已解锁、没有其他任务运行，再检查账号和网络设置。")
+    try:
+        reply = json.loads(proc.stdout)
+    except ValueError as exc:
+        exc.returncode = proc.returncode
+        raise
+    accepted = ("completed", "accepted") if allow_pending else ("completed",)
+    if proc.returncode or reply.get("status") not in accepted:
+        error = reply.get("error") or {}
+        code = error.get("code")
+        if code not in ("account_locked", "account_missing", "service_busy", "state_conflict",
+                        "authentication_failed", "unsupported_operation", "request_rejected",
+                        "user_action_required", "invalid_input", "job_failed", "operation_failed",
+                        "job_canceled", "outcome_unknown", "wait_timeout", "job_not_found",
+                        "service_unavailable", "unknown_operation", "network_check_failed"):
+            code = "cli_failed"
+        message = {
+            "account_locked": "请先解锁本机工作台。",
+            "account_missing": "请先完成本机工作台的账号设置。",
+            "service_busy": "工作台正在处理其他任务，请稍后再试。",
+            "unsupported_operation": "当前工作台不支持此操作，请检查应用版本。",
+            "wait_timeout": "工作台任务仍可能在执行，重试前请核对已保存的线路。",
+            "outcome_unknown": "工作台连接中断，请先核对上次操作的结果。"
+        }.get(code, "工作台未完成操作，请检查工作台任务和网络状态。")
+        raise AgentFailure(message, code, proc, error.get("http_status"))
+    reported = Path(reply["config_path"])
+    if reported != config and not reported.samefile(config):
+        raise AgentFailure("工作台返回了其他配置目录，已停止导入。", "wrong_profile", proc)
     return reply["data"]
 
 
@@ -75,21 +113,26 @@ def save_receipt(path, record):
 def prepare_network(profile, settings):
     # Import the exit once per preview. Route editing, relay selection and
     # connectivity checks use the workbench's existing network interface.
-    if settings.get("network_prepared"):
+    if settings.get("network_prepared") and not settings.get("local_network"):
         return {"exit_node_id": settings.get("network_node", "")}
+    settings.pop("local_network", None)
+    settings.pop("network_prepared", None)
     node = settings.get("node")
     if not node:
         settings["network_prepared"] = True
         return {"exit_node_id": ""}
     deadline = time.monotonic() + 30
-    job = agent(profile, "call", "proxy.import", body={
-        "name": "导入线路", "content": json.dumps({"proxies": [node]})
-    }, deadline=deadline)
-    imported = job["proxy_import"]
-    if imported["imported"] != 1 or imported["skipped"] or not imported["source_id"]:
-        raise ImportFailure("包内出口未能导入，请检查网络设置。")
+    if not settings.get("network_source"):
+        job = agent(profile, "call", "proxy.import", body={
+            "name": "导入线路", "content": json.dumps({"proxies": [node]})
+        }, deadline=deadline)
+        imported = job["proxy_import"]
+        if imported["imported"] != 1 or imported["skipped"] or not imported["source_id"]:
+            raise ImportFailure("包内出口未能导入，请检查网络设置。")
+        # Keep the successful mutation even if the status query fails.
+        settings["network_source"] = imported["source_id"]
     status = agent(profile, "call", "proxy.status", deadline=deadline)
-    nodes = [n for src in status["sources"] if src["id"] == imported["source_id"] for n in src["nodes"]]
+    nodes = [n for src in status["sources"] if src["id"] == settings["network_source"] for n in src["nodes"]]
     if len(nodes) != 1 or nodes[0].get("blocked_reason") or nodes[0].get("relay_required"):
         raise ImportFailure("包内出口不可用，请检查网络设置。")
     settings.update(network_prepared=True, network_node=nodes[0]["id"])
@@ -191,3 +234,44 @@ def import_locked(profile, settings, label):
             # Local restoration and upstream authorization validity are separate.
             pass
     return result
+
+def empty_environment(profile):
+    path = profile / "claude-accounts.json"
+    try:
+        if path.is_symlink():
+            return False
+        roster = profiles.read_json(path) if path.exists() else {"accounts": []}
+        return roster.get("accounts") == [] and not any(roster.get(k) for k in
+            ("unbound_browser", "pending_login", "pending_desktop"))
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def migrate(profile, settings):
+    if not settings.get("migration") or not empty_environment(profile):
+        raise ImportFailure("仅没有账号和待确认登录的本机环境可以覆盖设备。")
+    if not settings.get("network_prepared"):
+        raise ImportFailure("请先配置并确认网络。")
+    network = agent(profile, "call", "proxy.status")
+    if not network.get("network_open") or (settings.get("network_node") and network.get("selected") != settings["network_node"]):
+        raise ImportFailure("请先通过联网检查。")
+    body = {k: settings[k] for k in ("migration", "width", "height", "display")}
+    reply = agent(profile, "request", "POST", "/api/environment/device-reset/import",
+                  body=body, allow_pending=True)
+    job = reply["body"]
+    if reply["http_status"] != 200 or job.get("kind") != "device-migration" or not job.get("id"):
+        raise ImportFailure("无法确认迁移任务，请在工作台检查设备。")
+    settings["device_job"] = job["id"]
+    return {"running": True}
+
+
+def migration_status(profile, settings):
+    identifier = settings.get("device_job")
+    if not identifier:
+        raise ImportFailure("请先确认迁移设备。")
+    job = agent(profile, "job", identifier, allow_pending=True)
+    if job.get("id") != identifier or job.get("error") or job.get("canceled"):
+        raise ImportFailure("未确认设备迁移完成，请检查工作台任务并使用同一环境包重试。")
+    if job.get("running") is False:
+        settings["device_ready"] = True
+    return {"running": not settings.get("device_ready")}

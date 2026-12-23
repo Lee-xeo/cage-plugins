@@ -1,62 +1,62 @@
 {
   "zh-CN": {
-    "displayName": "Claude 账号导入",
-    "description": "先配置并检查网络，再恢复包内浏览器登录态及 Claude Code、Desktop 授权。缺少的授权会明确标注。"
+    "displayName": "容器迁移",
+    "description": "导入设备配置或账号，按需导出加密轻量包，或在停机后备份整盘。"
   },
   "zh-TW": {
-    "displayName": "Claude 帳號匯入",
-    "description": "先設定並檢查網路，再還原包內瀏覽器登入狀態及 Claude Code、Desktop 授權。缺少的授權會明確標示。"
+    "displayName": "容器遷移",
+    "description": "匯入裝置設定或帳號，選擇匯出加密輕量套件，或在關機後備份整個磁碟。"
   },
   "ru": {
-    "displayName": "Импорт аккаунта Claude",
-    "description": "Сначала настройте и проверьте сеть, затем восстановите из пакета вход в браузере и авторизацию Claude Code и Desktop. Отсутствующие данные отмечаются отдельно."
+    "displayName": "Перенос контейнера",
+    "description": "Перенос настроек устройства и аккаунтов, экспорт зашифрованных пакетов и резервное копирование диска после остановки."
   },
   "ar": {
-    "displayName": "استيراد حساب Claude",
-    "description": "اضبط الشبكة وافحصها أولاً، ثم استعد تسجيل دخول المتصفح وتفويض Claude Code وDesktop من الحزمة. تُوضّح بيانات التفويض غير المتوفرة."
+    "displayName": "ترحيل الحاوية",
+    "description": "انقل إعدادات الجهاز أو الحسابات وصدّر حزمًا مشفّرة أو انسخ القرص احتياطيًا بعد الإيقاف."
   },
   "fa": {
-    "displayName": "ورود حساب Claude",
-    "description": "ابتدا شبکه را تنظیم و بررسی کنید، سپس ورود مرورگر و مجوزهای Claude Code و Desktop موجود در بسته را بازیابی کنید. مجوزهای موجودنبوده جداگانه مشخص می‌شوند."
+    "displayName": "انتقال کانتینر",
+    "description": "تنظیمات دستگاه یا حساب را وارد کنید، بستهٔ رمزگذاری‌شده بسازید یا پس از توقف از دیسک پشتیبان بگیرید."
   },
   "ko": {
-    "displayName": "Claude 계정 가져오기",
-    "description": "먼저 네트워크를 설정하고 확인한 다음 패키지의 브라우저 로그인 상태와 Claude Code 및 Desktop 인증을 복원합니다. 없는 인증 정보는 별도로 표시합니다."
+    "displayName": "컨테이너 이전",
+    "description": "기기 설정이나 계정을 가져오고 암호화된 패키지를 내보내거나 종료 후 디스크를 백업합니다."
   },
   "es": {
-    "displayName": "Importar cuenta de Claude",
-    "description": "Configura y comprueba la red primero; después restaura el inicio de sesión del navegador y la autorización de Claude Code y Desktop incluidos. Se indica la autorización que falta."
+    "displayName": "Migración de contenedores",
+    "description": "Importa ajustes del dispositivo o cuentas, exporta paquetes cifrados o crea una copia del disco con el entorno detenido."
   },
   "my": {
-    "displayName": "Claude အကောင့် တင်သွင်းရန်",
-    "description": "ဦးစွာ ကွန်ရက်ကို စီစဉ်ပြီး စစ်ဆေးပါ။ ထို့နောက် အထုပ်ရှိ ဘရောက်ဇာဝင်ရောက်မှု၊ Claude Code နှင့် Desktop ခွင့်ပြုချက်များကို ပြန်ယူပါ။ မပါရှိသော ခွင့်ပြုချက်များကို ဖော်ပြပေးသည်။"
+    "displayName": "ကွန်တိန်နာ ရွှေ့ပြောင်းခြင်း",
+    "description": "စက်ဆက်တင် သို့မဟုတ် အကောင့်ကို ထည့်သွင်းပြီး ကုဒ်ဝှက်ထားသော ဖိုင်အဖြစ် ထုတ်ယူပါ။ ပိတ်ပြီးနောက် ဒစ်ကို အရန်သိမ်းနိုင်သည်။"
   },
   "be": {
-    "displayName": "Імпарт уліковага запісу Claude",
-    "description": "Спачатку наладзьце і праверце сетку, затым аднавіце з пакета ўваход у браўзеры і аўтарызацыю Claude Code і Desktop. Адсутныя даныя пазначаюцца асобна."
+    "displayName": "Перанос кантэйнера",
+    "description": "Імпарт налад прылады або акаўнтаў, экспарт зашыфраваных пакетаў і рэзервовае капіраванне дыска пасля спынення."
   },
   "ps": {
-    "displayName": "د Claude حساب واردول",
-    "description": "لومړی شبکه تنظیم او وازمویئ، بیا له بستې د براوزر ننوتل او د Claude Code او Desktop واکونه راګرځوئ. ورک واکونه په جلا ډول ښودل کېږي."
+    "displayName": "د کانټینر لېږد",
+    "description": "د وسیلې امستنې یا حسابونه وارد کړئ، کوډ شوې بستې صادرې کړئ یا له بندېدو وروسته د ډیسک شاتړ واخلئ."
   },
   "prs": {
-    "displayName": "وارد کردن حساب Claude",
-    "description": "نخست شبکه را تنظیم و بررسی کنید، سپس ورود مرورگر و مجوزهای Claude Code و Desktop موجود در بسته را بازیابی کنید. مجوزهای موجودنبوده جداگانه مشخص می‌شوند."
+    "displayName": "انتقال کانتینر",
+    "description": "تنظیمات دستگاه یا حساب را وارد کنید، بستهٔ رمزگذاری‌شده بسازید یا پس از توقف از دیسک نسخهٔ پشتیبان بگیرید."
   },
   "am": {
-    "displayName": "የClaude መለያ አስመጣ",
-    "description": "መጀመሪያ አውታረ መረቡን ያዋቅሩ እና ያረጋግጡ። ከዚያ በጥቅሉ ያሉትን የአሳሽ መግቢያ እና የClaude Code እና Desktop ፈቃዶች ይመልሱ። የጎደሉ ፈቃዶች በተለየ ይታያሉ።"
+    "displayName": "የኮንቴይነር ዝውውር",
+    "description": "የመሣሪያ ቅንብሮችን ወይም መለያዎችን ያስመጡ፣ የተመሰጠሩ ጥቅሎችን ይላኩ ወይም ካቆሙ በኋላ የዲስክ ምትኬ ያስቀምጡ።"
   },
   "so": {
-    "displayName": "Soo geli akoonka Claude",
-    "description": "Marka hore deji oo hubi shabakadda, dabadeed ka soo celi xirmada gelitaanka biraawsarka iyo oggolaanshaha Claude Code iyo Desktop. Oggolaanshaha maqan si gaar ah ayaa loo muujiyaa."
+    "displayName": "Wareejinta weelka",
+    "description": "Soo geli dejimaha qalabka ama akoonnada, dhoofi xirmooyin siraysan ama kaydi nuqulka diskiga marka la joojiyo."
   },
   "ti": {
-    "displayName": "ናይ Claude መለያ ኣእቱ",
-    "description": "መጀመርታ መርበብ ኣዳሉ እሞ ኣረጋግጽ። ድሕሪኡ ኣብቲ ጥቕሉል ዘለዉ መእተዊ መርበብ እና ፍቓድ Claude Code እና Desktop ምለስ። ዝጎደሉ ፍቓዳት በበይኖም ይረኣዩ።"
+    "displayName": "ምግዓዝ ኮንተይነር",
+    "description": "ቅጥዕታት መሳርሒ ወይ መለያታት ኣእቱ፣ ዝተመስጠረ ጥቕሊ ኣውጽእ ወይ ድሕሪ ምዕጻው ቅዳሕ ዲስክ ዓቅብ።"
   },
   "fr": {
-    "displayName": "Importer un compte Claude",
-    "description": "Configurez et vérifiez d’abord le réseau, puis restaurez la connexion du navigateur et les autorisations Claude Code et Desktop incluses. Les autorisations absentes sont signalées."
+    "displayName": "Migration de conteneurs",
+    "description": "Importez les paramètres de l’appareil ou les comptes, exportez un paquet chiffré ou sauvegardez le disque après l’arrêt."
   }
 }

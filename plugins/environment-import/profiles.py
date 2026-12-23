@@ -39,6 +39,8 @@ def file_lock(path):
 
 def reject_conflict(root, record):
     for existing in recent(root, private=True):
+        if record.get("device_hash") and existing.get("device_hash") == record["device_hash"]:
+            raise ImportFailure("同一设备已有独立环境，请从列表打开。")
         if record.get("email_hash") and existing.get("email_hash") == record["email_hash"]:
             raise ImportFailure("此邮箱已有独立环境，请从「独立环境列表」打开。")
         if record["label"].casefold() == existing["label"].casefold():
@@ -59,6 +61,9 @@ def create(root, settings, label):
     identifier = secrets.token_hex(6)
     target = root / identifier
     record = {"id": identifier, "label": label}
+    migration = settings.get("migration")
+    if migration:
+        record["device_hash"] = hashlib.sha256(migration["hardware"]["uuid"].encode()).hexdigest()
     if settings.get("email"):
         record["email_hash"] = hashlib.sha256(settings["email"].casefold().encode()).hexdigest()
     reject_conflict(root, record)
@@ -70,10 +75,10 @@ def create(root, settings, label):
         if not (profile / "config.json").is_file():
             raise ImportFailure("应用初始化未生成配置，未创建环境。")
         write_json(profile / "workbench.json", {
-            "auto_timezone": True, "auto_language": True, "host_plugins_off": "commands"
+            "auto_timezone": not settings.get("timezone"), "auto_language": True, "host_plugins_off": "commands"
         })
         w, h = settings["width"], settings["height"]
-        write_json(profile / "guest-profile.json", {
+        guest = {
             "version": 1, "hostname": "desktop-" + secrets.token_hex(3),
             "username": "workspace", "browser_username": "browseruser",
             "display_width": w, "display_height": h,
@@ -81,27 +86,41 @@ def create(root, settings, label):
             "audio_name": "speakers", "audio_description": "Speakers",
             "extension_name": "Browser Workspace", "extension_suffix": secrets.token_hex(8),
             "webgl": "native", "canvas": "native"
-        })
+        }
+        if migration:
+            guest.update(settings["display"], hostname=migration["hardware"]["hostname"], migration=migration)
+            config = read_json(profile / "config.json")
+            if settings["country"]:
+                config["exit_policy"] = {"mode": "dynamic", "scope": "country", "country_code": settings["country"]}
+            if settings["timezone"]:
+                config["timezone"] = settings["timezone"]
+            # Only modify the private, unpublished config created just above.
+            with (profile / "config.json").open("w", encoding="utf-8") as f:
+                json.dump(config, f)
+        write_json(profile / "guest-profile.json", guest)
+        if migration:
+            native.migration_info(profile, "--check-migration")
         # A draft must not claim a verified email, active plan or authorization.
-        account = secrets.token_hex(12)
-        write_json(profile / "claude-accounts.json", {"last_number": 1, "accounts": [{
-            "number": 1, "id": account, "label": label, "source": "managed",
-            "status": "signed_out", "enabled": False, "browser_profile": True,
-            "browser_instance_id": account, "desktop_instance_id": account
-        }]})
-        cookies = settings.get("cookies", [])
-        if cookies or settings.get("code_auth") or settings.get("desktop_auth"):
-            helper = profile / "plugins/browser-restore"
-            helper.mkdir(parents=True, mode=0o700)
-            write_json(helper / "plugin.json", {
-                "name": "browser-restore", "version": "0.2.1", "kind": "guest",
-                "description": "Restore the imported browser and application authorization data.", "permissions": [],
-                "engines": {"cage": ">=0.2.7"},
-                "contributes": {"mcpServers": [{"id": "restore", "command": ["python3", "-I", "-B", "restore.py"]}]}
-            })
-            shutil.copyfile(Path(__file__).with_name("restore.py"), helper / "restore.py")
-            write_json(helper / "browser-data.json", {"account": account, "cookies": cookies,
-                       "code_auth": settings.get("code_auth"), "desktop_auth": settings.get("desktop_auth")})
+        if not settings.get("device_only"):
+            account = secrets.token_hex(12)
+            write_json(profile / "claude-accounts.json", {"last_number": 1, "accounts": [{
+                "number": 1, "id": account, "label": label, "source": "managed",
+                "status": "signed_out", "enabled": False, "browser_profile": True,
+                "browser_instance_id": account, "desktop_instance_id": account
+            }]})
+            cookies = settings.get("cookies", [])
+            if cookies or settings.get("code_auth") or settings.get("desktop_auth"):
+                helper = profile / "plugins/browser-restore"
+                helper.mkdir(parents=True, mode=0o700)
+                write_json(helper / "plugin.json", {
+                    "name": "browser-restore", "version": "0.2.1", "kind": "guest",
+                    "description": "Restore the imported browser and application authorization data.", "permissions": [],
+                    "engines": {"cage": ">=0.2.7"},
+                    "contributes": {"mcpServers": [{"id": "restore", "command": ["python3", "-I", "-B", "restore.py"]}]}
+                })
+                shutil.copyfile(Path(__file__).with_name("restore.py"), helper / "restore.py")
+                write_json(helper / "browser-data.json", {"account": account, "cookies": cookies,
+                           "code_auth": settings.get("code_auth"), "desktop_auth": settings.get("desktop_auth")})
         write_json(profile / "import.json", record)
         # Only serialize the final conflict check and publication. The OS
         # releases the lock on close, including when a window is terminated.

@@ -1,4 +1,4 @@
-"""Offline, read-only compatibility with AI Butler's authenticated v1 envelope."""
+"""Offline compatibility with AI Butler's authenticated v1 envelope."""
 import base64
 import gzip
 import hashlib
@@ -6,6 +6,7 @@ import hmac
 import io
 import json
 import re
+import secrets
 import stat
 import time
 import zlib
@@ -24,7 +25,114 @@ class ImportFailure(Exception):
 OPTIONAL_AUTH_ERRORS = (ImportFailure, KeyError, ValueError, TypeError, AttributeError, OverflowError)
 
 
-def unpack(raw, password):
+HARDWARE_KEYS = ("hostname", "uuid", "macAddress", "gatewayMacAddress",
+                 "systemSerial", "boardSerial", "chassisSerial")
+
+
+def device_settings(identity, width, height):
+    device = identity.get("vmGuestIdentity")
+    if device is None and not any(k in identity for k in ("vmGuestIdentity", "vmMachineId", "vmHostname")):
+        return dict(migration=None, country="", timezone="", display={})
+    if not isinstance(device, dict) or identity.get("browserEngine", "vm") != "vm":
+        raise ImportFailure("包内设备信息不完整或运行方式不受支持。")
+    hardware = {key: device[key] for key in HARDWARE_KEYS if key in device}
+    mid = device.get("machineId", identity.get("vmMachineId"))
+    if (not all(isinstance(v, str) and 0 < len(v) <= 64 for v in hardware.values())
+            or not all(k in hardware for k in HARDWARE_KEYS[:4]) or not isinstance(mid, str)):
+        raise ImportFailure("包内设备标识不完整，未创建新设备。")
+    if (identity.get("vmHostname", hardware["hostname"]) != hardware["hostname"]
+            or identity.get("vmMachineId", mid) != mid):
+        raise ImportFailure("包内两处设备信息不一致，请核对后重新导出。")
+    country = identity.get("boundCountry") or ""
+    timezone = identity.get("boundTimezone") or ""
+    if ((country and not re.fullmatch("[A-Z]{2}", country))
+            or (timezone and not re.fullmatch(r"[A-Za-z][A-Za-z0-9_+-]*(?:/[A-Za-z0-9_+-]+){0,3}", timezone))):
+        raise ImportFailure("包内地区或时区无效。")
+    # Only native display preferences can be applied by the local browser.
+    prefs = identity.get("display") or {}
+    display = dict(browser_width=prefs.get("browserWidth", min(1280, width)),
+                   browser_height=prefs.get("browserHeight", min(800, height)),
+                   webgl=prefs.get("webgl", "native"), canvas=prefs.get("canvas", "native"))
+    return dict(migration=dict(hardware=hardware, machineId=mid), country=country,
+                timezone=timezone, display=display)
+
+
+def crypt_blocks(data, key, nonce):
+    prefix = key + nonce
+    output = bytearray(len(data))
+    for start in range(0, len(data), 32):
+        stream = hashlib.sha256(prefix + (start // 32).to_bytes(4, "big")).digest()
+        output[start:start+32] = bytes(a ^ b for a, b in zip(data[start:start+32], stream))
+    return output
+
+
+def pack(payload, password):
+    if len(password) < 10:
+        raise ImportFailure("导出密码至少需要 10 个字符。")
+    data = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode()
+    if len(data) > MAX_CONTENT:
+        raise ImportFailure("导出内容超过轻量包大小限制。")
+    iterations = 600000
+    salt, nonce = secrets.token_bytes(16), secrets.token_bytes(16)
+    aad = b"ai-butler-cage-bundle:v1"
+    keys = hashlib.pbkdf2_hmac("sha256", password.encode(), salt, iterations, 64)
+    encrypted = crypt_blocks(gzip.compress(data), keys[:32], nonce)
+    tag = hmac.new(keys[32:], aad + salt + nonce, "sha256")
+    tag.update(encrypted)
+    fields = dict(salt=salt, nonce=nonce, aad=aad, ciphertext=encrypted, mac=tag.digest())
+    envelope = dict(format=FORMAT, version=1, kdf="pbkdf2-sha256", iterations=iterations,
+                    cipher="sha256-ctr-hmac-sha256-v1", compression="gzip",
+                    **{k: base64.b64encode(v).decode("ascii") for k, v in fields.items()})
+    raw = json.dumps(envelope).encode()
+    if len(raw) > MAX_FILE:
+        raise ImportFailure("导出包超过 32 MiB。")
+    return raw
+
+
+def export_payload(snapshot, original=None):
+    device = snapshot["migration"]
+    hardware = {key: device["hardware"][key] for key in HARDWARE_KEYS if key in device["hardware"]}
+    mid = device["machineId"]
+    identity = dict(vmHostname=hardware["hostname"], vmMachineId=mid,
+                    vmGuestIdentity=dict(hardware, machineId=mid), browserEngine="vm",
+                    boundCountry=snapshot["country"], boundTimezone=snapshot["timezone"],
+                    camoufoxProfile={"config": {"screen.width": snapshot["width"], "screen.height": snapshot["height"]}},
+                    display={k: snapshot[k] for k in ("browserWidth", "browserHeight", "webgl", "canvas")})
+    payload = {"bundleVersion": 1, "cageIdentity": identity, "deviceOnly": True,
+               "cage": {"engineType": "claude", "displayName": "我的容器"}}
+    if original is not None:
+        if original["settings"]["migration"] != device or original["settings"]["device_only"]:
+            raise ImportFailure("原包与当前设备不匹配或不含账号，请核对原包。")
+        payload.update(original["account"])
+        payload["deviceOnly"] = False
+    return payload
+
+
+def account_data(payload, settings):
+    # The user selects an existing encrypted file. Never read a live browser,
+    # keyring, disk or project. Carry only the original portable account fields.
+    account = {"engineType": "claude", "displayName": settings["label"], "email": settings["email"]}
+    result = {"cage": account}
+    if settings["cookies"]:
+        result["portableBrowserCookies"] = payload.get("portableBrowserCookies", [])
+    files = {}
+    if settings["code_auth"]:
+        for name, value in ((".credentials.json", settings["code_auth"]["credentials"]),
+                            (".claude.json", settings["code_auth"]["global"])):
+            files[".claude/" + name] = base64.b64encode(json.dumps(value).encode()).decode()
+    desktop = settings["desktop_auth"]
+    if desktop:
+        state = payload.get("portableDesktopState") or {}
+        result["portableDesktopState"] = {"cookies": state.get("cookies", []), "safeStorageSecrets": desktop["secrets"]}
+        files.update({".config/Claude/" + k: v for k, v in desktop["files"].items()})
+    if files:
+        result["vmDesktopExtras"] = {"files": files}
+    if not (settings["cookies"] or settings["code_auth"] or desktop):
+        raise ImportFailure("原包没有可迁移的账号数据。")
+    return result
+
+
+def unpack(raw, password, *, for_export=False):
     try:
         if not isinstance(password, str) or len(password) < 6:
             raise ImportFailure(AUTH_ERROR)
@@ -33,7 +141,7 @@ def unpack(raw, password):
                 or f.get("kdf") != "pbkdf2-sha256" or type(f.get("iterations")) is not int
                 or not 10000 <= f["iterations"] <= 2000000
                 or f.get("cipher") != "sha256-ctr-hmac-sha256-v1" or f.get("compression") != "gzip"):
-            raise ImportFailure("仅支持 AI Butler 导出的 .cagepkg v1 文件。")
+            raise ImportFailure("仅支持 .cagepkg v1 文件。")
         salt, nonce, aad, data, mac = (base64.b64decode(f[key], validate=True)
                                       for key in ("salt", "nonce", "aad", "ciphertext", "mac"))
         if len(salt) != 16 or len(nonce) != 16 or len(mac) != 32 or aad != b"ai-butler-cage-bundle:v1":
@@ -46,12 +154,7 @@ def unpack(raw, password):
 
         # Verify before decoding. No paths, node definitions or executable files
         # from the payload ever become instructions to the importer.
-        prefix = keys[:32] + nonce
-        compressed = bytearray(len(data))
-        for start in range(0, len(data), 32):
-            stream = hashlib.sha256(prefix + (start // 32).to_bytes(4, "big")).digest()
-            block = data[start:start+32]
-            compressed[start:start+32] = bytes(a ^ b for a, b in zip(block, stream))
+        compressed = crypt_blocks(data, keys[:32], nonce)
         with gzip.GzipFile(fileobj=io.BytesIO(compressed)) as src:
             content = src.read(MAX_CONTENT + 1)
         if len(content) > MAX_CONTENT:
@@ -62,8 +165,11 @@ def unpack(raw, password):
         check_paths(payload)
         node, line = package_line(payload)
         auth, oauth = authorizations(payload)
-        return dict(preferences(payload, oauth), node=node, line=line,
+        settings = dict(preferences(payload, oauth), node=node, line=line,
                     needs_front=bool(node), **browser_cookies(payload), **auth)
+        if for_export:
+            return {"settings": settings, "account": account_data(payload, settings)}
+        return settings
     except (KeyError, ValueError, TypeError, AttributeError, RecursionError, EOFError, OSError, zlib.error):
         raise ImportFailure("环境包内容不完整或格式错误，请重新导出。") from None
 
@@ -192,7 +298,8 @@ def preferences(payload, oauth):
     if plan == "Max" and tier in ("default_claude_max_5x", "default_claude_max_20x"):
         plan += " " + tier.rsplit("_", 1)[1]
     return dict(label=label.strip() or "Claude", email=email, plan=plan, code_present=bool(oauth),
-                width=width, height=height)
+                width=width, height=height, device_only=payload.get("deviceOnly") is True,
+                **device_settings(identity, width, height))
 
 
 def code_metadata(payload):

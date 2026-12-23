@@ -33,10 +33,11 @@ async function tool(name, args = {}) {
 }
 function show(id) {
   for (const section of document.querySelectorAll("section")) section.hidden = section.id !== id;
-  el("history").hidden = id === "review" || id === "confirm";
-  el("mode").hidden = id !== "review" && id !== "pick";
+  el("history").hidden = !["pick", "done", "finished"].includes(id);
+  if (id !== "confirm") el("import").textContent = "导入账号数据";
+
   if (id !== "review" && id !== "confirm") {
-    preview = null;
+    preview = packageInfo = null;
     el("label").value = "";
     document.querySelectorAll("#review dd[id], #summary, #effect").forEach(item => item.textContent = "");
   }
@@ -61,7 +62,7 @@ async function run(message, action) {
 }
 function saved(records, created = false) {
   show("saved");
-  el("hint").textContent = created ? "独立环境已创建。打开后配置本机线路；初始化时恢复包内浏览器及客户端授权，请分别打开确认登录状态。" :
+  el("hint").textContent = created ? "独立容器配置已保存。打开后配置网络并完成初始化，包内提供的授权需在客户端确认。" :
     records.length ? "打开时使用独立窗口，当前工作台保持不变。" : "还没有导入过环境。";
   el("items").replaceChildren();
   for (const record of records) {
@@ -82,15 +83,52 @@ function saved(records, created = false) {
     el("items").append(row);
   }
 }
+let packageInfo;
+const selected = name => document.querySelector('input[name="' + name + '"]:checked').value;
 function updateMode() {
-  const local = el("inplace").checked;
-  document.querySelector("main").classList.toggle("separate", !local);
-  el("create").textContent = local ? "下一步：配置网络" : "创建独立环境";
-  el("modeHint").textContent = local ? "先配置中转和出口，通过联网检查后恢复包内账号登录态与客户端授权。"
-    : "新建独立环境，恢复包内浏览器与客户端授权及显示尺寸，网络需另行配置。";
+  const separate = selected("mode") === "separate";
+  const account = selected("mode") === "account";
+  document.querySelector("main").classList.toggle("separate", separate);
+  el("create").textContent = separate ? "创建独立容器" : "下一步：配置网络";
+  el("labelTitle").textContent = separate ? "容器名称" : "账号名称";
+  el("labelTitle").hidden = el("label").hidden = !separate && Boolean(packageInfo.device_only);
+  el("sizeRow").hidden = account;
+  el("hardwareRow").hidden = el("compatibility").hidden = account || !packageInfo.has_device;
+  el("locationRow").hidden = !(packageInfo.country || packageInfo.timezone);
+  el("hardware").textContent = "主机名、系统标识、网卡和网关地址";
+  el("location").textContent = [packageInfo.country, packageInfo.timezone].filter(Boolean).join(" · ");
 }
-el("inplace").onchange = updateMode;
-updateMode();
+el("mode").onchange = updateMode;
+el("export").onclick = () => show("exportView");
+el("home").onclick = el("exportBack").onclick = () => show("pick");
+el("exportView").onchange = () => {
+  const disk = selected("source") === "disk";
+  el("diskHint").hidden = !disk;
+  el("save").textContent = disk ? "备份整盘" : "导出轻量包";
+};
+function finish(title, detail) {
+  show("finished");
+  el("finishTitle").textContent = title;
+  el("finishDetail").textContent = detail;
+  el("finishTitle").focus();
+}
+async function waitFor(result, name, args) {
+  while (result.running) {
+    await new Promise(resolve => setTimeout(resolve, 1500));
+    result = await tool(name, args);
+  }
+}
+el("save").onclick = () => run("请在系统窗口中选择文件并设置密码…", async () => {
+  const source = selected("source");
+  const result = await tool("export_package", {source});
+  if (result.cancelled) return;
+  if (result.running) {
+    el("message").textContent = "正在加密备份整盘，完成前请保持此页面打开…";
+    await waitFor(result, "backup_status");
+  }
+  finish(source === "disk" ? "整盘备份已保存" : "轻量包已导出",
+    source === "disk" ? "请妥善保存 .tar.gz.age 文件和密码。用 age 解密后可提取磁盘。" : "在目标电脑选择已保存的 .cagepkg 文件并输入密码即可导入。");
+});
 el("back").onclick = el("cancel").onclick = () => run("正在清除预览…", async () => {
   await tool("cancel_preview");
   show("pick");
@@ -102,10 +140,21 @@ el("choose").onclick = () => run("请在系统窗口中选择文件并输入密�
   if (typeof info.can_replace !== "boolean") throw new Error("请重新加载插件后再导入。");
   show("review");
   preview = info.preview;
+  packageInfo = info;
+  el("overwriteChoice").hidden = !info.can_overwrite;
+  el("accountChoice").hidden = Boolean(info.device_only);
+  el("newHint").textContent = info.has_device ? "使用包内设备和显示配置，当前环境保持不变。" : "使用新设备和包内显示尺寸，当前环境保持不变。";
+  el("limit").textContent = !info.has_device ? "包内没有硬件信息。" : !info.can_overwrite ? "当前环境已有账号或待确认的登录，不能覆盖设备。" : "";
+  for (const key of ["email", "plan", "web", "cookies", "code", "desktop"]) el(key).parentElement.hidden = Boolean(info.device_only);
+  document.querySelector('input[value="' + (info.has_device ? "separate" : "account") + '"]').checked = true;
+  updateMode();
   el("label").value = info.label;
   el("email").textContent = info.email || "未提供邮箱";
   el("plan").textContent = info.plan || "未标注";
   el("line").textContent = info.line;
+  el("exitChoice").hidden = !info.can_replace;
+  el("useExit").checked = info.can_replace;
+  el("useExit").onchange();
   el("web").textContent = info.web_session ? "有未过期的登录记录，待网站确认" : "需要登录";
   el("cookies").textContent = "将导入 " + info.cookie_count + " 条";
   const detail = document.createElement("small");
@@ -121,9 +170,13 @@ el("choose").onclick = () => run("请在系统窗口中选择文件并输入密�
   }
   el("display").textContent = info.width + " × " + info.height;
 });
+el("useExit").onchange = () => {
+  el("exitHint").textContent = el("useExit").checked ? "" : "使用本机线路，仍需通过联网检查";
+};
 async function configureNetwork() {
   if (!networkSetupAvailable) throw new Error("当前工作台尚不支持导入时配置网络，请更新工作台后重试。");
-  const network = await tool("prepare_network", {preview});
+  const local = packageInfo.can_replace && !el("useExit").checked;
+  const network = await tool(local ? "use_local_network" : "prepare_network", {preview});
   const result = await request("ui/configureNetwork", network.exit_node_id ? {exitNodeID: network.exit_node_id} : {});
   if (!result.configured) {
     show("review");
@@ -133,12 +186,21 @@ async function configureNetwork() {
   show("confirm");
   el("summary").textContent = "网络已就绪。将导入「" + el("label").value.trim() + "」的浏览器登录态及包内提供的 Code、Desktop 授权。";
   el("effect").textContent = "保留已有账号和数据。网络已按上一步的配置应用，取消账号导入不会撤销网络设置。";
+  const overwrite = selected("mode") === "overwrite";
+  el("question").textContent = overwrite ? "确认覆盖本机设备" : "导入账号数据";
+  el("import").textContent = overwrite ? "覆盖并重启" : "导入账号数据";
+  el("cancel").textContent = overwrite ? "取消迁移" : "取消账号导入";
+  if (overwrite) {
+    el("summary").textContent = "当前环境将停止并重启。请先保存正在进行的工作。";
+    el("effect").textContent = "保留现有磁盘，替换主机名、系统标识、网卡地址和显示设置。" +
+      (packageInfo.device_only ? "此包不含账号。" : "设备和网络核对通过后才会添加账号。");
+  }
   el("question").focus();
 }
 el("create").onclick = () => run("正在准备网络配置…", async () => {
   const label = el("label").value.trim();
-  if (!label) throw new Error("请填写账号名称。");
-  if (!el("inplace").checked) {
+  if (!label && !el("label").hidden) throw new Error("请填写名称。");
+  if (selected("mode") === "separate") {
     saved([await tool("create_profile", {preview, label})], true);
     return;
   }
@@ -165,9 +227,20 @@ const authorizationOutcomes = {
   pending: "尚未确认恢复结果，请用同一包重试"
 };
 el("import").onclick = () => run("正在恢复账号登录态与客户端授权…", async () => {
+    const overwrite = selected("mode") === "overwrite";
+    if (overwrite && !packageInfo.applied) {
+      el("message").textContent = "正在重启并核对本机设备…";
+      await waitFor(await tool("migrate_device", {preview}), "migration_status", {preview});
+      packageInfo.applied = true;
+      if (packageInfo.device_only) {
+        finish("已更新本机设备", "环境已重启，系统标识和网卡地址已核对。此包不含账号。");
+        return;
+      }
+      el("message").textContent = "设备已更新，正在添加账号…";
+    }
     const record = await tool("import_here", {preview, label: el("label").value.trim()});
     show("done");
-    el("created").textContent = "已导入「" + record.label + "」";
+    el("created").textContent = (overwrite ? "设备已更新，已导入「" : "已导入「") + record.label + "」";
     const cookies = record.cookies === "restored" ? "已恢复 " + record.cookie_count + " 条浏览器 Cookie。"
       : record.cookies === "kept" ? "已保留此前导入的浏览器登录态。"
       : record.cookies === "pending" ? "账号已保留，登录数据尚未全部恢复。请重新选择同一环境包重试，将继续使用该账号。"

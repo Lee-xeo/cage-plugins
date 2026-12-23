@@ -1,0 +1,235 @@
+"""Synthetic device migration and package round trips."""
+import json
+import os
+from pathlib import Path
+import subprocess
+from unittest.mock import patch
+import tempfile
+import unittest
+
+from scripts.test_environment_import import bundle, native, server, fixture, PASSWORD, TEST_UUID, with_exit
+
+
+DEVICE = {"hostname": "DESKTOP-TEST", "uuid": TEST_UUID, "macAddress": "02:01:02:03:04:05",
+          "gatewayMacAddress": "06:01:02:03:04:05", "systemSerial": "SERIAL123456",
+          "boardSerial": "BOARD1234567", "chassisSerial": "FRAME1234567"}
+MID = "1234567890abcdef0123456789abcdef"
+
+
+def device_package(data):
+    with_exit(data)
+    data["cageIdentity"].update(vmGuestIdentity=dict(DEVICE, machineId=MID),
+                                vmMachineId=MID, vmHostname=DEVICE["hostname"],
+                                boundCountry="MY", boundTimezone="Asia/Kuala_Lumpur",
+                                browserEngine="vm", rules={"name": "PRIVATE"})
+
+
+class MigrationTest(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.app = server.Importer(self.root / "imports")
+        self.source = self.root / "original.cagepkg"
+        self.source.write_text(json.dumps(fixture(device_package, 10000)))
+
+    def preview(self, path):
+        with patch.object(native, "dialog", side_effect=[str(path), PASSWORD]):
+            return self.app.call("preview_package", {})
+
+    def test_conflicting_machine_ids_do_not_create_an_unrelated_device(self):
+        def conflict(data):
+            device_package(data)
+            data["cageIdentity"]["vmMachineId"] = "a" * 32
+        with self.assertRaisesRegex(bundle.ImportFailure, "不一致"):
+            bundle.unpack(json.dumps(fixture(conflict, 10000)), PASSWORD)
+
+    def test_migration_preview_keeps_raw_identifiers_private(self):
+        info = self.preview(self.source)
+        self.assertTrue(info["has_device"])
+        self.assertEqual(info["country"], "MY")
+        self.assertEqual(info["timezone"], "Asia/Kuala_Lumpur")
+        for item in [*DEVICE.values(), MID, "PRIVATE", "SECRET", "EXIT-PASS"]:
+            self.assertNotIn(item, json.dumps(info))
+        self.assertEqual(self.app.preview[1]["migration"], {"hardware": DEVICE, "machineId": MID})
+
+    def test_export_roundtrip(self):
+        snapshot = dict(migration=dict(hardware=DEVICE, machineId=MID), width=1600, height=900,
+                        browserWidth=1024, browserHeight=720, webgl="disabled", canvas="blocked",
+                        country="MY", timezone="Asia/Kuala_Lumpur", proxy="PRIVATE")
+        target = self.root / "saved.cagepkg"
+        with patch.object(native, "snapshot", return_value=snapshot), \
+                patch.object(native, "dialog", side_effect=[str(target), PASSWORD, PASSWORD]):
+            result = self.app.call("export_package", {"source": "device"})
+        self.assertNotIn(str(self.root), json.dumps(result))
+        self.assertNotIn(MID, target.read_text())
+        with self.assertRaises(bundle.ImportFailure):
+            bundle.unpack(target.read_bytes(), "wrong-key")
+        info = self.preview(target)
+        self.assertFalse(info["can_replace"])
+        self.assertTrue(info["device_only"])
+        settings = self.app.preview[1]
+        self.assertEqual(settings["migration"], snapshot["migration"])
+        self.assertNotIn("PRIVATE", json.dumps(settings))
+        self.assertEqual(settings["display"]["browser_width"], 1024)
+        with self.assertRaises(bundle.ImportFailure):
+            self.app.call("import_here", info)
+        with patch.object(native, "dialog", side_effect=[str(target), PASSWORD, PASSWORD]), \
+                patch.object(native, "snapshot", return_value=snapshot), self.assertRaises(bundle.ImportFailure):
+            self.app.call("export_package", {"source": "device"})
+        self.assertEqual(self.preview(target)["width"], 1600)
+
+    @unittest.skipUnless(os.getenv("MIGRATION_TEST_CLI"), "Requires a built local CLI")
+    def test_real_cli_accepts_only_valid_unopened_devices(self):
+        cli = Path(os.environ["MIGRATION_TEST_CLI"])
+        info = self.preview(self.source)
+        with patch.object(native, "binaries", return_value=(cli,cli)):
+            created = self.app.call("create_profile", info)
+            profile = self.app.root / created["id"]
+            guest = json.loads((profile / "guest-profile.json").read_bytes())
+            self.assertEqual(guest["migration"], dict(hardware=DEVICE, machineId=MID))
+            config = json.loads((profile / "config.json").read_bytes())
+            self.assertEqual(config["exit_policy"]["country_code"], "MY")
+            self.assertEqual(config["timezone"], "Asia/Kuala_Lumpur")
+            self.assertNotIn("EXIT-PASS", json.dumps(config))
+            info = self.preview(self.source)
+            self.app.preview[1]["migration"]["hardware"]["macAddress"] = "ff:ff:ff:ff:ff:ff"
+            with self.assertRaises(bundle.ImportFailure):
+                self.app.call("create_profile", dict(info, label="Invalid"))
+            self.assertEqual(self.app.call("list_profiles", {})["profiles"], [created])
+
+    def test_repackage_user_selected_account_excludes_network(self):
+        source = bundle.unpack(self.source.read_bytes(), PASSWORD, for_export=True)
+        snapshot = dict(migration=dict(hardware=DEVICE, machineId=MID), width=1600, height=900,
+                        browserWidth=1024, browserHeight=720, webgl="native", canvas="native",
+                        country="MY", timezone="Asia/Kuala_Lumpur")
+        content = bundle.export_payload(snapshot, source)
+        self.assertFalse(content["deviceOnly"])
+        for key in ["proxyConfig", "keyringUnlockSecret", "workspaceFiles", "PRIVATE", "EXIT-PASS"]:
+            self.assertNotIn(key, json.dumps(content))
+        decoded = bundle.unpack(bundle.pack(content, PASSWORD), PASSWORD)
+        self.assertEqual(decoded["cookies"], source["settings"]["cookies"])
+        self.assertIsNone(decoded["node"])
+        snapshot["migration"]["machineId"] = "b" * 32
+        with self.assertRaises(bundle.ImportFailure):
+            bundle.export_payload(snapshot, source)
+
+    def test_account_added_during_preview_blocks_device_change(self):
+        info = self.preview(self.source)
+        self.assertTrue(info["can_overwrite"])
+        (self.root / "claude-accounts.json").write_text(json.dumps({"accounts": [{"id": "existing"}]}))
+        with patch.object(server.current, "agent") as api, self.assertRaises(bundle.ImportFailure):
+            self.app.call("migrate_device", info)
+        api.assert_not_called()
+        self.assertFalse(self.preview(self.source)["can_overwrite"])
+
+    def test_account_waits_for_device_verification(self):
+        info = self.preview(self.source)
+        self.app.preview[1]["network_prepared"] = True
+        responses = [{"network_open": True}, {"http_status": 200, "body": {
+            "kind": "device-migration", "id": "job", "running": True}},
+            {"id": "job", "running": True}, {"id": "job", "running": False}]
+        with patch.object(server.current, "agent", side_effect=responses), \
+                patch.object(server.current, "create", return_value={"label": "Done"}) as create:
+            self.app.call("migrate_device", info)
+            self.assertTrue(self.app.call("migration_status", info)["running"])
+            with self.assertRaises(bundle.ImportFailure):
+                self.app.call("import_here", info)
+            create.assert_not_called()
+            self.assertFalse(self.app.call("migration_status", info)["running"])
+            self.app.call("import_here", info)
+            create.assert_called_once()
+
+    def test_disk_backup_requires_confirmation_from_process(self):
+        from io import BytesIO
+        from unittest.mock import Mock
+        for code in (0, 1):
+            proc = Mock(returncode=code, stdout=BytesIO(b'{"backed_up":true}'))
+            proc.poll.side_effect = [None, code]
+            with patch.object(native, "export", return_value=proc):
+                self.assertTrue(self.app.call("export_package", {"source": "disk"})["running"])
+                self.assertTrue(self.app.call("backup_status", {})["running"])
+                if code:
+                    with self.assertRaises(bundle.ImportFailure):
+                        self.app.call("backup_status", {})
+                else:
+                    self.assertFalse(self.app.call("backup_status", {})["running"])
+
+    def test_windows_diagnostic_stays_local_and_never_copies_secrets(self):
+        info = self.preview(self.source)
+        (self.root / "config.json").write_text("{}")
+        failure = PermissionError(13, "EXIT-PASS", r"D:\Research\secret-user\cage.exe")
+        failure.winerror = 5
+        with patch.object(native, "binaries", side_effect=failure):
+            reply = self.app.respond("tools/call", {"name": "prepare_network", "arguments": info})
+        self.assertTrue(reply["isError"])
+        message = reply["content"][0]["text"]
+        self.assertIn("PermissionError", message)
+        self.assertIn("winerror=5", message)
+        log = (self.root / "environment-import-error.json").read_text()
+        self.assertIn("proxy.import", log)
+        self.assertIn("current.py", log)
+        for secret in ("EXIT-PASS", "secret-user", "Research", "198.51.100.24", str(self.root)):
+            self.assertNotIn(secret, log + message)
+
+    def test_cli_failure_and_malformed_output_have_different_diagnostics(self):
+        (self.root / "config.json").write_text("{}")
+        for code, output, expected in (
+            (1, b'{"status":"error","error":{"code":"account_locked","http_status":423,"message":"SECRET"}}', "account_locked"),
+            (0, b"SECRET (bad output)", "JSONDecodeError"),
+            (0, json.dumps({"config_path": str(self.root / "config.json"), "status":"completed",
+                            "data":{}}).encode(), "proxy_import"),
+        ):
+            info = self.preview(self.source)
+            with patch.object(native, "binaries", return_value=(Path("cage.exe"), None)), \
+                    patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], code, output, b"SECRET")):
+                reply = self.app.respond("tools/call", {"name":"prepare_network","arguments":info})
+            self.assertTrue(reply["isError"])
+            self.assertIn(expected, reply["content"][0]["text"])
+            self.assertNotIn("SECRET", json.dumps(reply) + (self.root / "environment-import-error.json").read_text())
+
+    def test_retry_only_queries_status_and_local_choice_skips_import(self):
+        info = self.preview(self.source)
+        response = {"proxy_import": {"source_id": "added", "imported": 1, "skipped": 0}}
+        with patch.object(server.current, "agent", side_effect=[response, OSError(), {
+                "sources": [{"id": "added", "nodes": [{"id": "out"}]}]}]) as api:
+            self.assertTrue(self.app.respond("tools/call", {"name":"prepare_network","arguments":info})["isError"])
+            self.assertEqual(self.app.call("prepare_network", info), {"exit_node_id":"out"})
+            self.assertEqual([c.args[2] for c in api.call_args_list], ["proxy.import","proxy.status","proxy.status"])
+        with patch.object(server.current, "agent") as api:
+            self.assertEqual(self.app.call("use_local_network", info), {"exit_node_id":""})
+            self.assertFalse(self.app.preview[1].get("network_node"))
+            api.assert_not_called()
+        with patch.object(server.current, "agent", side_effect=[{"ready":True,"vm_running":True},{"network_open":False}]), \
+                self.assertRaisesRegex(bundle.ImportFailure, "尚未就绪"):
+            self.app.call("import_here", info)
+
+    def test_windows_separate_drives_and_registry_views(self):
+        import sys
+        from pathlib import PureWindowsPath
+        from unittest.mock import MagicMock
+        registry = MagicMock(KEY_READ=1, KEY_WOW64_64KEY=256, KEY_WOW64_32KEY=512)
+        registry.OpenKey.side_effect = [FileNotFoundError(), MagicMock()]
+        registry.QueryValueEx.return_value = (r"D:\Cage\App", 1)
+
+        class LocalWindowsPath(PureWindowsPath):
+            def is_file(self):
+                return True
+
+            def is_symlink(self):
+                return False
+
+        profile = LocalWindowsPath(r"C:\Users\研究者\.claude-cage")
+        config = profile / "config.json"
+        def run(command, **opts):
+            self.assertEqual(command[0], r"D:\Cage\App\resources\cage.exe")
+            self.assertEqual(command[command.index("--config") + 1], str(config))
+            self.assertNotIn("EXIT-PASS", str(command))
+            result = dict(status="completed", config_path=str(config), data={"network_open":True})
+            return subprocess.CompletedProcess(command, 0, json.dumps(result).encode(), b"")
+
+        with patch.dict(sys.modules, winreg=registry), patch.object(sys, "platform", "win32"), \
+                patch.object(native, "Path", LocalWindowsPath), patch.object(server.current, "Path", LocalWindowsPath), \
+                patch.object(subprocess, "run", side_effect=run):
+            self.assertTrue(server.current.agent(profile, "call", "proxy.status")["network_open"])
+        self.assertEqual([call.args[3] for call in registry.OpenKey.call_args_list], [257, 513])
