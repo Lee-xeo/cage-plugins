@@ -58,9 +58,10 @@ def run_agent(profile, command, body, deadline, allow_pending):
                         "authentication_failed", "unsupported_operation", "request_rejected",
                         "user_action_required", "invalid_input", "job_failed", "operation_failed",
                         "job_canceled", "outcome_unknown", "wait_timeout", "job_not_found",
-                        "service_unavailable", "unknown_operation", "network_check_failed"):
+                        "service_unavailable", "unknown_operation", "network_check_failed", "controller_mismatch"):
             code = "cli_failed"
         message = {
+            "controller_mismatch": "当前程序与运行中的工作台不匹配，请从同一份 Cage 重新打开插件。",
             "account_locked": "请先解锁本机工作台。",
             "account_missing": "请先完成本机工作台的账号设置。",
             "service_busy": "工作台正在处理其他任务，请稍后再试。",

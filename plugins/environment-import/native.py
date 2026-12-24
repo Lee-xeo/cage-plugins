@@ -93,35 +93,27 @@ def select(*, for_export=False, deadline=None):
     return None if password is None else unpack(data, password, for_export=for_export)
 
 
+# Only the migration service needs this path. Do not pass it to dialogs
+# or to programs started by the service.
+_EXECUTABLE = os.environ.pop("WORKBENCH_EXECUTABLE", "")
+
+
 def binaries():
+    cli = Path(_EXECUTABLE)
+    if not cli.is_absolute() or not cli.is_file() or (cli.parent / "client-only").exists():
+        raise ImportFailure("无法定位启动插件的 Cage，请使用支持容器迁移的完整版重新打开插件。")
     if sys.platform == "darwin":
-        for apps in (Path.home() / "Applications", Path("/Applications")):
-            root = apps / "Cage.app/Contents"
-            if (root / "Resources/cage").is_file():
-                return root / "Resources/cage", root / "MacOS/Cage"
+        desktop = cli.parent.parent / "MacOS/Cage"
     elif sys.platform == "win32":
-        import winreg
-        key_path = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\ClaudeCage"
-        # Python and the NSIS installer need not have the same bitness.
-        for view in (winreg.KEY_WOW64_64KEY, winreg.KEY_WOW64_32KEY):
-            try:
-                with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key_path, 0, winreg.KEY_READ | view) as key:
-                    folder = Path(winreg.QueryValueEx(key, "InstallLocation")[0])
-                cli = folder / "resources/cage.exe"
-                if folder.is_absolute() and cli.is_file():
-                    return cli, folder / "Cage.exe"
-            except FileNotFoundError:
-                if view == winreg.KEY_WOW64_32KEY:
-                    raise
-        raise ImportFailure("注册表中的应用目录缺少 resources\\cage.exe，请检查完整版安装位置。")
+        desktop = cli.parent.parent / "Cage.exe"
     else:
-        return Path("/usr/lib/claude-cage/cage"), Path("/usr/bin/cage-desktop")
-    raise ImportFailure("请先将完整版应用安装到应用程序目录。")
+        desktop = cli.parent / "cage-desktop"
+    return cli, desktop
 
 
 def start(profile, initialize=False):
     cli, desktop = binaries()
-    if not cli.is_file() or not desktop.is_file() or (cli.parent / "client-only").exists():
+    if not desktop.is_file():
         raise ImportFailure("找不到完整版应用，请检查安装位置。")
     opts = dict(env=dict(os.environ, CLAUDE_CAGE_CONFIG=str(profile / "config.json")),
                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

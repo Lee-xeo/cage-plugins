@@ -1,6 +1,9 @@
 """Synthetic device migration and package round trips."""
 import json
+import importlib.util
 import os
+import secrets
+import shutil
 from pathlib import Path
 import subprocess
 from unittest.mock import patch
@@ -25,6 +28,48 @@ def device_package(data):
                                 vmMachineId=MID, vmHostname=DEVICE["hostname"],
                                 boundCountry="MY", boundTimezone="Asia/Kuala_Lumpur",
                                 browserEngine="vm", rules={"name": "PRIVATE"})
+
+
+class LaunchingApplicationTest(unittest.TestCase):
+    def load_native(self, executable):
+        spec = importlib.util.spec_from_file_location("migration_native", native.__file__)
+        module = importlib.util.module_from_spec(spec)
+        with patch.dict(os.environ, {"WORKBENCH_EXECUTABLE": str(executable)}):
+            spec.loader.exec_module(module)
+            self.assertNotIn("WORKBENCH_EXECUTABLE", os.environ)
+        return module
+
+    def test_commands_and_windows_follow_the_launching_installation(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder) / "Second installation"
+            profile = root / "profile"
+            profile.mkdir(parents=True)
+            (profile / "config.json").write_text("{}")
+            for platform, backend, window in (
+                ("darwin", "Test.app/Contents/Resources/cage", "Test.app/Contents/MacOS/Cage"),
+                ("win32", "resources/cage.exe", "Cage.exe"),
+                ("linux", "cage", "cage-desktop"),
+            ):
+                cli, desktop = root / backend, root / window
+                for file in (cli, desktop):
+                    file.parent.mkdir(parents=True, exist_ok=True)
+                    file.touch()
+                tool = self.load_native(cli)
+                with self.subTest(platform=platform), patch.object(tool.sys, "platform", platform), \
+                        patch.object(subprocess, "CREATE_NEW_PROCESS_GROUP", 512, create=True), \
+                        patch.object(subprocess, "Popen") as launch:
+                    self.assertEqual(tool.binaries(), (cli, desktop))
+                    tool.start(profile)
+                    self.assertEqual(launch.call_args.args[0], [str(desktop)])
+                    self.assertEqual(launch.call_args.kwargs["env"]["CLAUDE_CAGE_CONFIG"], str(profile / "config.json"))
+                    cli.unlink()
+                    with self.assertRaises(bundle.ImportFailure):
+                        tool.binaries()
+
+    def test_no_fallback_to_another_installation(self):
+        for path in ("", "relative/cage"):
+            with self.assertRaises(bundle.ImportFailure):
+                self.load_native(path).binaries()
 
 
 class MigrationTest(unittest.TestCase):
@@ -84,6 +129,52 @@ class MigrationTest(unittest.TestCase):
                 patch.object(native, "snapshot", return_value=snapshot), self.assertRaises(bundle.ImportFailure):
             self.app.call("export_package", {"source": "device"})
         self.assertEqual(self.preview(target)["width"], 1600)
+
+    @unittest.skipUnless(os.getenv("MIGRATION_TEST_CLI"), "Requires a built local CLI")
+    def test_stopped_workbench_imports_one_exit_with_its_own_cli(self):
+        cli = Path(os.environ["MIGRATION_TEST_CLI"]).resolve()
+        profile = self.root.resolve()
+        config = profile / "config.json"
+        env = dict(os.environ, CLAUDE_CAGE_CONFIG=str(config), WORKBENCH_EXECUTABLE="unrelated")
+
+        def agent(*args, data=None):
+            command = [cli, "agent", *args, "--config", str(config)]
+            if data is not None:
+                command.extend(["--input", "-"])
+            result = subprocess.run(command, env=env, capture_output=True, timeout=50,
+                                    input=json.dumps(data).encode() if data is not None else b"")
+            reply = json.loads(result.stdout)
+            self.assertEqual(result.returncode, 0, reply.get("error", {}).get("code"))
+            self.assertEqual(Path(reply["config_path"]), config)
+            return reply.get("data")
+
+        def page(name, **arguments):
+            request = dict(plugin="environment-import", view="importer", method="tools/call",
+                           name=name, arguments=arguments)
+            body = agent("request", "POST", "/api/host-tools/call", data=request)["body"]
+            self.assertFalse(body.get("isError"), body.get("content"))
+            return body["structuredContent"]
+
+        agent("init")
+        target = profile / "plugins/environment-import"
+        shutil.copytree(Path(native.__file__).parent, target, ignore=shutil.ignore_patterns("__pycache__"))
+        # Substitute only the OS dialogs in this disposable plugin copy.
+        with (target / "native.py").open("a", encoding="utf-8") as source:
+            source.write(f"\ndef dialog(secret, *args, **kwargs):\n    return {PASSWORD!r} if secret else {str(self.source)!r}\n")
+        try:
+            agent("service.start")
+            password = secrets.token_urlsafe(24)
+            agent("call", "account.create", data=dict(username="tester", password=password, confirm_password=password))
+            preview = page("preview_package")["preview"]
+            node = page("prepare_network", preview=preview)["exit_node_id"]
+            self.assertTrue(node)
+            self.assertEqual(page("prepare_network", preview=preview)["exit_node_id"], node)
+            sources = agent("call", "proxy.status")["sources"]
+            self.assertEqual([n["id"] for source in sources for n in source["nodes"]], [node])
+            self.assertFalse(agent("call", "status")["vm_running"])
+        finally:
+            closed = subprocess.run([cli, "prepare-update", "--json"], env=env, capture_output=True, timeout=20)
+            self.assertEqual(json.loads(closed.stdout)["status"], "prepared")
 
     @unittest.skipUnless(os.getenv("MIGRATION_TEST_CLI"), "Requires a built local CLI")
     def test_real_cli_accepts_only_valid_unopened_devices(self):
@@ -182,6 +273,7 @@ class MigrationTest(unittest.TestCase):
         (self.root / "config.json").write_text("{}")
         for code, output, expected in (
             (1, b'{"status":"error","error":{"code":"account_locked","http_status":423,"message":"SECRET"}}', "account_locked"),
+            (1, b'{"status":"error","error":{"code":"controller_mismatch","message":"SECRET"}}', "controller_mismatch"),
             (0, b"SECRET (bad output)", "JSONDecodeError"),
             (0, json.dumps({"config_path": str(self.root / "config.json"), "status":"completed",
                             "data":{}}).encode(), "proxy_import"),
@@ -210,15 +302,14 @@ class MigrationTest(unittest.TestCase):
                 self.assertRaisesRegex(bundle.ImportFailure, "尚未就绪"):
             self.app.call("import_here", info)
 
-    def test_windows_separate_drives_and_registry_views(self):
+    def test_windows_config_and_running_application_on_separate_drives(self):
         import sys
         from pathlib import PureWindowsPath
-        from unittest.mock import MagicMock
-        registry = MagicMock(KEY_READ=1, KEY_WOW64_64KEY=256, KEY_WOW64_32KEY=512)
-        registry.OpenKey.side_effect = [FileNotFoundError(), MagicMock()]
-        registry.QueryValueEx.return_value = (r"D:\Cage\App", 1)
 
         class LocalWindowsPath(PureWindowsPath):
+            def exists(self):
+                return self.name != "client-only"
+
             def is_file(self):
                 return True
 
@@ -234,11 +325,10 @@ class MigrationTest(unittest.TestCase):
             result = dict(status="completed", config_path=str(config), data={"network_open":True})
             return subprocess.CompletedProcess(command, 0, json.dumps(result).encode(), b"")
 
-        with patch.dict(sys.modules, winreg=registry), patch.object(sys, "platform", "win32"), \
+        with patch.object(native, "_EXECUTABLE", r"D:\Cage\App\resources\cage.exe"), patch.object(sys, "platform", "win32"), \
                 patch.object(native, "Path", LocalWindowsPath), patch.object(server.current, "Path", LocalWindowsPath), \
                 patch.object(subprocess, "run", side_effect=run):
             self.assertTrue(server.current.agent(profile, "call", "proxy.status")["network_open"])
-        self.assertEqual([call.args[3] for call in registry.OpenKey.call_args_list], [257, 513])
 
     def test_export_selected_live_account_with_device_does_not_need_original(self):
         self.source.unlink()
