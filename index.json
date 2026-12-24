@@ -2658,6 +2658,126 @@
       "bytes": 12916
     },
     {
+      "name": "terminal-files",
+      "version": "0.1.0",
+      "description": "Browse folders beside your terminal, copy paths as Bash arguments, and organize files in a table or floating window.",
+      "permissions": [],
+      "author": {
+        "name": "FallaxAura-New"
+      },
+      "i18n": {
+        "zh-CN": {
+          "displayName": "文件目录",
+          "description": "在终端旁用浮窗找文件，点击复制路径或 Bash 参数。也可打开完整列表，调整列顺序、复制和重命名文件。"
+        },
+        "zh-TW": {
+          "displayName": "檔案目錄",
+          "description": "用浮動視窗在終端機旁瀏覽資料夾，按一下即可複製路徑或 Bash 引數。也可以開啟完整清單來調整欄位順序、複製檔案和重新命名。"
+        },
+        "ru": {
+          "displayName": "Файлы для терминала",
+          "description": "Просматривайте папки в отдельной вкладке или в окне поверх терминала. Копируйте пути как аргументы Bash, меняйте порядок столбцов, копируйте и переименовывайте файлы."
+        },
+        "ar": {
+          "displayName": "ملفات الطرفية",
+          "description": "تصفّح المجلدات في جدول أو نافذة عائمة بجوار الطرفية. انسخ المسارات كوسائط Bash، وأعد ترتيب الأعمدة وانسخ الملفات وغيّر أسماءها."
+        },
+        "fa": {
+          "displayName": "فایل‌های ترمینال",
+          "description": "پوشه‌ها را در جدول یا پنجره‌ای شناور کنار ترمینال مرور کنید. مسیرها را به‌صورت آرگومان Bash کپی کنید، ترتیب ستون‌ها را تغییر دهید و فایل‌ها را کپی کنید یا نامشان را تغییر دهید."
+        },
+        "ko": {
+          "displayName": "터미널 파일",
+          "description": "터미널 옆의 플로팅 창에서 폴더를 탐색하고 경로를 Bash 인수로 복사합니다. 전체 목록에서는 열 순서를 바꾸고 파일을 복사하거나 이름을 변경할 수 있습니다."
+        },
+        "es": {
+          "displayName": "Archivos para la terminal",
+          "description": "Explora carpetas en una tabla o una ventana flotante junto a la terminal. Copia rutas como argumentos de Bash, reordena las columnas y copia o cambia el nombre de los archivos."
+        },
+        "my": {
+          "displayName": "တာမီနယ် ဖိုင်များ",
+          "description": "တာမီနယ်ဘေးရှိ ဝင်းဒိုးငယ် သို့မဟုတ် ဇယားထဲတွင် ဖိုင်တွဲများကို ရှာဖွေပြီး လမ်းကြောင်းကို Bash အာဂျူမင့်အဖြစ် ကူးယူပါ။ ကော်လံများကို ပြန်စီနိုင်ပြီး ဖိုင်များကို ကူးယူခြင်းနှင့် အမည်ပြောင်းခြင်း ပြုလုပ်နိုင်သည်။"
+        },
+        "be": {
+          "displayName": "Файлы для тэрмінала",
+          "description": "Праглядайце папкі ў табліцы або ў плаваючым акне побач з тэрміналам. Капіруйце шляхі як аргументы Bash, мяняйце парадак слупкоў, капіруйце і пераназывайце файлы."
+        },
+        "ps": {
+          "displayName": "د ټرمینل دوتنې",
+          "description": "پوښۍ د ټرمینل تر څنګ په لامبوونکې کړکۍ یا جدول کې وګورئ. لارې د Bash د آرګومېنټونو په توګه کاپي کړئ، د ستنو ترتیب بدل کړئ، دوتنې کاپي کړئ او نومونه یې بدل کړئ."
+        },
+        "prs": {
+          "displayName": "فایل‌های ترمینل",
+          "description": "پوشه‌ها را در جدول یا پنجرهٔ شناور در کنار ترمینل ببینید. مسیرها را به‌عنوان آرگومان Bash کاپی کنید، ترتیب ستون‌ها را تغییر دهید و فایل‌ها را کاپی یا تغییر نام کنید."
+        },
+        "am": {
+          "displayName": "የተርሚናል ፋይሎች",
+          "description": "አቃፊዎችን በሰንጠረዥ ወይም ከተርሚናሉ አጠገብ በተንሳፋፊ መስኮት ያስሱ። ዱካዎችን እንደ Bash ነጋሪ እሴቶች ይቅዱ፣ ዓምዶችን ያስተካክሉ፣ ፋይሎችን ይቅዱ እና ስማቸውን ይቀይሩ።"
+        },
+        "so": {
+          "displayName": "Faylasha terminaalka",
+          "description": "Faylasha ka dhex raadi jadwal ama daaqad sabbaynaysa oo ku ag taal terminaalka. Nuqul ka samee waddooyinka si aad ugu isticmaasho Bash, dib u habee tiirarka, nuqul ka samee faylasha ama magacyada ka beddel."
+        },
+        "ti": {
+          "displayName": "ፋይላት ተርሚናል",
+          "description": "ንማህደራት ብሰደቓ ወይ ኣብ ጥቓ ተርሚናል ብዝንሳፈፍ መስኮት ዳህስስ። መንገድታት ከም መወከሲ Bash ቅዳሕ፣ ዓምድታት ኣስተኻኽል፣ ፋይላት ቅዳሕን ስሞም ቀይርን።"
+        },
+        "fr": {
+          "displayName": "Fichiers du terminal",
+          "description": "Parcourez les dossiers dans un tableau ou une fenêtre flottante près du terminal. Copiez les chemins au format Bash, réorganisez les colonnes, copiez et renommez les fichiers."
+        }
+      },
+      "displayName": "Terminal Files",
+      "categories": [
+        "files",
+        "developer"
+      ],
+      "kind": "guest",
+      "engines": {
+        "cage": ">=0.2.1"
+      },
+      "contributes": {
+        "mcpServers": [
+          {
+            "id": "files",
+            "command": [
+              "python3",
+              "-I",
+              "server.py"
+            ]
+          }
+        ],
+        "views": [
+          {
+            "id": "files",
+            "title": "Terminal Files",
+            "entry": "view/index.html",
+            "server": "files"
+          },
+          {
+            "id": "quick-paths",
+            "title": "Quick Paths",
+            "entry": "view/index.html",
+            "server": "files",
+            "presentation": "floating",
+            "width": 610,
+            "height": 415
+          }
+        ]
+      },
+      "runtime": "python3",
+      "source": {
+        "project": "FallaxAura-New/Claude-Cage",
+        "version": "de900f49",
+        "license": "MIT",
+        "url": "https://github.com/FallaxAura-New/Claude-Cage/commit/de900f495b45d17a5736423851264531b46721c4"
+      },
+      "icon": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/plugins/terminal-files/icon.svg",
+      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/terminal-files-0.1.0.tar.gz",
+      "sha256": "3f0a8c9d470433c525b6953fbf4276a0e0ccb49f0c31b06804b0fdb0b608b329",
+      "bytes": 35497
+    },
+    {
       "name": "text-to-speech",
       "version": "0.1.0",
       "description": "Synthesize speech audio and batch video voiceovers using configurable TTS protocols including OpenAI-compatible APIs, Volcengine, MiniMax, ElevenLabs, Azure, DashScope, and custom HTTP endpoints.",
