@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import sqlite3
+from contextlib import closing
 import sys
 import tempfile
 import time
@@ -15,6 +16,17 @@ import subprocess
 # MCP commands, projects and proxy configuration stay in the source profile.
 DESKTOP_AUTH_KEYS = ('oauth:tokenCache', 'oauth:tokenCacheV2', 'oauth:staleSessionLatch',
                      'oauth:everydayRevokeOwed', 'oauth:everydayRevokeOwedUnreadable')
+
+
+def login_config(name, content):
+    # Only the browser encryption metadata and Desktop grants belong to a
+    # login transfer. Other configuration can contain proxy and command settings.
+    data = json.loads(content)
+    if not isinstance(data, dict):
+        raise ValueError('Invalid application configuration')
+    keys = ('os_crypt',) if name == 'Local State' else DESKTOP_AUTH_KEYS
+    selected = {key: data[key] for key in keys if key in data}
+    return encoded_json(selected) if selected else None
 
 
 def login_file(name, engine):
@@ -92,15 +104,15 @@ def read_login_files(root, engine, boundary=None):
                 # SQLite's backup API includes those rows in one portable file.
                 with tempfile.TemporaryDirectory(prefix='.login-snapshot-') as snapshot_folder:
                     target = Path(snapshot_folder) / 'data.sqlite'
-                    with sqlite3.connect(path.as_uri() + '?mode=ro', uri=True) as source, sqlite3.connect(target) as copy:
+                    with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True)) as source, \
+                            closing(sqlite3.connect(target)) as copy:
                         source.backup(copy)
                         copy.execute('PRAGMA journal_mode=DELETE')
                     content = target.read_bytes()
-            if engine == 'chrome' and relative == 'Local State':
-                content = encoded_json({'os_crypt': json.loads(content).get('os_crypt', {})})
-            if engine == 'desktop' and relative == 'config.json':
-                config = json.loads(content)
-                content = encoded_json({k: config[k] for k in DESKTOP_AUTH_KEYS if k in config})
+            if relative in ('Local State', 'config.json'):
+                content = login_config(relative, content)
+                if not content:
+                    continue
             size += len(content)
             if size > 40 << 20:
                 raise ValueError('Login data exceeds the lightweight package limit')
@@ -354,8 +366,10 @@ def restore_account(config, home):
         raise ValueError('Invalid account')
     home.mkdir(mode=0o700, exist_ok=True)
     restore_browser(config.get('browser_state'), home, account)
-    result = {'cookie_count': restore_profile(config, home) if config.get('cookies') and not config.get('browser_state') else 0,
-              'code': 'missing', 'desktop': 'missing'}
+    count = restore_profile(config, home) if config.get('cookies') and not config.get('browser_state') else 0
+    result = {'cookie_count': count or 0, 'code': 'missing', 'desktop': 'missing'}
+    if count is None:
+        result['browser_kept'] = True
     for name, operation in [('code', restore_code), ('desktop', restore_desktop)]:
         try:
             result[name] = operation(config.get(name + '_auth'), home, config.get('code_account', account) if name == 'code' else account)
@@ -402,13 +416,14 @@ def restore_profile(config, home):
     if target.is_symlink() or marker.is_symlink():
         raise ValueError('Invalid database path')
     if marker.exists():
-        return cookie_count(target)
+        # The browser may have added or removed records since the first import.
+        return None
     if target.exists():
-        with sqlite3.connect(target.as_uri() + '?mode=ro', uri=True) as existing:
+        with closing(sqlite3.connect(target.as_uri() + '?mode=ro', uri=True)) as existing:
             try:
                 if existing.execute('SELECT complete FROM browser_data_import').fetchone() == (1,):
                     marker.touch(mode=0o600)
-                    return cookie_count(target)
+                    return None
             except sqlite3.OperationalError:
                 pass
     if target.exists() or any(os.path.lexists(profile / name) for name in ('lock', '.parentlock', 'parent.lock')):
@@ -417,7 +432,7 @@ def restore_profile(config, home):
     fd, temporary = tempfile.mkstemp(prefix='.cookies-', dir=profile)
     os.close(fd)
     try:
-        with sqlite3.connect(temporary) as db:
+        with closing(sqlite3.connect(temporary)) as db:
             db.execute('''CREATE TABLE moz_cookies (
                 id INTEGER PRIMARY KEY, originAttributes TEXT NOT NULL DEFAULT '',
                 name TEXT, value TEXT, host TEXT, path TEXT, expiry INTEGER,
@@ -435,18 +450,14 @@ def restore_profile(config, home):
                 if c['expiry'] > time.time_ns() // 1000000:
                     db.execute('INSERT INTO moz_cookies (' + ','.join(columns) +
                                ') VALUES (' + ','.join('?' for _ in columns) + ')', [c[k] for k in columns])
+            imported = db.execute('SELECT count(*) FROM moz_cookies').fetchone()[0]
             db.commit()
         # Link publishes without replacing an existing database.
         os.link(temporary, target)
         marker.touch(mode=0o600)
-        return cookie_count(target)
+        return imported
     finally:
         os.unlink(temporary)
-
-
-def cookie_count(target):
-    with sqlite3.connect(target.as_uri() + '?mode=ro', uri=True) as db:
-        return db.execute('SELECT count(*) FROM moz_cookies').fetchone()[0]
 
 
 def main():

@@ -58,9 +58,10 @@ def run_agent(profile, command, body, deadline, allow_pending):
                         "authentication_failed", "unsupported_operation", "request_rejected",
                         "user_action_required", "invalid_input", "job_failed", "operation_failed",
                         "job_canceled", "outcome_unknown", "wait_timeout", "job_not_found",
-                        "service_unavailable", "unknown_operation", "network_check_failed"):
+                        "service_unavailable", "unknown_operation", "network_check_failed", "controller_mismatch"):
             code = "cli_failed"
         message = {
+            "controller_mismatch": "当前程序与运行中的工作台不匹配，请从同一份 Cage 重新打开插件。",
             "account_locked": "请先解锁本机工作台。",
             "account_missing": "请先完成本机工作台的账号设置。",
             "service_busy": "工作台正在处理其他任务，请稍后再试。",
@@ -77,10 +78,14 @@ def run_agent(profile, command, body, deadline, allow_pending):
 
 def guest_login_data(profile, payload, timeout=30):
     cli, _ = native.binaries()
-    program = Path(__file__).with_name("restore.py").read_text(encoding="utf-8")
+    # Quoting the full helper for SSH can exceed the Windows command line
+    # limit. Only the fixed-size prefix from the installed plugin is code.
+    # The rest of stdin stays JSON, including any package-supplied strings.
+    program = Path(__file__).with_name("restore.py").read_bytes()
+    loader = f"import sys; exec(compile(sys.stdin.buffer.read({len(program)}), 'restore.py', 'exec'))"
     proc = subprocess.run(
-        [str(cli), "run", "--workdir", "/tmp", "python3", "-I", "-c", program, "--stdin"],
-        env=native.environment(profile), input=json.dumps(payload).encode(), capture_output=True,
+        [str(cli), "run", "--workdir", "/tmp", "python3", "-I", "-c", loader, "--stdin"],
+        env=native.environment(profile), input=program + json.dumps(payload).encode(), capture_output=True,
         timeout=timeout, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     if proc.returncode:
         raise ImportFailure("未能完整读取或恢复登录数据。请检查账号浏览器和 Desktop，原有数据已保留。")
@@ -143,6 +148,18 @@ def prepare_network(profile, settings):
     return {"exit_node_id": nodes[0]["id"]}
 
 
+def imported_exit(settings, status=None):
+    # The package's proxy endpoint and the public IP seen by the workbench can
+    # differ. Never forward the node object: it may contain credentials.
+    node = settings["node"]
+    result = {"name": node["name"], "address": f"{node['server']}:{node['port']}"}
+    if status and status.get("network_open") and not status.get("network_error"):
+        ip = (status.get("safety") or {}).get("exit_ip") or (status.get("location") or {}).get("ip")
+        if ip:
+            result["ip"] = ip
+    return result
+
+
 def create(profile, settings, label):
     label = profiles.validate_label(label)
     if not settings.get("network_prepared"):
@@ -158,17 +175,20 @@ def import_locked(profile, settings, label):
     # travel over stdin and are never staged on the host for this mode.
     receipts = profile / "browser-imports"
     receipts.mkdir(mode=0o700, exist_ok=True)
+    wanted_auth = {kind: hashlib.sha256(json.dumps(settings[kind + "_auth"], sort_keys=True).encode()).hexdigest()
+                   for kind in ("code", "desktop") if settings.get(kind + "_auth")}
     identity = {"email": settings.get("email"), "cookies": cookies}
     if settings.get('browser_state'):
         identity['browser_state'] = settings['browser_state']
-    if not identity["email"] and not cookies and not (settings.get("code_auth") or settings.get("desktop_auth")):
-        identity["label"] = settings.get("label")
+    elif not identity["email"] and not cookies:
+        if wanted_auth:
+            identity["authorizations"] = wanted_auth
+        else:
+            identity["label"] = settings.get("label")
     digest = hashlib.sha256(json.dumps(identity,
                                      sort_keys=True).encode()).hexdigest()
     receipt = receipts / (digest + ".json")
     record = profiles.read_json(receipt) if receipt.exists() else None
-    wanted_auth = {kind: hashlib.sha256(json.dumps(settings[kind + "_auth"], sort_keys=True).encode()).hexdigest()
-                   for kind in ("code", "desktop") if settings.get(kind + "_auth")}
 
     # This catalog is read only. Use the same locked creation endpoint as
     # the account panel, never write a registry or an existing browser home.
@@ -213,23 +233,26 @@ def import_locked(profile, settings, label):
                                  body={"label": settings[field], "browser": field == "browser_label"})
                 if response.get("http_status") != 200:
                     raise ImportFailure("账号已保留，名称尚未恢复，请用同一包重试。")
-    prior_browser = bool(record.get("complete"))
+    prior_browser = bool(record.get("browser_restored") or record.get("complete"))
     result = {"label": label, "network": "selected" if settings.get("network_node") else "kept",
               "cookies": "kept" if prior_browser else "empty", "cookie_count": 0,
               "code": "pending" if settings.get("code_auth") else settings.get("code_auth_status", "missing"),
               "desktop": "pending" if settings.get("desktop_auth") else settings.get("desktop_auth_status", "missing")}
+    if settings.get("network_node"):
+        result["imported_exit"] = imported_exit(settings, status)
     if cookies or wanted_auth or settings.get('browser_state'):
         try:
             restored = restore_data(profile, record["browser"], [] if prior_browser else cookies, deadline,
                                     code_auth=settings.get("code_auth"), desktop_auth=settings.get("desktop_auth"),
                                     code_account=(existing or {}).get("profile_id") or record["account"],
-                                    **({'browser_state': settings['browser_state']} if settings.get('browser_state') else {}))
+                                    **({'browser_state': settings['browser_state']} if not prior_browser and settings.get('browser_state') else {}))
             result["cookie_count"] = restored["cookie_count"]
             for kind in ("code", "desktop"):
                 if settings.get(kind + "_auth"):
                     result[kind] = restored[kind]
             if (cookies or settings.get('browser_state')) and not prior_browser:
-                result["cookies"] = "restored"
+                record["browser_restored"] = True
+                result["cookies"] = "kept" if restored.get("browser_kept") else "restored"
                 result['browser_state'] = bool(settings.get('browser_state'))
         except (ImportFailure, OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError):
             result["cookies"] = "pending"
@@ -292,7 +315,10 @@ def migration_status(profile, settings):
         raise ImportFailure("未确认设备迁移完成，请检查工作台任务并使用同一环境包重试。")
     if job.get("running") is False:
         settings["device_ready"] = True
-    return {"running": not settings.get("device_ready")}
+    result = {"running": not settings.get("device_ready")}
+    if not result["running"] and settings["device_only"] and settings.get("network_node"):
+        result["imported_exit"] = imported_exit(settings)
+    return result
 
 
 def portable_accounts(profile):

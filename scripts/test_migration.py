@@ -1,6 +1,9 @@
 """Synthetic device migration and package round trips."""
 import json
+import importlib.util
 import os
+import secrets
+import shutil
 from pathlib import Path
 import subprocess
 from unittest.mock import patch
@@ -8,6 +11,7 @@ import tempfile
 import unittest
 import base64
 import sqlite3
+from contextlib import closing
 import time
 
 from scripts.test_environment_import import bundle, native, server, restore, fixture, PASSWORD, TEST_UUID, with_exit
@@ -25,6 +29,48 @@ def device_package(data):
                                 vmMachineId=MID, vmHostname=DEVICE["hostname"],
                                 boundCountry="MY", boundTimezone="Asia/Kuala_Lumpur",
                                 browserEngine="vm", rules={"name": "PRIVATE"})
+
+
+class LaunchingApplicationTest(unittest.TestCase):
+    def load_native(self, executable):
+        spec = importlib.util.spec_from_file_location("migration_native", native.__file__)
+        module = importlib.util.module_from_spec(spec)
+        with patch.dict(os.environ, {"WORKBENCH_EXECUTABLE": str(executable)}):
+            spec.loader.exec_module(module)
+            self.assertNotIn("WORKBENCH_EXECUTABLE", os.environ)
+        return module
+
+    def test_commands_and_windows_follow_the_launching_installation(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder) / "Second installation"
+            profile = root / "profile"
+            profile.mkdir(parents=True)
+            (profile / "config.json").write_text("{}")
+            for platform, backend, window in (
+                ("darwin", "Test.app/Contents/Resources/cage", "Test.app/Contents/MacOS/Cage"),
+                ("win32", "resources/cage.exe", "Cage.exe"),
+                ("linux", "cage", "cage-desktop"),
+            ):
+                cli, desktop = root / backend, root / window
+                for file in (cli, desktop):
+                    file.parent.mkdir(parents=True, exist_ok=True)
+                    file.touch()
+                tool = self.load_native(cli)
+                with self.subTest(platform=platform), patch.object(tool.sys, "platform", platform), \
+                        patch.object(subprocess, "CREATE_NEW_PROCESS_GROUP", 512, create=True), \
+                        patch.object(subprocess, "Popen") as launch:
+                    self.assertEqual(tool.binaries(), (cli, desktop))
+                    tool.start(profile)
+                    self.assertEqual(launch.call_args.args[0], [str(desktop)])
+                    self.assertEqual(launch.call_args.kwargs["env"]["CLAUDE_CAGE_CONFIG"], str(profile / "config.json"))
+                    cli.unlink()
+                    with self.assertRaises(bundle.ImportFailure):
+                        tool.binaries()
+
+    def test_no_fallback_to_another_installation(self):
+        for path in ("", "relative/cage"):
+            with self.assertRaises(bundle.ImportFailure):
+                self.load_native(path).binaries()
 
 
 class MigrationTest(unittest.TestCase):
@@ -86,6 +132,79 @@ class MigrationTest(unittest.TestCase):
         self.assertEqual(self.preview(target)["width"], 1600)
 
     @unittest.skipUnless(os.getenv("MIGRATION_TEST_CLI"), "Requires a built local CLI")
+    def test_stopped_workbench_imports_one_exit_with_its_own_cli(self):
+        cli = Path(os.environ["MIGRATION_TEST_CLI"]).resolve()
+        profile = self.root.resolve()
+        config = profile / "config.json"
+        env = dict(os.environ, CLAUDE_CAGE_CONFIG=str(config), WORKBENCH_EXECUTABLE="unrelated")
+
+        def agent(*args, data=None):
+            command = [cli, "agent", *args, "--config", str(config)]
+            if data is not None:
+                command.extend(["--input", "-"])
+            result = subprocess.run(command, env=env, capture_output=True, timeout=50,
+                                    input=json.dumps(data).encode() if data is not None else b"")
+            reply = json.loads(result.stdout)
+            self.assertEqual(result.returncode, 0, reply.get("error", {}).get("code"))
+            self.assertEqual(Path(reply["config_path"]), config)
+            return reply.get("data")
+
+        def page(name, **arguments):
+            request = dict(plugin="environment-import", view="importer", method="tools/call",
+                           name=name, arguments=arguments)
+            body = agent("request", "POST", "/api/host-tools/call", data=request)["body"]
+            self.assertFalse(body.get("isError"), body.get("content"))
+            return body["structuredContent"]
+
+        agent("init")
+        target = profile / "plugins/environment-import"
+        shutil.copytree(Path(native.__file__).parent, target, ignore=shutil.ignore_patterns("__pycache__"))
+        # Substitute only the OS dialogs in this disposable plugin copy.
+        with (target / "native.py").open("a", encoding="utf-8") as source:
+            source.write(f"\ndef dialog(secret, *args, **kwargs):\n    return {PASSWORD!r} if secret else {str(self.source)!r}\n")
+        try:
+            agent("service.start")
+            password = secrets.token_urlsafe(24)
+            agent("call", "account.create", data=dict(username="tester", password=password, confirm_password=password))
+            def with_logins(data):
+                device_package(data)
+                google = data["portableBrowserCookies"][0]
+                google.update(name="SID", topFrameSiteKey="")
+                data["portableBrowserCookies"].append(dict(google, hostKey=".claude.ai", name="sessionKey"))
+            self.source.write_text(json.dumps(fixture(with_logins, 10000)))
+            info = page("preview_package")
+            self.assertIs(info["google_session"], True)
+            self.assertIs(info["web_session"], True)
+            self.assertNotIn("SECRET", json.dumps(info))
+            page("cancel_preview")
+            self.source.write_text(json.dumps(fixture(device_package, 10000)))
+            info = page("preview_package")
+            self.assertIs(info["google_session"], False)
+            self.assertIs(info["web_session"], False)
+            preview = info["preview"]
+            node = page("prepare_network", preview=preview)["exit_node_id"]
+            self.assertTrue(node)
+            self.assertEqual(page("prepare_network", preview=preview)["exit_node_id"], node)
+            sources = agent("call", "proxy.status")["sources"]
+            self.assertEqual([n["id"] for source in sources for n in source["nodes"]], [node])
+            # On Windows an elevated importer used to leave a group-owned
+            # guest profile that the launching workbench refused to load.
+            label = "独立环境 QA"
+            created = page("create_profile", preview=preview, label=label)
+            self.assertEqual(page("list_profiles")["profiles"], [created])
+            imported = profile / "imports" / created["id"]
+            check = subprocess.run([cli, "info", "--check-migration"], capture_output=True,
+                                   env=dict(env, CLAUDE_CAGE_CONFIG=str(imported / "config.json")),
+                                   timeout=15, check=True)
+            self.assertEqual(json.loads(check.stdout)["migration"], 1)
+            self.assertEqual(json.loads((imported / "claude-accounts.json").read_bytes())["accounts"][0]["label"], label)
+            self.assertFalse((profile / "claude-accounts.json").exists())
+            self.assertFalse(agent("call", "status")["vm_running"])
+        finally:
+            closed = subprocess.run([cli, "prepare-update", "--json"], env=env, capture_output=True, timeout=20)
+            self.assertEqual(json.loads(closed.stdout)["status"], "prepared")
+
+    @unittest.skipUnless(os.getenv("MIGRATION_TEST_CLI"), "Requires a built local CLI")
     def test_real_cli_accepts_only_valid_unopened_devices(self):
         cli = Path(os.environ["MIGRATION_TEST_CLI"])
         info = self.preview(self.source)
@@ -128,6 +247,25 @@ class MigrationTest(unittest.TestCase):
             self.app.call("migrate_device", info)
         api.assert_not_called()
         self.assertFalse(self.preview(self.source)["can_overwrite"])
+
+    def test_device_only_reports_package_exit_after_successful_restart(self):
+        def change(data):
+            device_package(data)
+            data.update(deviceOnly=True, portableBrowserCookies=[])
+        self.source.write_text(json.dumps(fixture(change, 10000)))
+        info = self.preview(self.source)
+        replies = [{"proxy_import": {"source_id": "added", "imported": 1, "skipped": 0}},
+                   {"sources": [{"id": "added", "nodes": [{"id": "out"}]}]},
+                   {"network_open": True, "selected": "out"},
+                   {"http_status": 200, "body": {"kind": "device-migration", "id": "job"}},
+                   {"id": "job", "running": True}, {"id": "job", "running": False}]
+        with patch.object(server.current, "agent", side_effect=replies):
+            self.app.call("prepare_network", info)
+            self.app.call("migrate_device", info)
+            self.assertNotIn("imported_exit", self.app.call("migration_status", info))
+            done = self.app.call("migration_status", info)
+        self.assertEqual(done["imported_exit"], {"name": "SOCKS5 · US", "address": "198.51.100.24:10800"})
+        self.assertIsNone(self.app.preview)
 
     def test_account_waits_for_device_verification(self):
         info = self.preview(self.source)
@@ -182,6 +320,7 @@ class MigrationTest(unittest.TestCase):
         (self.root / "config.json").write_text("{}")
         for code, output, expected in (
             (1, b'{"status":"error","error":{"code":"account_locked","http_status":423,"message":"SECRET"}}', "account_locked"),
+            (1, b'{"status":"error","error":{"code":"controller_mismatch","message":"SECRET"}}', "controller_mismatch"),
             (0, b"SECRET (bad output)", "JSONDecodeError"),
             (0, json.dumps({"config_path": str(self.root / "config.json"), "status":"completed",
                             "data":{}}).encode(), "proxy_import"),
@@ -210,15 +349,14 @@ class MigrationTest(unittest.TestCase):
                 self.assertRaisesRegex(bundle.ImportFailure, "尚未就绪"):
             self.app.call("import_here", info)
 
-    def test_windows_separate_drives_and_registry_views(self):
+    def test_windows_config_and_running_application_on_separate_drives(self):
         import sys
         from pathlib import PureWindowsPath
-        from unittest.mock import MagicMock
-        registry = MagicMock(KEY_READ=1, KEY_WOW64_64KEY=256, KEY_WOW64_32KEY=512)
-        registry.OpenKey.side_effect = [FileNotFoundError(), MagicMock()]
-        registry.QueryValueEx.return_value = (r"D:\Cage\App", 1)
 
         class LocalWindowsPath(PureWindowsPath):
+            def exists(self):
+                return self.name != "client-only"
+
             def is_file(self):
                 return True
 
@@ -234,11 +372,10 @@ class MigrationTest(unittest.TestCase):
             result = dict(status="completed", config_path=str(config), data={"network_open":True})
             return subprocess.CompletedProcess(command, 0, json.dumps(result).encode(), b"")
 
-        with patch.dict(sys.modules, winreg=registry), patch.object(sys, "platform", "win32"), \
+        with patch.object(native, "_EXECUTABLE", r"D:\Cage\App\resources\cage.exe"), patch.object(sys, "platform", "win32"), \
                 patch.object(native, "Path", LocalWindowsPath), patch.object(server.current, "Path", LocalWindowsPath), \
                 patch.object(subprocess, "run", side_effect=run):
             self.assertTrue(server.current.agent(profile, "call", "proxy.status")["network_open"])
-        self.assertEqual([call.args[3] for call in registry.OpenKey.call_args_list], [257, 513])
 
     def test_export_selected_live_account_with_device_does_not_need_original(self):
         self.source.unlink()
@@ -254,7 +391,7 @@ class MigrationTest(unittest.TestCase):
         home = self.root / 'source-home'
         browser = home / ('.local/share/desktop-profiles/' + 'b'*24 + '/home/.mozilla/firefox/default')
         browser.mkdir(parents=True)
-        with sqlite3.connect(browser / 'cookies.sqlite') as db:
+        with closing(sqlite3.connect(browser / 'cookies.sqlite')) as db, db:
             db.execute('CREATE TABLE moz_cookies (name TEXT, value TEXT, expiry INTEGER)')
             db.execute('INSERT INTO moz_cookies VALUES (?, ?, ?)', ('sessionKey', 'BROWSER-GRANT', int(time.time()) + 86400))
         storage = browser / 'storage/default/https+++claude.ai/ls'
@@ -318,7 +455,7 @@ class MigrationTest(unittest.TestCase):
                     code_auth=data['code_auth'], desktop_auth=data['desktop_auth']), target_home)
                 self.assertEqual((result['code'], result['desktop']), ('restored', 'queued'))
                 restored_browser = next(target_home.rglob('cookies.sqlite'))
-                with sqlite3.connect(restored_browser) as db:
+                with closing(sqlite3.connect(restored_browser)) as db:
                     self.assertEqual(db.execute('SELECT value FROM moz_cookies').fetchone(), ('BROWSER-GRANT',))
                 self.assertEqual(next(target_home.rglob('data.sqlite')).read_bytes(), b'WEBSITE-STATE')
                 self.assertEqual(next(target_home.rglob('Cookies')).read_bytes(), b'ENCRYPTED-DESKTOP-GRANT')
@@ -371,23 +508,30 @@ class MigrationTest(unittest.TestCase):
         restore.restore_browser(state, home, 'a'*24)
         self.assertEqual(cookies.read_bytes(), b'signed-out')
 
-    def test_browser_snapshot_rejects_executable_settings_and_linked_data(self):
+    def test_browser_snapshot_rejects_executable_settings(self):
         for name in ('../cookies.sqlite', 'prefs.js', 'user.js', 'extensions/tool.js', 'storage/default/file++++project/ls/data.sqlite'):
             with self.subTest(name=name), self.assertRaises(ValueError):
                 restore.validate_browser({'engine': 'firefox', 'files': {name: 'dGVzdA=='}})
+
+    def test_browser_snapshot_rejects_linked_data(self):
         home = self.root / 'source'
         browser = home / ('.local/share/desktop-profiles/' + 'a'*24 + '/home/.mozilla/firefox/default')
         browser.mkdir(parents=True)
         private = self.root / 'private'
         private.write_text('other-account')
-        (browser / 'cookies.sqlite').symlink_to(private)
+        try:
+            (browser / 'cookies.sqlite').symlink_to(private)
+        except OSError as exc:
+            if getattr(exc, "winerror", None) == 1314:
+                self.skipTest("Creating a test symlink requires Windows Developer Mode or elevation")
+            raise
         with patch.object(restore.subprocess, 'run', return_value=subprocess.CompletedProcess([],0,'inactive','')), self.assertRaises(ValueError):
             restore.snapshot_account({'browser': 'a'*24}, home)
 
     def test_snapshot_includes_login_rows_committed_only_to_sqlite_wal(self):
         root = self.root / 'browser'
         root.mkdir()
-        with sqlite3.connect(root / 'cookies.sqlite') as source:
+        with closing(sqlite3.connect(root / 'cookies.sqlite')) as source:
             source.execute('PRAGMA journal_mode=WAL')
             source.execute('CREATE TABLE login (value TEXT)')
             source.execute('INSERT INTO login VALUES (?)', ('current-session',))
@@ -395,7 +539,7 @@ class MigrationTest(unittest.TestCase):
             self.assertTrue((root / 'cookies.sqlite-wal').exists())
             snapshot = restore.read_login_files(root, 'firefox')
             self.assertEqual(set(snapshot), {'cookies.sqlite'})
-            with sqlite3.connect(':memory:') as target:
+            with closing(sqlite3.connect(':memory:')) as target:
                 target.deserialize(base64.b64decode(snapshot['cookies.sqlite']))
                 self.assertEqual(target.execute('SELECT value FROM login').fetchall(), [('current-session',)])
 

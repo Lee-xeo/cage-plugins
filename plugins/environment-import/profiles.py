@@ -19,6 +19,7 @@ def read_json(path):
 
 def write_json(path, content):
     with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as f:
+        native.set_profile_owner(path)
         json.dump(content, f, ensure_ascii=False)
         f.flush()
         os.fsync(f.fileno())

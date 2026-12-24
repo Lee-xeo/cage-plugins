@@ -40,10 +40,12 @@ footer {margin-top:24px;justify-content:flex-end}
 #message.error {color:var(--danger);overflow-wrap:anywhere}
 #exitChoice {margin:5px 0 0;cursor:pointer}
 #useExit {width:16px;height:16px;accent-color:var(--focus);vertical-align:-3px;margin:0 7px 0 0}
-#review dd {text-align:right;max-width:100%}
+#exitSummary + dl {margin-top:0}
+#exitSummary dd {font-variant-numeric:tabular-nums}
+#review dd,#done dd,#exitSummary dd {text-align:right;max-width:100%}
 @media (max-width:480px) {
-  #review dl div {align-items:flex-start;flex-direction:column;gap:3px}
-  #review dd {text-align:left}
+  #review dl div,#done dl div,#exitSummary div {align-items:flex-start;flex-direction:column;gap:3px}
+  #review dd,#done dd,#exitSummary dd {text-align:left}
 }
 [hidden],main:not(.separate) .separate-only,main.separate .local-only {display:none!important}
 #confirm p,#created {overflow-wrap:anywhere}

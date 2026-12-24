@@ -1,6 +1,7 @@
 "use strict";
 const el = id => document.getElementById(id);
 const pending = new Map();
+const browserSites = ["google", "web"];
 let next = 0, preview = null, networkSetupAvailable = false;
 function request(method, params) {
   return new Promise((resolve, reject) => {
@@ -31,7 +32,18 @@ async function tool(name, args = {}) {
   if (result.isError) throw new Error(result.content[0].text);
   return result.structuredContent || JSON.parse(result.content[0].text);
 }
+function showExit(after, exit) {
+  if (!exit) return;
+  const summary = el("exitSummary");
+  el(after).after(summary);
+  el("exitNode").textContent = exit.name + " · " + exit.address;
+  el("exitIP").textContent = exit.ip || "";
+  el("exitIP").parentElement.hidden = !exit.ip;
+  summary.hidden = false;
+}
 function show(id) {
+  el("exitSummary").hidden = true;
+  el("exitNode").textContent = el("exitIP").textContent = "";
   for (const section of document.querySelectorAll("section")) section.hidden = section.id !== id;
   el("history").hidden = !["pick", "done", "finished"].includes(id);
   if (id !== "confirm") el("import").textContent = "导入账号数据";
@@ -208,7 +220,8 @@ el("choose").onclick = () => run("请在系统窗口中选择文件并输入密�
   el("accountChoice").hidden = Boolean(info.device_only);
   el("newHint").textContent = info.has_device ? "使用包内设备和显示配置，当前环境保持不变。" : "使用新设备和包内显示尺寸，当前环境保持不变。";
   el("limit").textContent = !info.has_device ? "包内没有硬件信息。" : info.legacy ? "Cage 0.2.8 可复制已安装的基础系统来创建设备，当前环境保持不变。" : !info.can_overwrite ? "当前环境已有账号或待确认的登录，不能覆盖设备。" : "";
-  for (const key of ["email", "plan", "web", "cookies", "code", "desktop"]) el(key).parentElement.hidden = Boolean(info.device_only);
+  el("sessionNote").hidden = Boolean(info.device_only);
+  for (const key of ["email", "plan", ...browserSites, "cookies", "code", "desktop"]) el(key).parentElement.hidden = Boolean(info.device_only);
   document.querySelector('input[value="' + (info.has_device ? "separate" : "account") + '"]').checked = true;
   updateMode();
   el("label").value = info.label;
@@ -218,7 +231,10 @@ el("choose").onclick = () => run("请在系统窗口中选择文件并输入密�
   el("exitChoice").hidden = !info.can_replace;
   el("useExit").checked = info.can_replace;
   el("useExit").onchange();
-  el("web").textContent = info.browser_state_present ? "已包含浏览器登录数据，待网站确认" : info.web_session ? "有未过期的登录记录，待网站确认" : "需要登录";
+  for (const site of browserSites) {
+    const found = info[site + "_session"];
+    el(site).textContent = found == null ? "无法判断登录状态" : found ? "有未过期的登录记录" : "未检测到登录记录";
+  }
   el("cookies").textContent = info.browser_state_present ? "保留原浏览器的 Cookie 和网站存储" : "将导入 " + info.cookie_count + " 条";
   const detail = document.createElement("small");
   detail.textContent = "跳过 " + info.expired_count + " 条过期、" + info.session_count +
@@ -227,7 +243,7 @@ el("choose").onclick = () => run("请在系统窗口中选择文件并输入密�
   for (const kind of ["code", "desktop"]) {
     const status = info[kind + "_auth_status"];
     el(kind).textContent = info[kind + "_auth_present"]
-      ? (kind === "code" ? "包内有授权，将恢复到此账号" : "包内有授权，首次打开应用时恢复")
+      ? (kind === "code" ? "包内有授权，将恢复到此账号" : "有客户端登录数据，首次打开时恢复")
       : authorizationOutcomes[status || "missing"];
     el(kind).className = status === "unsupported" ? "warning" : "";
   }
@@ -286,6 +302,15 @@ const outcomes = {
   kept: "已保留当前网络。",
   selected: "网络已在上一步配置完成。"
 };
+function browserLoginResult(found, record, expectedCount) {
+  if (found == null) return "无法判断包内登录状态";
+  if (!found) return "包内未检测到登录记录";
+  if (record.cookies === "kept") return "包内有登录记录，已保留现有浏览器数据";
+  // A partial Cookie count cannot tell us which site's records made it through.
+  if (record.cookies === "restored" && (record.browser_state ||
+      (expectedCount > 0 && record.cookie_count === expectedCount))) return "已恢复登录记录";
+  return "包内有登录记录，恢复结果待确认";
+}
 const authorizationOutcomes = {
   missing: "包内未提供授权",
   unsupported: "授权数据不完整或格式暂不支持，已跳过此项；可继续导入，之后另行登录",
@@ -298,23 +323,29 @@ el("import").onclick = () => run("正在恢复账号登录态与客户端授权�
     const overwrite = selected("mode") === "overwrite";
     if (overwrite && !packageInfo.applied) {
       el("message").textContent = "正在重启并核对本机设备…";
-      await waitFor(await tool("migrate_device", {preview}), "migration_status", {preview});
+      const migration = await waitFor(await tool("migrate_device", {preview}), "migration_status", {preview});
       packageInfo.applied = true;
       if (packageInfo.device_only) {
         finish("已更新本机设备", "环境已重启，系统标识和网卡地址已核对。此包不含账号。");
+        showExit("finishDetail", migration.imported_exit);
         return;
       }
       el("message").textContent = "设备已更新，正在添加账号…";
     }
     const record = await tool("import_here", {preview, label: el("label").value.trim()});
+    const info = packageInfo;
     show("done");
+    for (const site of browserSites) {
+      el("result-" + site).textContent = browserLoginResult(info[site + "_session"], record, info.cookie_count);
+    }
     el("created").textContent = (overwrite ? "设备已更新，已导入「" : "已导入「") + record.label + "」";
     const cookies = record.cookies === "restored" ? record.browser_state ? "已恢复浏览器 Cookie 和网站存储。" : "已恢复 " + record.cookie_count + " 条浏览器 Cookie。"
-      : record.cookies === "kept" ? "已保留此前导入的浏览器登录态。"
+      : record.cookies === "kept" ? "已保留现有浏览器数据。"
       : record.cookies === "pending" ? "账号已保留，登录数据尚未全部恢复。请重新选择同一环境包重试，将继续使用该账号。"
       : "包内没有可恢复的浏览器 Cookie。";
-    el("result").textContent = cookies + (record.cookies === "pending" ? "" : outcomes[record.network]);
+    el("result").textContent = cookies + (record.cookies === "pending" || record.imported_exit ? "" : outcomes[record.network]);
     el("result").className = record.cookies !== "pending" && ["kept", "selected"].includes(record.network) ? "" : "warning";
+    showExit("result", record.imported_exit);
     el("created").focus();
     for (const kind of ["code", "desktop"]) {
       el("result-" + kind).textContent = authorizationOutcomes[record[kind] || "missing"];
