@@ -1,11 +1,11 @@
 {
   "name": "environment-import",
-  "displayName": "Claude Account Import",
-  "description": "Configure and verify the network, then restore the packaged browser login and Claude Code and Desktop authorization. Report missing authorization separately.",
+  "displayName": "Container Migration",
+  "description": "Move device settings or account data, export encrypted packages, and back up or restore an offline disk.",
   "icon": "icon.png",
-  "version": "0.6.1",
+  "version": "0.9.0",
   "engines": {
-    "cage": ">=0.2.8"
+    "cage": ">=0.2.9"
   },
   "kind": "host",
   "platforms": [
@@ -36,7 +36,7 @@
     "views": [
       {
         "id": "importer",
-        "title": "Claude 账号导入",
+        "title": "容器迁移",
         "icon": "icon.png",
         "entry": "view/index.html",
         "server": "importer"

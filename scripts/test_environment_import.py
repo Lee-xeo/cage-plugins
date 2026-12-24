@@ -140,6 +140,7 @@ class ImportTest(unittest.TestCase):
         api.assert_not_called()
 
     def test_in_place_restores_cookies_and_resumes_a_lost_receipt(self):
+        (self.root / 'config.json').write_text('{}')
         guest_home = self.root / "isolated-home"
         guest_home.mkdir()
         catalog = self.root / "claude-accounts.json"
@@ -474,7 +475,7 @@ class ImportTest(unittest.TestCase):
 
     def initialize(self, path, initialize):
         self.assertTrue(initialize)
-        path.mkdir()
+        path.mkdir(exist_ok=True)
         (path / "config.json").write_text("{}")
 
     def test_no_secrets_or_mutation(self):
