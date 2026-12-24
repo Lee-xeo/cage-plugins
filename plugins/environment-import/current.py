@@ -159,17 +159,20 @@ def import_locked(profile, settings, label):
     # travel over stdin and are never staged on the host for this mode.
     receipts = profile / "browser-imports"
     receipts.mkdir(mode=0o700, exist_ok=True)
+    wanted_auth = {kind: hashlib.sha256(json.dumps(settings[kind + "_auth"], sort_keys=True).encode()).hexdigest()
+                   for kind in ("code", "desktop") if settings.get(kind + "_auth")}
     identity = {"email": settings.get("email"), "cookies": cookies}
     if settings.get('browser_state'):
         identity['browser_state'] = settings['browser_state']
-    if not identity["email"] and not cookies and not (settings.get("code_auth") or settings.get("desktop_auth")):
-        identity["label"] = settings.get("label")
+    elif not identity["email"] and not cookies:
+        if wanted_auth:
+            identity["authorizations"] = wanted_auth
+        else:
+            identity["label"] = settings.get("label")
     digest = hashlib.sha256(json.dumps(identity,
                                      sort_keys=True).encode()).hexdigest()
     receipt = receipts / (digest + ".json")
     record = profiles.read_json(receipt) if receipt.exists() else None
-    wanted_auth = {kind: hashlib.sha256(json.dumps(settings[kind + "_auth"], sort_keys=True).encode()).hexdigest()
-                   for kind in ("code", "desktop") if settings.get(kind + "_auth")}
 
     # This catalog is read only. Use the same locked creation endpoint as
     # the account panel, never write a registry or an existing browser home.
@@ -214,7 +217,7 @@ def import_locked(profile, settings, label):
                                  body={"label": settings[field], "browser": field == "browser_label"})
                 if response.get("http_status") != 200:
                     raise ImportFailure("账号已保留，名称尚未恢复，请用同一包重试。")
-    prior_browser = bool(record.get("complete"))
+    prior_browser = bool(record.get("browser_restored") or record.get("complete"))
     result = {"label": label, "network": "selected" if settings.get("network_node") else "kept",
               "cookies": "kept" if prior_browser else "empty", "cookie_count": 0,
               "code": "pending" if settings.get("code_auth") else settings.get("code_auth_status", "missing"),
@@ -224,13 +227,14 @@ def import_locked(profile, settings, label):
             restored = restore_data(profile, record["browser"], [] if prior_browser else cookies, deadline,
                                     code_auth=settings.get("code_auth"), desktop_auth=settings.get("desktop_auth"),
                                     code_account=(existing or {}).get("profile_id") or record["account"],
-                                    **({'browser_state': settings['browser_state']} if settings.get('browser_state') else {}))
+                                    **({'browser_state': settings['browser_state']} if not prior_browser and settings.get('browser_state') else {}))
             result["cookie_count"] = restored["cookie_count"]
             for kind in ("code", "desktop"):
                 if settings.get(kind + "_auth"):
                     result[kind] = restored[kind]
             if (cookies or settings.get('browser_state')) and not prior_browser:
-                result["cookies"] = "restored"
+                record["browser_restored"] = True
+                result["cookies"] = "kept" if restored.get("browser_kept") else "restored"
                 result['browser_state'] = bool(settings.get('browser_state'))
         except (ImportFailure, OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError):
             result["cookies"] = "pending"

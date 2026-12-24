@@ -139,6 +139,45 @@ class ImportTest(unittest.TestCase):
             self.app.call("import_here", preview)
         api.assert_not_called()
 
+    def test_separate_anonymous_grants_never_share_an_import_receipt(self):
+        catalog = self.root / "claude-accounts.json"
+        def controller(profile, *args, **kwargs):
+            if args == ("call", "status"):
+                return dict(vm_running=True, ready=True)
+            if args == ("call", "proxy.status"):
+                return dict(network_open=True)
+            self.assertEqual(args[-1], "/api/claude-account-browsers")
+            entry = dict(id="a"*24, label="first", browser_instance_id="a"*24)
+            catalog.write_text(json.dumps(dict(accounts=[entry])))
+            return dict(http_status=200, body=dict(account_id=entry["id"], id=entry["id"], browser_profile=True))
+        def package(grant):
+            def change(data):
+                data["portableBrowserCookies"] = []
+                data["portableDesktopState"] = {"safeStorageSecrets": [
+                    {"attributes": {"application": "Claude"}, "secret": grant}]}
+            self.path.write_text(json.dumps(fixture(change, 10000)))
+            preview = self.preview()
+            self.app.call("prepare_network", preview)
+            return dict(preview, label="first")
+        with patch.object(server.current, "agent", side_effect=controller), \
+                patch.object(server.current, "restore_data", return_value=dict(cookie_count=0, desktop="restored")) as send:
+            self.app.call("import_here", package("grant-A"))
+            with self.assertRaisesRegex(bundle.ImportFailure, "同名"):
+                self.app.call("import_here", package("grant-B"))
+            with self.assertRaisesRegex(bundle.ImportFailure, "已导入"):
+                self.app.call("import_here", package("grant-A"))
+            self.assertEqual(send.call_count, 1)
+
+    def test_desktop_settings_are_not_authorization_or_reexported(self):
+        def change(data):
+            data["vmDesktopExtras"] = {"files": {
+                ".config/Claude/" + name: base64.b64encode(b'{"proxy":"PRIVATE"}').decode()
+                for name in ("config.json", "Preferences", "Secure Preferences", "Local State")}}
+        self.path.write_text(json.dumps(fixture(change, 10000)))
+        self.assertFalse(self.preview()["desktop_auth_present"])
+        account = bundle.unpack(self.path.read_bytes(), PASSWORD, for_export=True)["account"]
+        self.assertNotIn("vmDesktopExtras", account)
+
     def test_in_place_restores_cookies_and_resumes_a_lost_receipt(self):
         (self.root / 'config.json').write_text('{}')
         guest_home = self.root / "isolated-home"
@@ -183,6 +222,10 @@ class ImportTest(unittest.TestCase):
             deliveries.append(proc)
             # Restore finished, but its acknowledgement was interrupted.
             if len(deliveries) == 1:
+                # The user browsed before the acknowledgement could be retried.
+                dbfile = guest_home / ".local/share/desktop-profiles" / ("a"*24) / "home/.mozilla/firefox/default/cookies.sqlite"
+                with sqlite3.connect(dbfile) as db:
+                    db.execute("INSERT INTO moz_cookies (name, value, host) VALUES ('new', 'local', 'example.org')")
                 raise subprocess.TimeoutExpired(command, 18)
             return proc
 
@@ -198,13 +241,13 @@ class ImportTest(unittest.TestCase):
             preview = self.preview()
             self.app.call("prepare_network", preview)
             result = self.app.call("import_here", preview)
-            self.assertEqual((result["cookies"], result["cookie_count"], result["network"]), ("restored", 1, "kept"))
+            self.assertEqual((result["cookies"], result["cookie_count"], result["network"]), ("kept", 0, "kept"))
             self.assertEqual(created, ["a" * 24])
             self.assertEqual(len(deliveries), 2)
             new_db = guest_home / ".local/share/desktop-profiles" / ("a" * 24) / "home/.mozilla/firefox/default/cookies.sqlite"
             with sqlite3.connect(new_db) as db:
-                self.assertEqual(db.execute("select value, originAttributes from moz_cookies").fetchall(),
-                                 [("SECRET", "^partitionKey=(https,google.com)")])
+                self.assertEqual(db.execute("select value, originAttributes from moz_cookies order by id").fetchall(),
+                                 [("SECRET", "^partitionKey=(https,google.com)"), ("local", "")])
                 db.execute("delete from moz_cookies")
             # Reopening the same import must not resurrect a logged-out session.
             with self.assertRaisesRegex(bundle.ImportFailure, "已导入"):
@@ -479,7 +522,7 @@ class ImportTest(unittest.TestCase):
                 def change(data):
                     data["vmDesktopExtras"] = {"files": {
                         ".claude/.credentials.json": credentials,
-                        ".config/Claude/Local State": base64.b64encode(b'{"test":"DESKTOP-STATE"}').decode()}}
+                        ".config/Claude/Local State": base64.b64encode(b'{"os_crypt":{"encrypted_key":"DESKTOP-STATE"},"proxy":"PRIVATE"}').decode()}}
                 self.path.write_text(json.dumps(fixture(change, 10000)))
                 self.app = server.Importer(Path(target) / "imports")
                 preview = self.preview()
@@ -491,7 +534,8 @@ class ImportTest(unittest.TestCase):
                 data = json.loads((self.app.root / result["id"] / "plugins/browser-restore/browser-data.json").read_bytes())
                 self.assertEqual(len(data["cookies"]), 1)
                 self.assertIsNone(data["code_auth"])
-                self.assertIn("Local State", data["desktop_auth"]["files"])
+                local = base64.b64decode(data["desktop_auth"]["files"]["Local State"])
+                self.assertEqual(json.loads(local), {"os_crypt": {"encrypted_key": "DESKTOP-STATE"}})
 
     def test_malformed_desktop_cookies_do_not_block_browser_import(self):
         self.path.write_text(json.dumps(fixture(lambda data: data.update(

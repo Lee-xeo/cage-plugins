@@ -231,7 +231,7 @@ el("choose").onclick = () => run("请在系统窗口中选择文件并输入密�
   for (const kind of ["code", "desktop"]) {
     const status = info[kind + "_auth_status"];
     el(kind).textContent = info[kind + "_auth_present"]
-      ? (kind === "code" ? "包内有授权，将恢复到此账号" : "包内有授权，首次打开应用时恢复")
+      ? (kind === "code" ? "包内有授权，将恢复到此账号" : "有客户端登录数据，首次打开时恢复")
       : authorizationOutcomes[status || "missing"];
     el(kind).className = status === "unsupported" ? "warning" : "";
   }

@@ -165,7 +165,22 @@ class MigrationTest(unittest.TestCase):
             agent("service.start")
             password = secrets.token_urlsafe(24)
             agent("call", "account.create", data=dict(username="tester", password=password, confirm_password=password))
-            preview = page("preview_package")["preview"]
+            def with_logins(data):
+                device_package(data)
+                google = data["portableBrowserCookies"][0]
+                google.update(name="SID", topFrameSiteKey="")
+                data["portableBrowserCookies"].append(dict(google, hostKey=".claude.ai", name="sessionKey"))
+            self.source.write_text(json.dumps(fixture(with_logins, 10000)))
+            info = page("preview_package")
+            self.assertIs(info["google_session"], True)
+            self.assertIs(info["web_session"], True)
+            self.assertNotIn("SECRET", json.dumps(info))
+            page("cancel_preview")
+            self.source.write_text(json.dumps(fixture(device_package, 10000)))
+            info = page("preview_package")
+            self.assertIs(info["google_session"], False)
+            self.assertIs(info["web_session"], False)
+            preview = info["preview"]
             node = page("prepare_network", preview=preview)["exit_node_id"]
             self.assertTrue(node)
             self.assertEqual(page("prepare_network", preview=preview)["exit_node_id"], node)

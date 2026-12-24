@@ -13,7 +13,7 @@ import stat
 import time
 import zlib
 from urllib.parse import urlsplit
-from restore import validate_browser, login_file
+from restore import validate_browser, login_file, login_config
 
 MAX_FILE = 32 << 20
 MAX_CONTENT = 64 << 20
@@ -390,10 +390,15 @@ def desktop_authorization(payload):
         if not path.startswith(".config/Claude/"):
             continue
         relative = path.removeprefix(".config/Claude/")
-        if login_file(relative, 'desktop') or relative in ('Local State', 'Preferences', 'Secure Preferences'):
+        if login_file(relative, 'desktop') or relative == 'Local State':
             if any(p in ('', '.', '..') or '\\' in p for p in relative.split('/')):
                 raise ImportFailure("Claude Desktop 授权路径无效。")
-            base64.b64decode(encoded, validate=True)
+            content = base64.b64decode(encoded, validate=True)
+            if relative in ('Local State', 'config.json'):
+                content = login_config(relative, content)
+                if not content:
+                    continue
+                encoded = base64.b64encode(content).decode()
             desktop_files[relative] = encoded
     cookies = []
     for row in source.get("cookies") or []:
@@ -448,6 +453,11 @@ def browser_state(payload):
     if state is None:
         return None
     validate_browser(state)
+    if state['engine'] == 'chrome' and 'Local State' in state['files']:
+        raw = base64.b64decode(state['files'].pop('Local State'), validate=True)
+        local = login_config('Local State', raw)
+        if local:
+            state['files']['Local State'] = base64.b64encode(local).decode()
     # Reuse the same Secret Service record validation as Desktop.
     secrets = desktop_authorization({'portableDesktopState': {'safeStorageSecrets': state.get('secrets', [])}})
     if not state['files'] and not secrets:
