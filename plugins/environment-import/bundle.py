@@ -7,11 +7,13 @@ import io
 import json
 import re
 import secrets
+import sqlite3
+from contextlib import closing
 import stat
 import time
 import zlib
 from urllib.parse import urlsplit
-from restore import validate_browser, login_file
+from restore import validate_browser, login_file, login_config
 
 MAX_FILE = 32 << 20
 MAX_CONTENT = 64 << 20
@@ -388,10 +390,15 @@ def desktop_authorization(payload):
         if not path.startswith(".config/Claude/"):
             continue
         relative = path.removeprefix(".config/Claude/")
-        if login_file(relative, 'desktop') or relative in ('Local State', 'Preferences', 'Secure Preferences'):
+        if login_file(relative, 'desktop') or relative == 'Local State':
             if any(p in ('', '.', '..') or '\\' in p for p in relative.split('/')):
                 raise ImportFailure("Claude Desktop 授权路径无效。")
-            base64.b64decode(encoded, validate=True)
+            content = base64.b64decode(encoded, validate=True)
+            if relative in ('Local State', 'config.json'):
+                content = login_config(relative, content)
+                if not content:
+                    continue
+                encoded = base64.b64encode(content).decode()
             desktop_files[relative] = encoded
     cookies = []
     for row in source.get("cookies") or []:
@@ -446,8 +453,15 @@ def browser_state(payload):
     if state is None:
         return None
     validate_browser(state)
+    if state['engine'] == 'chrome' and 'Local State' in state['files']:
+        raw = base64.b64decode(state['files'].pop('Local State'), validate=True)
+        local = login_config('Local State', raw)
+        if local:
+            state['files']['Local State'] = base64.b64encode(local).decode()
     # Reuse the same Secret Service record validation as Desktop.
     secrets = desktop_authorization({'portableDesktopState': {'safeStorageSecrets': state.get('secrets', [])}})
+    if not state['files'] and not secrets:
+        return None
     return dict(engine=state['engine'], files=state['files'], secrets=secrets['secrets'] if secrets else [])
 
 
@@ -529,7 +543,7 @@ def collect_browser_cookies(browser, desktop):
             origin = partition(c)
             created = max(1, timestamp(c["creationUtc"]))
             accessed = max(1, timestamp(c.get("lastAccessUtc") or c["creationUtc"]))
-            if from_desktop and is_session(host, name, origin, value):
+            if from_desktop and not origin and path == "/" and value.strip() and session_site(host, name) == "claude":
                 desktop_session = True
             # Firefox cannot distinguish two unpartitioned records by Chromium
             # source port or ancestor. Prefer recent data, browser first on ties.
@@ -546,11 +560,68 @@ def collect_browser_cookies(browser, desktop):
                                sameSite={-1: 256, 0: 0, 1: 1, 2: 2}[c["sameSite"]],
                                creationTime=created, lastAccessed=accessed, updateTime=accessed)
     cookies = list(result.values())
-    web = any(is_session(c["host"], c["name"], c["originAttributes"], c["value"]) for c in cookies)
     return dict(cookies=cookies, session_count=session, expired_count=expired, duplicate_count=duplicates,
-                web_session=web, desktop_session=desktop_session)
+                desktop_session=desktop_session)
 
 
-def is_session(host, name, origin, value):
-    return (host in ("claude.ai", ".claude.ai") and name in ("sessionKey", "sessionKeyV3")
-            and not origin and bool(value))
+def session_site(host, name):
+    if host in ("claude.ai", ".claude.ai") and name in ("sessionKey", "sessionKeyV3"):
+        return "claude"
+    if (host in (".google.com", "google.com", "accounts.google.com", "mail.google.com")
+            and name in ("SID", "__Secure-1PSID", "__Secure-3PSID")):
+        return "google"
+
+
+def preview_sessions(settings):
+    # restore_account uses the snapshot instead of the portable rows when present.
+    state = settings.get("browser_state")
+    if state:
+        try:
+            sites = snapshot_sessions(state)
+        except (sqlite3.Error, UnicodeError, OverflowError):
+            return {"google_session": None, "web_session": None}
+    else:
+        sites = {session_site(c["host"], c["name"]) for c in settings["cookies"]
+                 if not c["originAttributes"] and c["path"] == "/" and c["value"].strip()}
+    return {"google_session": "google" in sites, "web_session": "claude" in sites}
+
+
+def snapshot_sessions(state):
+    firefox = state["engine"] == "firefox"
+    files = state["files"]
+    paths = ("cookies.sqlite",) if firefox else ("Default/Network/Cookies", "Default/Cookies")
+    encoded = next((files[p] for p in paths if p in files), None)
+    if encoded is None:
+        return set()
+    # Only inspect a real cookie table in a private, read-only, in-memory copy.
+    # Older Python builds without deserialize cannot do this without a disk copy.
+    with closing(sqlite3.connect(":memory:")) as db:
+        if not hasattr(db, "deserialize"):
+            raise sqlite3.NotSupportedError()
+        db.deserialize(base64.b64decode(encoded, validate=True))
+        db.execute("PRAGMA trusted_schema=OFF")
+        db.execute("PRAGMA query_only=ON")
+        db.execute("PRAGMA temp_store=MEMORY")
+        deadline = time.monotonic() + 1
+        db.set_progress_handler(lambda: time.monotonic() > deadline, 1000)
+        table = "moz_cookies" if firefox else "cookies"
+        if not any(row[1:3] == (table, "table") for row in db.execute("PRAGMA main.table_list")):
+            raise sqlite3.DatabaseError()
+        now = time.time_ns() // 1000000
+        if firefox:
+            # Older Firefox profiles store seconds. Current profiles use milliseconds.
+            rows = db.execute("""SELECT host,name FROM moz_cookies NOT INDEXED
+                WHERE originAttributes='' AND path='/' AND length(trim(value))>0
+                AND typeof(expiry)='integer' AND expiry > CASE WHEN expiry<100000000000 THEN ? ELSE ? END""",
+                              (now // 1000, now))
+        else:
+            columns = {row[1] for row in db.execute("PRAGMA table_info(cookies)")}
+            sql = """SELECT host_key,name FROM cookies NOT INDEXED
+                WHERE path='/' AND (length(trim(value))>0 OR length(encrypted_value)>0)
+                AND typeof(expires_utc)='integer' AND expires_utc>?"""
+            if "top_frame_site_key" in columns:
+                sql += " AND top_frame_site_key=''"
+            if "is_persistent" in columns:
+                sql += " AND is_persistent=1"
+            rows = db.execute(sql, (now * 1000 + CHROMIUM_EPOCH,))
+        return {session_site(host.lower(), name) for host, name in rows if isinstance(host, str)}

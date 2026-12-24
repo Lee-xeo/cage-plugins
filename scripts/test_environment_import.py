@@ -7,8 +7,10 @@ import json
 import tempfile
 import time
 import sqlite3
+from contextlib import closing
 import importlib.util
 import subprocess
+import shlex
 import os
 import unittest
 from pathlib import Path
@@ -139,6 +141,45 @@ class ImportTest(unittest.TestCase):
             self.app.call("import_here", preview)
         api.assert_not_called()
 
+    def test_separate_anonymous_grants_never_share_an_import_receipt(self):
+        catalog = self.root / "claude-accounts.json"
+        def controller(profile, *args, **kwargs):
+            if args == ("call", "status"):
+                return dict(vm_running=True, ready=True)
+            if args == ("call", "proxy.status"):
+                return dict(network_open=True)
+            self.assertEqual(args[-1], "/api/claude-account-browsers")
+            entry = dict(id="a"*24, label="first", browser_instance_id="a"*24)
+            catalog.write_text(json.dumps(dict(accounts=[entry])))
+            return dict(http_status=200, body=dict(account_id=entry["id"], id=entry["id"], browser_profile=True))
+        def package(grant):
+            def change(data):
+                data["portableBrowserCookies"] = []
+                data["portableDesktopState"] = {"safeStorageSecrets": [
+                    {"attributes": {"application": "Claude"}, "secret": grant}]}
+            self.path.write_text(json.dumps(fixture(change, 10000)))
+            preview = self.preview()
+            self.app.call("prepare_network", preview)
+            return dict(preview, label="first")
+        with patch.object(server.current, "agent", side_effect=controller), \
+                patch.object(server.current, "restore_data", return_value=dict(cookie_count=0, desktop="restored")) as send:
+            self.app.call("import_here", package("grant-A"))
+            with self.assertRaisesRegex(bundle.ImportFailure, "同名"):
+                self.app.call("import_here", package("grant-B"))
+            with self.assertRaisesRegex(bundle.ImportFailure, "已导入"):
+                self.app.call("import_here", package("grant-A"))
+            self.assertEqual(send.call_count, 1)
+
+    def test_desktop_settings_are_not_authorization_or_reexported(self):
+        def change(data):
+            data["vmDesktopExtras"] = {"files": {
+                ".config/Claude/" + name: base64.b64encode(b'{"proxy":"PRIVATE"}').decode()
+                for name in ("config.json", "Preferences", "Secure Preferences", "Local State")}}
+        self.path.write_text(json.dumps(fixture(change, 10000)))
+        self.assertFalse(self.preview()["desktop_auth_present"])
+        account = bundle.unpack(self.path.read_bytes(), PASSWORD, for_export=True)["account"]
+        self.assertNotIn("vmDesktopExtras", account)
+
     def test_in_place_restores_cookies_and_resumes_a_lost_receipt(self):
         (self.root / 'config.json').write_text('{}')
         guest_home = self.root / "isolated-home"
@@ -174,7 +215,12 @@ class ImportTest(unittest.TestCase):
             self.assertEqual(command[1:4], ["run", "--workdir", "/tmp"])
             self.assertEqual(Path(kwargs["env"]["CLAUDE_CAGE_CONFIG"]), self.root / "config.json")
             self.assertNotIn("SECRET", str(command))
-            payload = json.loads(kwargs["input"])
+            # Windows must still be able to launch SSH after shell quoting
+            # and adding its own options, paths and remote command wrapper.
+            self.assertLess(len(shlex.join(command)), 4096)
+            program = Path(restore.__file__).read_bytes()
+            self.assertTrue(kwargs["input"].startswith(program))
+            payload = json.loads(kwargs["input"][len(program):])
             self.assertEqual(payload, {"account": "a" * 24, "cookies": cookie_settings["cookies"]})
             env = dict(kwargs["env"], HOME=str(guest_home), USERPROFILE=str(guest_home))
             proc = run([sys.executable, *command[5:]], **dict(kwargs, env=env))
@@ -183,6 +229,10 @@ class ImportTest(unittest.TestCase):
             deliveries.append(proc)
             # Restore finished, but its acknowledgement was interrupted.
             if len(deliveries) == 1:
+                # The user browsed before the acknowledgement could be retried.
+                dbfile = guest_home / ".local/share/desktop-profiles" / ("a"*24) / "home/.mozilla/firefox/default/cookies.sqlite"
+                with closing(sqlite3.connect(dbfile)) as db, db:
+                    db.execute("INSERT INTO moz_cookies (name, value, host) VALUES ('new', 'local', 'example.org')")
                 raise subprocess.TimeoutExpired(command, 18)
             return proc
 
@@ -198,13 +248,13 @@ class ImportTest(unittest.TestCase):
             preview = self.preview()
             self.app.call("prepare_network", preview)
             result = self.app.call("import_here", preview)
-            self.assertEqual((result["cookies"], result["cookie_count"], result["network"]), ("restored", 1, "kept"))
+            self.assertEqual((result["cookies"], result["cookie_count"], result["network"]), ("kept", 0, "kept"))
             self.assertEqual(created, ["a" * 24])
             self.assertEqual(len(deliveries), 2)
             new_db = guest_home / ".local/share/desktop-profiles" / ("a" * 24) / "home/.mozilla/firefox/default/cookies.sqlite"
-            with sqlite3.connect(new_db) as db:
-                self.assertEqual(db.execute("select value, originAttributes from moz_cookies").fetchall(),
-                                 [("SECRET", "^partitionKey=(https,google.com)")])
+            with closing(sqlite3.connect(new_db)) as db, db:
+                self.assertEqual(db.execute("select value, originAttributes from moz_cookies order by id").fetchall(),
+                                 [("SECRET", "^partitionKey=(https,google.com)"), ("local", "")])
                 db.execute("delete from moz_cookies")
             # Reopening the same import must not resurrect a logged-out session.
             with self.assertRaisesRegex(bundle.ImportFailure, "已导入"):
@@ -212,7 +262,7 @@ class ImportTest(unittest.TestCase):
                 self.app.call("prepare_network", retry)
                 self.app.call("import_here", retry)
             self.assertEqual(len(deliveries), 2)
-            with sqlite3.connect(new_db) as db:
+            with closing(sqlite3.connect(new_db)) as db:
                 self.assertEqual(db.execute("select count(*) from moz_cookies").fetchone(), (0,))
         self.assertEqual(old_db.read_bytes(), old_data)
         self.assertFalse(self.app.root.exists())
@@ -230,12 +280,38 @@ class ImportTest(unittest.TestCase):
                 patch.object(server.current, "restore_data", return_value={"cookie_count": 1, "code": "missing", "desktop": "missing"}):
             result = self.app.call("import_here", p)
             self.assertEqual(result["network"], "kept")
+            self.assertFalse(result.get("imported_exit"))
             self.assertEqual(api.call_count, 3)
             self.assertEqual(api.call_args.args[1:], ("request", "POST", "/api/claude-account-browsers"))
             self.assertEqual(api.call_args.kwargs["body"], {"label": "Example"})
             self.assertNotIn("SECRET", json.dumps(result))
             with self.assertRaises(bundle.ImportFailure):
                 self.app.call("import_here", p)
+
+    def test_result_distinguishes_package_endpoint_from_verified_public_ip(self):
+        self.path.write_text(json.dumps(fixture(with_exit, 10000)))
+        for use_local in (False, True):
+            preview = self.preview()
+            replies = [{"proxy_import": {"source_id": "added", "imported": 1, "skipped": 0}},
+                       {"sources": [{"id": "added", "nodes": [{"id": "out"}]}]},
+                       {"ready": True, "vm_running": True, "network_open": True,
+                        "safety": {"exit_ip": "203.0.113.90"}, "location": {"ip": "192.0.2.8"}},
+                       {"network_open": True, "selected": "local" if use_local else "out"},
+                       {"http_status": 200, "body": {"account_id": "a"*24, "id": "a"*24, "browser_profile": True}}]
+            with patch.object(server.current, "agent", side_effect=replies), \
+                    patch.object(server.current, "restore_data", return_value={"cookie_count": 1}):
+                self.app.call("prepare_network", preview)
+                if use_local:
+                    self.app.call("use_local_network", preview)
+                result = self.app.call("import_here", preview)
+            if use_local:
+                self.assertFalse(result.get("imported_exit"))
+                self.assertNotIn("198.51.100.24", json.dumps(result))
+            else:
+                self.assertEqual(result["imported_exit"], {"name": "SOCKS5 · US", "address": "198.51.100.24:10800",
+                                                           "ip": "203.0.113.90"})
+            for secret in ("EXIT-USER", "EXIT-PASS", "MIDDLE-SECRET", "never-use-this-uri", "192.0.2.8"):
+                self.assertNotIn(secret, json.dumps(result))
 
     def test_legacy_vmess_uses_the_same_network_first_flow(self):
         self.path.write_text(json.dumps(fixture(with_line)))
@@ -251,6 +327,7 @@ class ImportTest(unittest.TestCase):
             self.assertEqual(self.app.call("prepare_network", p), {"exit_node_id": "new-exit"})
             result = self.app.call("import_here", p)
         self.assertEqual((result["network"], result["cookies"]), ("selected", "restored"))
+        self.assertEqual(result["imported_exit"], {"name": "VMess · MY", "address": "203.0.113.55:8080"})
         self.assertEqual([c.args[1:] for c in api.call_args_list], [
             ("call", "proxy.import"), ("call", "proxy.status"), ("call", "status"),
             ("call", "proxy.status"), ("request", "POST", "/api/claude-account-browsers")])
@@ -298,6 +375,66 @@ class ImportTest(unittest.TestCase):
             self.assertEqual(self.app.call("import_here", p)["network"], "selected")
         self.assertEqual(sum(c.args[1] == "request" for c in api.call_args_list), 1)
         self.assertIsNone(self.app.preview)
+
+    def test_web_logins_only_use_importable_first_party_records(self):
+        def change(data):
+            data["cage"]["email"] = "someone@gmail.com"
+            row = dict(data["portableBrowserCookies"][0], name="SID", topFrameSiteKey="")
+            data["portableBrowserCookies"] = [
+                dict(row, name="NID"), dict(row, hostKey=".notgoogle.com"),
+                dict(row, topFrameSiteKey="https://example.org"), dict(row, valueBase64=""),
+                dict(row, expiresUtc=0), dict(row, isPersistent=0),
+                dict(row, name="sessionKey", hostKey="claude.ai.example"),
+                dict(row, name="sessionKey", hostKey=".claude.ai", expiresUtc=0)]
+            if google:
+                data["portableBrowserCookies"].append(dict(row, lastAccessUtc=str(int(row["lastAccessUtc"]) + 1)))
+            if claude:
+                data["portableBrowserCookies"].append(dict(row, hostKey=".claude.ai", name="sessionKeyV3"))
+        for google, claude in [(True, False), (False, True), (True, True), (False, False)]:
+            self.path.write_text(json.dumps(fixture(change, 10000)))
+            info = self.preview()
+            self.assertEqual((info["google_session"], info["web_session"]), (google, claude))
+            self.assertNotIn("SECRET", json.dumps(info))
+
+    def test_preview_follows_the_restored_browser_not_supplemental_cookies(self):
+        def preview(engine, files, expected):
+            def change(data):
+                data["portableBrowserCookies"][0].update(name="SID", topFrameSiteKey="")
+                data["browserState"] = {"engine": engine, "files": files}
+            self.path.write_text(json.dumps(fixture(change, 10000)))
+            with patch.object(server.current, "agent", return_value={"portable_browser_state": 1}):
+                info = self.preview()
+            self.assertNotIn("SECRET", json.dumps(info))
+            self.assertEqual((info["google_session"], info["web_session"]), expected)
+            return info
+        self.assertFalse(preview("firefox", {}, (True, False))["browser_state_present"])
+        home = self.root / "target"
+        settings = self.app.preview[1]
+        result = restore.restore_account(dict(account="a"*24, cookies=settings["cookies"],
+                                              browser_state=settings["browser_state"]), home)
+        self.assertEqual(result["cookie_count"], 1)
+        preview("firefox", {"storage.sqlite": "AA=="}, (False, False))
+        preview("firefox", {"cookies.sqlite": "AA=="}, (None, None))
+        firefox = self.root / "firefox"
+        firefox.mkdir()
+        with closing(sqlite3.connect(firefox / "cookies.sqlite")) as db, db:
+            db.execute("CREATE TABLE moz_cookies(host, name, value, expiry, originAttributes, path)")
+            future = int(time.time()) + 3600
+            db.executemany("INSERT INTO moz_cookies VALUES (?,?,?,?,?,?)", [
+                (".claude.ai", "sessionKey", "SECRET", future, "", "/"),
+                (".google.com", "SID", "SECRET", future * 1000, "^partitionKey=(https,x.test)", "/"),
+                (".google.com", "SID", "SECRET", future - 7200, "", "/")])
+        preview("firefox", restore.read_login_files(firefox, "firefox"), (False, True))
+        chrome = self.root / "chrome"
+        (chrome / "Default/Network").mkdir(parents=True)
+        with closing(sqlite3.connect(chrome / "Default/Network/Cookies")) as db, db:
+            db.execute("CREATE TABLE cookies(host_key,name,value,encrypted_value,expires_utc,top_frame_site_key,path,is_persistent)")
+            expiry = future * 1000000 + bundle.CHROMIUM_EPOCH
+            db.executemany("INSERT INTO cookies VALUES (?,?,?,?,?,?,?,?)", [
+                (".google.com", "__Secure-1PSID", "", b"SECRET", expiry, "", "/", 1),
+                (".claude.ai", "sessionKey", "", b"", expiry, "", "/", 1),
+                (".claude.ai", "sessionKeyV3", "", b"SECRET", expiry, "", "/", 0)])
+        preview("chrome", restore.read_login_files(chrome, "chrome"), (True, False))
 
     def test_mixed_delivery(self):
         def change(data):
@@ -408,7 +545,7 @@ class ImportTest(unittest.TestCase):
         self.assertEqual((result["cookies"], result["code"], result["desktop"]), ("restored", "restored", "unsupported"))
         self.assertEqual(restore_data.call_args.kwargs["code_auth"]["credentials"]["claudeAiOauth"]["accessToken"], "CODE-SECRET")
         self.assertIsNone(restore_data.call_args.kwargs["desktop_auth"])
-        with sqlite3.connect(next(home.rglob("cookies.sqlite"))) as db:
+        with closing(sqlite3.connect(next(home.rglob("cookies.sqlite")))) as db:
             self.assertEqual(db.execute("select value from moz_cookies").fetchall(), [("SECRET",)])
         self.assertEqual(json.loads(next(home.rglob(".credentials.json")).read_bytes())["claudeAiOauth"]["accessToken"], "CODE-SECRET")
 
@@ -419,7 +556,7 @@ class ImportTest(unittest.TestCase):
                 def change(data):
                     data["vmDesktopExtras"] = {"files": {
                         ".claude/.credentials.json": credentials,
-                        ".config/Claude/Local State": base64.b64encode(b'{"test":"DESKTOP-STATE"}').decode()}}
+                        ".config/Claude/Local State": base64.b64encode(b'{"os_crypt":{"encrypted_key":"DESKTOP-STATE"},"proxy":"PRIVATE"}').decode()}}
                 self.path.write_text(json.dumps(fixture(change, 10000)))
                 self.app = server.Importer(Path(target) / "imports")
                 preview = self.preview()
@@ -431,7 +568,8 @@ class ImportTest(unittest.TestCase):
                 data = json.loads((self.app.root / result["id"] / "plugins/browser-restore/browser-data.json").read_bytes())
                 self.assertEqual(len(data["cookies"]), 1)
                 self.assertIsNone(data["code_auth"])
-                self.assertIn("Local State", data["desktop_auth"]["files"])
+                local = base64.b64decode(data["desktop_auth"]["files"]["Local State"])
+                self.assertEqual(json.loads(local), {"os_crypt": {"encrypted_key": "DESKTOP-STATE"}})
 
     def test_malformed_desktop_cookies_do_not_block_browser_import(self):
         self.path.write_text(json.dumps(fixture(lambda data: data.update(
@@ -504,7 +642,7 @@ class ImportTest(unittest.TestCase):
         restore.restore(helper, home)
         self.assertFalse((helper / "browser-data.json").exists())
         dbpath = next(home.rglob("cookies.sqlite"))
-        with sqlite3.connect(dbpath) as db:
+        with closing(sqlite3.connect(dbpath)) as db, db:
             self.assertEqual(db.execute("select value,originAttributes,isHttpOnly,isSecure from moz_cookies").fetchone(),
                              ("SECRET", "^partitionKey=(https,google.com)", 1, 1))
             self.assertEqual(db.execute("pragma user_version").fetchone(), (17,))
@@ -525,7 +663,7 @@ class ImportTest(unittest.TestCase):
         self.assertFalse((helper / "browser-data.json").exists())
         # A subsequent plugin startup must not resurrect a signed-out session.
         restore.restore(helper, home)
-        with sqlite3.connect(dbpath) as db:
+        with closing(sqlite3.connect(dbpath)) as db:
             self.assertEqual(db.execute("select count(*) from moz_cookies").fetchone(), (0,))
         self.assertEqual([result], self.app.call("list_profiles", {})["profiles"])
         with self.assertRaises(bundle.ImportFailure):

@@ -69,13 +69,15 @@
       <div><dt>包内账号</dt><dd id="email"></dd></div>
       <div><dt>包内套餐</dt><dd id="plan"></dd></div>
       <div class="local-only"><dt>包内线路</dt><dd><span id="line"></span><label id="exitChoice"><input id="useExit" type="checkbox" checked>使用包内出口</label><small id="exitHint"></small></dd></div>
+      <div><dt>Google（Gmail）</dt><dd id="google"></dd></div>
       <div><dt>Claude 网页版</dt><dd id="web"></dd></div>
-      <div><dt>浏览器 Cookie</dt><dd id="cookies"></dd></div>
       <div><dt>Claude Code</dt><dd id="code"></dd></div>
       <div><dt>Claude Desktop</dt><dd id="desktop"></dd></div>
+      <div><dt>浏览器 Cookie</dt><dd id="cookies"></dd></div>
       <div id="sizeRow"><dt>显示尺寸</dt><dd id="display"></dd></div>
       <div class="separate-only"><dt>网络</dt><dd>打开容器后配置并检查本机网络</dd></div>
     </dl>
+    <small id="sessionNote">仅检查包内登录记录，能否继续登录由网站和客户端确认。</small>
     <small id="compatibility">仅应用浏览器支持的显示设置。Apple 虚拟化不支持指定设备 UUID 和固件序列号，QEMU 可应用包内提供的这些字段。</small>
     <footer><button id="back">取消</button><button id="create" class="primary">下一步</button></footer>
   </section>
@@ -88,7 +90,13 @@
   <section id="done" hidden>
     <h2 id="created" tabindex="-1"></h2>
     <p id="result"></p>
+    <dl id="exitSummary" hidden>
+      <div><dt>包内出口节点</dt><dd id="exitNode"></dd></div>
+      <div><dt>导入时出口 IP</dt><dd id="exitIP"></dd></div>
+    </dl>
     <dl>
+      <div><dt>Google（Gmail）</dt><dd id="result-google"></dd></div>
+      <div><dt>Claude 网页版</dt><dd id="result-web"></dd></div>
       <div><dt>Claude Code</dt><dd id="result-code"></dd></div>
       <div><dt>Claude Desktop</dt><dd id="result-desktop"></dd></div>
     </dl>

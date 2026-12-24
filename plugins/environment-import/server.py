@@ -9,7 +9,7 @@ import time
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from bundle import ImportFailure, authorizations
+from bundle import ImportFailure, authorizations, preview_sessions
 import native
 import profiles
 import current
@@ -180,9 +180,9 @@ class Importer:
             token = secrets.token_hex(12)
             self.preview = token, settings
             fields = ("label", "email", "plan", "organization", "width", "height", "session_count", "expired_count",
-                      "duplicate_count", "web_session", "desktop_session", "code_present", "line", "needs_front",
+                      "duplicate_count", "desktop_session", "code_present", "line", "needs_front",
                       "code_auth_status", "desktop_auth_status", "country", "timezone", "device_only")
-            return dict({k: settings[k] for k in fields}, preview=token,
+            return dict({k: settings[k] for k in fields}, preview=token, **preview_sessions(settings),
                         browser_state_present=bool(settings.get('browser_state')),
                         has_device=bool(settings["migration"]),
                         legacy=settings["legacy"], can_overwrite=bool(caps.get("migration")) and current.empty_environment(self.root.parent),
