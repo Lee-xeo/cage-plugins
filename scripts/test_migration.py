@@ -11,6 +11,7 @@ import tempfile
 import unittest
 import base64
 import sqlite3
+from contextlib import closing
 import time
 
 from scripts.test_environment_import import bundle, native, server, restore, fixture, PASSWORD, TEST_UUID, with_exit
@@ -186,6 +187,18 @@ class MigrationTest(unittest.TestCase):
             self.assertEqual(page("prepare_network", preview=preview)["exit_node_id"], node)
             sources = agent("call", "proxy.status")["sources"]
             self.assertEqual([n["id"] for source in sources for n in source["nodes"]], [node])
+            # On Windows an elevated importer used to leave a group-owned
+            # guest profile that the launching workbench refused to load.
+            label = "独立环境 QA"
+            created = page("create_profile", preview=preview, label=label)
+            self.assertEqual(page("list_profiles")["profiles"], [created])
+            imported = profile / "imports" / created["id"]
+            check = subprocess.run([cli, "info", "--check-migration"], capture_output=True,
+                                   env=dict(env, CLAUDE_CAGE_CONFIG=str(imported / "config.json")),
+                                   timeout=15, check=True)
+            self.assertEqual(json.loads(check.stdout)["migration"], 1)
+            self.assertEqual(json.loads((imported / "claude-accounts.json").read_bytes())["accounts"][0]["label"], label)
+            self.assertFalse((profile / "claude-accounts.json").exists())
             self.assertFalse(agent("call", "status")["vm_running"])
         finally:
             closed = subprocess.run([cli, "prepare-update", "--json"], env=env, capture_output=True, timeout=20)
@@ -378,7 +391,7 @@ class MigrationTest(unittest.TestCase):
         home = self.root / 'source-home'
         browser = home / ('.local/share/desktop-profiles/' + 'b'*24 + '/home/.mozilla/firefox/default')
         browser.mkdir(parents=True)
-        with sqlite3.connect(browser / 'cookies.sqlite') as db:
+        with closing(sqlite3.connect(browser / 'cookies.sqlite')) as db, db:
             db.execute('CREATE TABLE moz_cookies (name TEXT, value TEXT, expiry INTEGER)')
             db.execute('INSERT INTO moz_cookies VALUES (?, ?, ?)', ('sessionKey', 'BROWSER-GRANT', int(time.time()) + 86400))
         storage = browser / 'storage/default/https+++claude.ai/ls'
@@ -442,7 +455,7 @@ class MigrationTest(unittest.TestCase):
                     code_auth=data['code_auth'], desktop_auth=data['desktop_auth']), target_home)
                 self.assertEqual((result['code'], result['desktop']), ('restored', 'queued'))
                 restored_browser = next(target_home.rglob('cookies.sqlite'))
-                with sqlite3.connect(restored_browser) as db:
+                with closing(sqlite3.connect(restored_browser)) as db:
                     self.assertEqual(db.execute('SELECT value FROM moz_cookies').fetchone(), ('BROWSER-GRANT',))
                 self.assertEqual(next(target_home.rglob('data.sqlite')).read_bytes(), b'WEBSITE-STATE')
                 self.assertEqual(next(target_home.rglob('Cookies')).read_bytes(), b'ENCRYPTED-DESKTOP-GRANT')
@@ -495,23 +508,30 @@ class MigrationTest(unittest.TestCase):
         restore.restore_browser(state, home, 'a'*24)
         self.assertEqual(cookies.read_bytes(), b'signed-out')
 
-    def test_browser_snapshot_rejects_executable_settings_and_linked_data(self):
+    def test_browser_snapshot_rejects_executable_settings(self):
         for name in ('../cookies.sqlite', 'prefs.js', 'user.js', 'extensions/tool.js', 'storage/default/file++++project/ls/data.sqlite'):
             with self.subTest(name=name), self.assertRaises(ValueError):
                 restore.validate_browser({'engine': 'firefox', 'files': {name: 'dGVzdA=='}})
+
+    def test_browser_snapshot_rejects_linked_data(self):
         home = self.root / 'source'
         browser = home / ('.local/share/desktop-profiles/' + 'a'*24 + '/home/.mozilla/firefox/default')
         browser.mkdir(parents=True)
         private = self.root / 'private'
         private.write_text('other-account')
-        (browser / 'cookies.sqlite').symlink_to(private)
+        try:
+            (browser / 'cookies.sqlite').symlink_to(private)
+        except OSError as exc:
+            if getattr(exc, "winerror", None) == 1314:
+                self.skipTest("Creating a test symlink requires Windows Developer Mode or elevation")
+            raise
         with patch.object(restore.subprocess, 'run', return_value=subprocess.CompletedProcess([],0,'inactive','')), self.assertRaises(ValueError):
             restore.snapshot_account({'browser': 'a'*24}, home)
 
     def test_snapshot_includes_login_rows_committed_only_to_sqlite_wal(self):
         root = self.root / 'browser'
         root.mkdir()
-        with sqlite3.connect(root / 'cookies.sqlite') as source:
+        with closing(sqlite3.connect(root / 'cookies.sqlite')) as source:
             source.execute('PRAGMA journal_mode=WAL')
             source.execute('CREATE TABLE login (value TEXT)')
             source.execute('INSERT INTO login VALUES (?)', ('current-session',))
@@ -519,7 +539,7 @@ class MigrationTest(unittest.TestCase):
             self.assertTrue((root / 'cookies.sqlite-wal').exists())
             snapshot = restore.read_login_files(root, 'firefox')
             self.assertEqual(set(snapshot), {'cookies.sqlite'})
-            with sqlite3.connect(':memory:') as target:
+            with closing(sqlite3.connect(':memory:')) as target:
                 target.deserialize(base64.b64decode(snapshot['cookies.sqlite']))
                 self.assertEqual(target.execute('SELECT value FROM login').fetchall(), [('current-session',)])
 

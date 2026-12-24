@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import sqlite3
+from contextlib import closing
 import sys
 import tempfile
 import time
@@ -103,7 +104,8 @@ def read_login_files(root, engine, boundary=None):
                 # SQLite's backup API includes those rows in one portable file.
                 with tempfile.TemporaryDirectory(prefix='.login-snapshot-') as snapshot_folder:
                     target = Path(snapshot_folder) / 'data.sqlite'
-                    with sqlite3.connect(path.as_uri() + '?mode=ro', uri=True) as source, sqlite3.connect(target) as copy:
+                    with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True)) as source, \
+                            closing(sqlite3.connect(target)) as copy:
                         source.backup(copy)
                         copy.execute('PRAGMA journal_mode=DELETE')
                     content = target.read_bytes()
@@ -417,7 +419,7 @@ def restore_profile(config, home):
         # The browser may have added or removed records since the first import.
         return None
     if target.exists():
-        with sqlite3.connect(target.as_uri() + '?mode=ro', uri=True) as existing:
+        with closing(sqlite3.connect(target.as_uri() + '?mode=ro', uri=True)) as existing:
             try:
                 if existing.execute('SELECT complete FROM browser_data_import').fetchone() == (1,):
                     marker.touch(mode=0o600)
@@ -430,7 +432,7 @@ def restore_profile(config, home):
     fd, temporary = tempfile.mkstemp(prefix='.cookies-', dir=profile)
     os.close(fd)
     try:
-        with sqlite3.connect(temporary) as db:
+        with closing(sqlite3.connect(temporary)) as db:
             db.execute('''CREATE TABLE moz_cookies (
                 id INTEGER PRIMARY KEY, originAttributes TEXT NOT NULL DEFAULT '',
                 name TEXT, value TEXT, host TEXT, path TEXT, expiry INTEGER,

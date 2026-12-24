@@ -7,6 +7,7 @@ import json
 import tempfile
 import time
 import sqlite3
+from contextlib import closing
 import importlib.util
 import subprocess
 import os
@@ -224,7 +225,7 @@ class ImportTest(unittest.TestCase):
             if len(deliveries) == 1:
                 # The user browsed before the acknowledgement could be retried.
                 dbfile = guest_home / ".local/share/desktop-profiles" / ("a"*24) / "home/.mozilla/firefox/default/cookies.sqlite"
-                with sqlite3.connect(dbfile) as db:
+                with closing(sqlite3.connect(dbfile)) as db, db:
                     db.execute("INSERT INTO moz_cookies (name, value, host) VALUES ('new', 'local', 'example.org')")
                 raise subprocess.TimeoutExpired(command, 18)
             return proc
@@ -245,7 +246,7 @@ class ImportTest(unittest.TestCase):
             self.assertEqual(created, ["a" * 24])
             self.assertEqual(len(deliveries), 2)
             new_db = guest_home / ".local/share/desktop-profiles" / ("a" * 24) / "home/.mozilla/firefox/default/cookies.sqlite"
-            with sqlite3.connect(new_db) as db:
+            with closing(sqlite3.connect(new_db)) as db, db:
                 self.assertEqual(db.execute("select value, originAttributes from moz_cookies order by id").fetchall(),
                                  [("SECRET", "^partitionKey=(https,google.com)"), ("local", "")])
                 db.execute("delete from moz_cookies")
@@ -255,7 +256,7 @@ class ImportTest(unittest.TestCase):
                 self.app.call("prepare_network", retry)
                 self.app.call("import_here", retry)
             self.assertEqual(len(deliveries), 2)
-            with sqlite3.connect(new_db) as db:
+            with closing(sqlite3.connect(new_db)) as db:
                 self.assertEqual(db.execute("select count(*) from moz_cookies").fetchone(), (0,))
         self.assertEqual(old_db.read_bytes(), old_data)
         self.assertFalse(self.app.root.exists())
@@ -410,7 +411,7 @@ class ImportTest(unittest.TestCase):
         preview("firefox", {"cookies.sqlite": "AA=="}, (None, None))
         firefox = self.root / "firefox"
         firefox.mkdir()
-        with sqlite3.connect(firefox / "cookies.sqlite") as db:
+        with closing(sqlite3.connect(firefox / "cookies.sqlite")) as db, db:
             db.execute("CREATE TABLE moz_cookies(host, name, value, expiry, originAttributes, path)")
             future = int(time.time()) + 3600
             db.executemany("INSERT INTO moz_cookies VALUES (?,?,?,?,?,?)", [
@@ -420,7 +421,7 @@ class ImportTest(unittest.TestCase):
         preview("firefox", restore.read_login_files(firefox, "firefox"), (False, True))
         chrome = self.root / "chrome"
         (chrome / "Default/Network").mkdir(parents=True)
-        with sqlite3.connect(chrome / "Default/Network/Cookies") as db:
+        with closing(sqlite3.connect(chrome / "Default/Network/Cookies")) as db, db:
             db.execute("CREATE TABLE cookies(host_key,name,value,encrypted_value,expires_utc,top_frame_site_key,path,is_persistent)")
             expiry = future * 1000000 + bundle.CHROMIUM_EPOCH
             db.executemany("INSERT INTO cookies VALUES (?,?,?,?,?,?,?,?)", [
@@ -538,7 +539,7 @@ class ImportTest(unittest.TestCase):
         self.assertEqual((result["cookies"], result["code"], result["desktop"]), ("restored", "restored", "unsupported"))
         self.assertEqual(restore_data.call_args.kwargs["code_auth"]["credentials"]["claudeAiOauth"]["accessToken"], "CODE-SECRET")
         self.assertIsNone(restore_data.call_args.kwargs["desktop_auth"])
-        with sqlite3.connect(next(home.rglob("cookies.sqlite"))) as db:
+        with closing(sqlite3.connect(next(home.rglob("cookies.sqlite")))) as db:
             self.assertEqual(db.execute("select value from moz_cookies").fetchall(), [("SECRET",)])
         self.assertEqual(json.loads(next(home.rglob(".credentials.json")).read_bytes())["claudeAiOauth"]["accessToken"], "CODE-SECRET")
 
@@ -635,7 +636,7 @@ class ImportTest(unittest.TestCase):
         restore.restore(helper, home)
         self.assertFalse((helper / "browser-data.json").exists())
         dbpath = next(home.rglob("cookies.sqlite"))
-        with sqlite3.connect(dbpath) as db:
+        with closing(sqlite3.connect(dbpath)) as db, db:
             self.assertEqual(db.execute("select value,originAttributes,isHttpOnly,isSecure from moz_cookies").fetchone(),
                              ("SECRET", "^partitionKey=(https,google.com)", 1, 1))
             self.assertEqual(db.execute("pragma user_version").fetchone(), (17,))
@@ -656,7 +657,7 @@ class ImportTest(unittest.TestCase):
         self.assertFalse((helper / "browser-data.json").exists())
         # A subsequent plugin startup must not resurrect a signed-out session.
         restore.restore(helper, home)
-        with sqlite3.connect(dbpath) as db:
+        with closing(sqlite3.connect(dbpath)) as db:
             self.assertEqual(db.execute("select count(*) from moz_cookies").fetchone(), (0,))
         self.assertEqual([result], self.app.call("list_profiles", {})["profiles"])
         with self.assertRaises(bundle.ImportFailure):

@@ -11,6 +11,28 @@ from pathlib import Path
 from bundle import ImportFailure, read_package, unpack, pack, export_payload
 
 
+def set_profile_owner(path):
+    # Elevated Windows processes can create files owned by Administrators.
+    # Match the workbench's per-user owner without changing the inherited ACL.
+    if os.name != "nt":
+        return
+    import ctypes
+    if not ctypes.windll.shell32.IsUserAnAdmin():
+        return
+    security = ctypes.WinDLL("advapi32", use_last_error=True)
+    token_user = 1
+    process_token = ctypes.c_void_p(-4)  # GetCurrentProcessToken()
+    user = ctypes.create_string_buffer(128)  # TOKEN_USER and a maximum-size SID
+    size = ctypes.c_ulong()
+    if not security.GetTokenInformation(process_token, token_user, user, len(user), ctypes.byref(size)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    sid = ctypes.c_void_p.from_buffer(user)
+    file_object, owner_info = 1, 1
+    error = security.SetNamedSecurityInfoW(str(path), file_object, owner_info, sid, None, None, None)
+    if error:
+        raise ctypes.WinError(error)
+
+
 def windows_dialog(secret, save, suffix, prompt):
     script = """
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)

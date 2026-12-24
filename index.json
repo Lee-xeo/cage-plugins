@@ -1389,8 +1389,8 @@
       "runtime": "python3",
       "icon": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/plugins/environment-import/icon.png",
       "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/environment-import-0.9.1.tar.gz",
-      "sha256": "113684e3bfb3ce3e4e0406806e4ba009a22840d66c35c7c246c1bccb5dd35e87",
-      "bytes": 86754
+      "sha256": "8b4077b1ccaac0f05da6ebc9b947bc9a10adb7c184ad9fa20125902bf5c17da3",
+      "bytes": 87162
     },
     {
       "name": "excel-workbooks",
