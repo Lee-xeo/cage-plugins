@@ -208,7 +208,8 @@ el("choose").onclick = () => run("请在系统窗口中选择文件并输入密�
   el("accountChoice").hidden = Boolean(info.device_only);
   el("newHint").textContent = info.has_device ? "使用包内设备和显示配置，当前环境保持不变。" : "使用新设备和包内显示尺寸，当前环境保持不变。";
   el("limit").textContent = !info.has_device ? "包内没有硬件信息。" : info.legacy ? "Cage 0.2.8 可复制已安装的基础系统来创建设备，当前环境保持不变。" : !info.can_overwrite ? "当前环境已有账号或待确认的登录，不能覆盖设备。" : "";
-  for (const key of ["email", "plan", "web", "cookies", "code", "desktop"]) el(key).parentElement.hidden = Boolean(info.device_only);
+  el("sessionNote").hidden = Boolean(info.device_only);
+  for (const key of ["email", "plan", "google", "web", "cookies", "code", "desktop"]) el(key).parentElement.hidden = Boolean(info.device_only);
   document.querySelector('input[value="' + (info.has_device ? "separate" : "account") + '"]').checked = true;
   updateMode();
   el("label").value = info.label;
@@ -218,7 +219,10 @@ el("choose").onclick = () => run("请在系统窗口中选择文件并输入密�
   el("exitChoice").hidden = !info.can_replace;
   el("useExit").checked = info.can_replace;
   el("useExit").onchange();
-  el("web").textContent = info.browser_state_present ? "已包含浏览器登录数据，待网站确认" : info.web_session ? "有未过期的登录记录，待网站确认" : "需要登录";
+  for (const site of ["google", "web"]) {
+    const found = info[site + "_session"];
+    el(site).textContent = found == null ? "无法判断登录状态" : found ? "有未过期的登录记录" : "未检测到登录记录";
+  }
   el("cookies").textContent = info.browser_state_present ? "保留原浏览器的 Cookie 和网站存储" : "将导入 " + info.cookie_count + " 条";
   const detail = document.createElement("small");
   detail.textContent = "跳过 " + info.expired_count + " 条过期、" + info.session_count +

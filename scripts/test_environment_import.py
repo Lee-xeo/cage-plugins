@@ -299,6 +299,66 @@ class ImportTest(unittest.TestCase):
         self.assertEqual(sum(c.args[1] == "request" for c in api.call_args_list), 1)
         self.assertIsNone(self.app.preview)
 
+    def test_web_logins_only_use_importable_first_party_records(self):
+        def change(data):
+            data["cage"]["email"] = "someone@gmail.com"
+            row = dict(data["portableBrowserCookies"][0], name="SID", topFrameSiteKey="")
+            data["portableBrowserCookies"] = [
+                dict(row, name="NID"), dict(row, hostKey=".notgoogle.com"),
+                dict(row, topFrameSiteKey="https://example.org"), dict(row, valueBase64=""),
+                dict(row, expiresUtc=0), dict(row, isPersistent=0),
+                dict(row, name="sessionKey", hostKey="claude.ai.example"),
+                dict(row, name="sessionKey", hostKey=".claude.ai", expiresUtc=0)]
+            if google:
+                data["portableBrowserCookies"].append(dict(row, lastAccessUtc=str(int(row["lastAccessUtc"]) + 1)))
+            if claude:
+                data["portableBrowserCookies"].append(dict(row, hostKey=".claude.ai", name="sessionKeyV3"))
+        for google, claude in [(True, False), (False, True), (True, True), (False, False)]:
+            self.path.write_text(json.dumps(fixture(change, 10000)))
+            info = self.preview()
+            self.assertEqual((info["google_session"], info["web_session"]), (google, claude))
+            self.assertNotIn("SECRET", json.dumps(info))
+
+    def test_preview_follows_the_restored_browser_not_supplemental_cookies(self):
+        def preview(engine, files, expected):
+            def change(data):
+                data["portableBrowserCookies"][0].update(name="SID", topFrameSiteKey="")
+                data["browserState"] = {"engine": engine, "files": files}
+            self.path.write_text(json.dumps(fixture(change, 10000)))
+            with patch.object(server.current, "agent", return_value={"portable_browser_state": 1}):
+                info = self.preview()
+            self.assertNotIn("SECRET", json.dumps(info))
+            self.assertEqual((info["google_session"], info["web_session"]), expected)
+            return info
+        self.assertFalse(preview("firefox", {}, (True, False))["browser_state_present"])
+        home = self.root / "target"
+        settings = self.app.preview[1]
+        result = restore.restore_account(dict(account="a"*24, cookies=settings["cookies"],
+                                              browser_state=settings["browser_state"]), home)
+        self.assertEqual(result["cookie_count"], 1)
+        preview("firefox", {"storage.sqlite": "AA=="}, (False, False))
+        preview("firefox", {"cookies.sqlite": "AA=="}, (None, None))
+        firefox = self.root / "firefox"
+        firefox.mkdir()
+        with sqlite3.connect(firefox / "cookies.sqlite") as db:
+            db.execute("CREATE TABLE moz_cookies(host, name, value, expiry, originAttributes, path)")
+            future = int(time.time()) + 3600
+            db.executemany("INSERT INTO moz_cookies VALUES (?,?,?,?,?,?)", [
+                (".claude.ai", "sessionKey", "SECRET", future, "", "/"),
+                (".google.com", "SID", "SECRET", future * 1000, "^partitionKey=(https,x.test)", "/"),
+                (".google.com", "SID", "SECRET", future - 7200, "", "/")])
+        preview("firefox", restore.read_login_files(firefox, "firefox"), (False, True))
+        chrome = self.root / "chrome"
+        (chrome / "Default/Network").mkdir(parents=True)
+        with sqlite3.connect(chrome / "Default/Network/Cookies") as db:
+            db.execute("CREATE TABLE cookies(host_key,name,value,encrypted_value,expires_utc,top_frame_site_key,path,is_persistent)")
+            expiry = future * 1000000 + bundle.CHROMIUM_EPOCH
+            db.executemany("INSERT INTO cookies VALUES (?,?,?,?,?,?,?,?)", [
+                (".google.com", "__Secure-1PSID", "", b"SECRET", expiry, "", "/", 1),
+                (".claude.ai", "sessionKey", "", b"", expiry, "", "/", 1),
+                (".claude.ai", "sessionKeyV3", "", b"SECRET", expiry, "", "/", 0)])
+        preview("chrome", restore.read_login_files(chrome, "chrome"), (True, False))
+
     def test_mixed_delivery(self):
         def change(data):
             cookies = data["portableBrowserCookies"]
