@@ -1,7 +1,7 @@
 {
   "name": "terminal-files",
   "displayName": "Terminal Files",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Browse folders beside your terminal, copy paths as Bash arguments, and organize files in a table or floating window.",
   "icon": "icon.svg",
   "engines": {

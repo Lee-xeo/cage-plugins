@@ -1,5 +1,5 @@
 import { $, button, call, el, icon, initialize, label, mac, request, shortcut, t } from "./ui.js";
-import { closeMenu, showMenu } from "./menu.js";
+import { closeMenu, menuShortcut, showMenu } from "./menu.js";
 import { restoreColumns, setupColumns } from "./columns.js";
 
 const viewport = $("viewport"), search = $("search"), address = $("address");
@@ -246,7 +246,7 @@ async function load(path = folder?.path, options = {}) {
       search.value = "";
     }
     if (offset) {
-      if (result.stamp !== folder.stamp) return load(path);
+      if (result.stamp !== folder.stamp || result.listing !== folder.listing) return load(path);
       result.items = folder.items.concat(result.items);
     } else {
       active = rangeStart = null;
@@ -322,6 +322,10 @@ function stage() {
   status(t("staged", clipboard.length));
 }
 
+function pasteShortcut() {
+  if (!menuShortcut("V")) paste();
+}
+
 async function paste(dest = folder) {
   if (busy() || edit || !canPaste(dest)) return;
   writing = true;
@@ -350,7 +354,12 @@ function startEdit(item) {
   const container = el("div", "editor");
   const input = el("input");
   label(input, t(item ? "rename" : "mkdir"));
-  input.value = item ? item.name : t("mkdir");
+  // Text inputs strip line breaks. Escape them and literal backslashes only
+  // for multiline names, leaving normal filenames untouched.
+  const initial = item ? item.name : t("mkdir");
+  const multiline = /[\r\n]/.test(initial);
+  input.value = multiline ?
+    initial.replaceAll("\\", "\\\\").replaceAll("\r", "\\r").replaceAll("\n", "\\n") : initial;
   input.spellcheck = false;
   const finish = () => {
     container.remove();
@@ -363,7 +372,8 @@ function startEdit(item) {
   const cancel = () => { if (!writing) finish(); };
   const submit = async () => {
     if (writing) return;
-    const name = input.value;
+    const name = multiline ? input.value.replace(/\\([\\rn])/g,
+      (_, ch) => ch === "r" ? "\r" : ch === "n" ? "\n" : "\\") : input.value;
     if (!name || name === "." || name === ".." || name.includes("/")) {
       report(new Error("invalid"));
       input.focus();
@@ -406,7 +416,7 @@ function startEdit(item) {
   };
   container.scrollIntoView({ block: "nearest", inline: "nearest" });
   input.focus();
-  const dot = item?.kind === "file" && item.name.lastIndexOf(".");
+  const dot = item?.kind === "file" && input.value.lastIndexOf(".");
   input.setSelectionRange(0, dot > 0 ? dot : input.value.length);
 }
 
@@ -434,9 +444,15 @@ function actions(item, trigger, point) {
 }
 
 function keyboard(event) {
-  if (event.defaultPrevented || event.isComposing || event.target.closest("input,#menu") || busy() || edit) return;
+  if (event.defaultPrevented || event.isComposing || event.target.closest?.("input") || edit) return;
   const key = event.key;
   const command = event.ctrlKey || event.metaKey;
+  if (command && !event.altKey && key.toLowerCase() === "v") {
+    event.preventDefault();
+    if (!event.repeat && !busy()) pasteShortcut();
+    return;
+  }
+  if (busy() || event.target.closest?.("#menu")) return;
   let act;
   if (command && !event.altKey) {
     act = {
@@ -445,7 +461,7 @@ function keyboard(event) {
         active = rangeStart = folder.items[0];
         paintSelection();
       },
-      c: stage, v: () => paste(), l: editAddress,
+      c: stage, l: editAddress,
       f: () => { search.focus(); search.select(); },
       ".": () => $("hidden").click(),
       ArrowUp: () => $("up").click(),
@@ -553,10 +569,10 @@ async function start() {
   document.addEventListener("keydown", keyboard);
   for (const action of ["copy", "paste", "cut"]) {
     document.addEventListener(action, event => {
-      if (event.target.closest("input")) return;
+      if (event.target.closest?.("input")) return;
       event.preventDefault();
       if (action === "copy") stage();
-      if (action === "paste") paste();
+      if (action === "paste") pasteShortcut();
     });
   }
   await load(state.path);

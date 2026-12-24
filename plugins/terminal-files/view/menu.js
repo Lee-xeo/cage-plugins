@@ -1,7 +1,14 @@
-import { $, el, icon } from "./ui.js";
+import { $, el, icon, shortcut } from "./ui.js";
 
 const menu = $("menu");
 let anchor;
+
+// An open menu owns the shortcut, even when its command is disabled.
+export function menuShortcut(key) {
+  if (menu.hidden) return false;
+  menu.querySelector('[data-shortcut="' + shortcut(key) + '"]')?.click();
+  return true;
+}
 
 export function closeMenu(restore = true) {
   if (menu.hidden) return;
@@ -32,7 +39,10 @@ export function showMenu(items, trigger, point) {
     const caption = el("bdi", "", text);
     row.append(icon(symbol), caption);
     row.title = text;
-    if (hint) row.append(el("kbd", "", hint));
+    if (hint) {
+      row.dataset.shortcut = hint;
+      row.append(el("kbd", "", hint));
+    }
     row.onclick = () => { closeMenu(); action(); };
     menu.append(row);
   }

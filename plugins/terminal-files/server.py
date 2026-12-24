@@ -1,19 +1,32 @@
 """Page-only file operations. Runs as the signed-in Linux user over stdio."""
 import ctypes
 import errno
+import hashlib
 import json
 import os
 import re
 import stat
 import sys
 import tempfile
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 
 HOME = os.path.expanduser("~")
 PAGE = 120
-COPY_SECONDS = 50  # Page tool calls time out after 60 seconds. Leave time for cleanup.
+CALL_SECONDS = 50  # Includes time in the queue. Leave 10 seconds for cleanup.
 DIRECTORY = os.O_DIRECTORY | os.O_NOFOLLOW
+
+
+class Operation:
+    def __init__(self):
+        self.deadline = time.monotonic() + CALL_SECONDS
+        self.cancelled = threading.Event()
+
+    def check(self):
+        if self.cancelled.is_set() or time.monotonic() >= self.deadline:
+            raise TimeoutError()
 
 
 def tool(name, description, fields, required=()):
@@ -146,7 +159,7 @@ def metadata(fd, name):
         return None
 
 
-def list_folder(args, points, shares):
+def list_folder(args, points, shares, check):
     path = absolute(args.get("path") or HOME)
     order = args.get("sort", "name")
     query = args.get("query", "").casefold()
@@ -159,6 +172,7 @@ def list_folder(args, points, shares):
         rows = []
         with os.scandir(f"/proc/self/fd/{fd}") as entries:
             for entry in entries:
+                check()
                 name = entry.name
                 if (name.startswith(".") and not args.get("hidden")) or query not in name.casefold():
                     continue
@@ -171,10 +185,18 @@ def list_folder(args, points, shares):
                         key = info.st_size if info and stat.S_ISREG(info.st_mode) else -1
                 rows.append((key, name.casefold(), name, info))
         rows.sort(reverse=bool(args.get("desc")))
+        # The ordered names determine page boundaries, even on mounts with
+        # coarse timestamps. Keep the destination stamp stable for batch writes.
+        listing = None
+        if offset or len(rows) > PAGE:
+            digest = hashlib.sha256()
+            for _, _, name, _ in rows:
+                digest.update(os.fsencode(name) + b"\0")
+            listing = digest.hexdigest()
         items = [describe(path, name, info or metadata(fd, name), points)
                  for _, _, name, info in rows[offset:offset + PAGE]]
         return {"path": path, "home": HOME, "shares": shares, "items": items, "total": len(rows),
-                "stamp": stamp(os.fstat(fd)), "writable": writable(path, shares),
+                "stamp": stamp(os.fstat(fd)), "listing": listing, "writable": writable(path, shares),
                 "canRename": not on_share(path, shares)}
 
 
@@ -207,13 +229,8 @@ def source_file(parent, name):
         os.close(fd)
 
 
-def check_time(deadline):
-    if time.monotonic() >= deadline:
-        raise TimeoutError()
-
-
-def copy_item(src, info, dest, name, deadline):
-    check_time(deadline)
+def copy_item(src, info, dest, name, check):
+    check()
     source = f"/proc/self/fd/{src}"
     if stat.S_ISREG(info.st_mode):
         with open(source, "rb") as reader:
@@ -221,7 +238,7 @@ def copy_item(src, info, dest, name, deadline):
                           info.st_mode & 0o777, dir_fd=dest)
             with os.fdopen(out, "wb") as writer:
                 while chunk := reader.read(1024 * 1024):
-                    check_time(deadline)
+                    check()
                     writer.write(chunk)
             if stamp(os.fstat(reader.fileno())) != stamp(info):
                 raise FileNotFoundError()
@@ -233,11 +250,10 @@ def copy_item(src, info, dest, name, deadline):
                 with source_file(src, entry.name) as (child, meta):
                     if meta.st_dev != info.st_dev:
                         raise PermissionError()
-                    copy_item(child, meta, folder, entry.name, deadline)
+                    copy_item(child, meta, folder, entry.name, check)
 
 
-def paste(src, info, path, dest, target, sshfs):
-    deadline = time.monotonic() + COPY_SECONDS
+def paste(src, info, path, dest, target, sshfs, check):
     folder = stat.S_ISDIR(info.st_mode)
     if folder and inside(target, path):
         raise ValueError("nested")
@@ -249,12 +265,13 @@ def paste(src, info, path, dest, target, sshfs):
     base, ext = (name, "") if folder else os.path.splitext(name)
     # Publish only complete copies. The private staging directory and the
     # destination are on the same filesystem, even for a mounted project.
+    check()
     with tempfile.TemporaryDirectory(dir=f"/proc/self/fd/{dest}", prefix=".copy-") as staging:
         with directory_at(dest, os.path.basename(staging)) as temp:
-            copy_item(src, info, temp, "item", deadline)
+            copy_item(src, info, temp, "item", check)
             for n in range(1, 10001):
-                check_time(deadline)
                 candidate = name if n == 1 else f"{base} ({n}){ext}"
+                check()
                 try:
                     if sshfs:
                         # SSHFS lacks RENAME_NOREPLACE. Link the completed file
@@ -269,11 +286,12 @@ def paste(src, info, path, dest, target, sshfs):
     raise FileExistsError()
 
 
-def handle(name, args):
+def handle(name, args, check):
+    check()
     points = mounts()
     shares = sorted(path for path, fs in points.items() if fs == "fuse.sshfs")
     if name == "list_folder":
-        return list_folder(args, points, shares)
+        return list_folder(args, points, shares, check)
 
     if name in ("new_folder", "copy_entry"):
         target = absolute(args["directory"])
@@ -284,15 +302,16 @@ def handle(name, args):
                 raise PermissionError()
             if name == "new_folder":
                 leaf = check_name(args["name"])
+                check()
                 os.mkdir(leaf, dir_fd=dest)
                 return {"name": leaf}
-            return use_selection(args, points, shares, dest, target)
+            return use_selection(args, points, shares, check, dest, target)
     if name == "rename_entry":
-        return use_selection(args, points, shares)
+        return use_selection(args, points, shares, check)
     raise ValueError("invalid")
 
 
-def use_selection(args, points, shares, dest=None, target=None):
+def use_selection(args, points, shares, check, dest=None, target=None):
     path = absolute(args["path"])
     parent, leaf = os.path.split(path)
     with directory(parent) as fd, source_file(fd, check_name(leaf)) as (src, info):
@@ -302,13 +321,14 @@ def use_selection(args, points, shares, dest=None, target=None):
                 any(inside(mount, path) for mount in (*points, HOME))):
             raise PermissionError()
         if dest is not None:
-            return paste(src, info, path, dest, target, on_share(target, shares))
+            return paste(src, info, path, dest, target, on_share(target, shares), check)
         if not writable(parent, shares):
             raise PermissionError()
         if on_share(parent, shares):
             raise OSError(errno.EOPNOTSUPP, "unsupported")
         new = check_name(args["name"])
         if new != leaf:
+            check()
             rename_new(fd, leaf, fd, new)
         return {"name": new}
 
@@ -327,11 +347,11 @@ def failure(error):
     return "failed"
 
 
-def respond(request):
+def respond(request, check):
     method, params = request.get("method"), request.get("params", {})
     if method == "initialize":
         return {"protocolVersion": params["protocolVersion"], "capabilities": {"tools": {}},
-                "serverInfo": {"name": "terminal-files", "version": "0.1.0"}}
+                "serverInfo": {"name": "terminal-files", "version": "0.1.1"}}
     if method == "tools/list":
         return {"tools": TOOLS}
     if method == "ping":
@@ -339,24 +359,62 @@ def respond(request):
     if method != "tools/call":
         return None
     try:
-        result = handle(params["name"], params.get("arguments", {}))
+        result = handle(params["name"], params.get("arguments", {}), check)
         return {"content": [{"type": "text", "text": json.dumps(result)}], "structuredContent": result}
     except (OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError) as error:
         return {"isError": True, "content": [{"type": "text", "text": failure(error)}]}
 
 
-if __name__ == "__main__":
-    for line in sys.stdin.buffer:
+def serve(lines):
+    # Keep stdin responsive to cancellation while both views share a single
+    # worker. Only the worker writes to stdout or touches the filesystem.
+    pending = {}
+    lock = threading.Lock()
+    invalid = {"code": -32600, "message": "Invalid request"}
+
+    def send(reply):
+        print(json.dumps(reply, separators=(",", ":")), flush=True)
+
+    def execute(request, operation):
+        ident = request["id"]
+        reply = {"jsonrpc": "2.0", "id": ident}
         try:
-            request = json.loads(line)
-            if not isinstance(request, dict) or "id" not in request:
-                continue
-            reply = {"jsonrpc": "2.0", "id": request["id"]}
-            result = respond(request)
+            result = respond(request, operation.check)
             if result is None:
                 reply["error"] = {"code": -32601, "message": "Unknown method"}
             else:
                 reply["result"] = result
         except (ValueError, TypeError, KeyError, AttributeError):
-            reply = {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid request"}}
-        print(json.dumps(reply, separators=(",", ":")), flush=True)
+            reply["error"] = invalid
+        finally:
+            with lock:
+                pending.pop(ident, None)
+        if not operation.cancelled.is_set():
+            send(reply)
+
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        for line in lines:
+            try:
+                request = json.loads(line)
+            except ValueError:
+                worker.submit(send, {"jsonrpc": "2.0", "id": None, "error": invalid})
+                continue
+            if not isinstance(request, dict):
+                continue
+            if request.get("method") == "notifications/cancelled":
+                params = request.get("params")
+                ident = params.get("requestId") if isinstance(params, dict) else None
+                with lock:
+                    if isinstance(ident, (int, str)) and ident in pending:
+                        pending[ident].cancelled.set()
+                continue
+            ident = request.get("id")
+            if isinstance(ident, (int, str)):
+                operation = Operation()
+                with lock:
+                    pending[ident] = operation
+                worker.submit(execute, request, operation)
+
+
+if __name__ == "__main__":
+    serve(sys.stdin.buffer)
