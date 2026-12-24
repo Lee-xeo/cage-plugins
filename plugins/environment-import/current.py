@@ -78,10 +78,14 @@ def run_agent(profile, command, body, deadline, allow_pending):
 
 def guest_login_data(profile, payload, timeout=30):
     cli, _ = native.binaries()
-    program = Path(__file__).with_name("restore.py").read_text(encoding="utf-8")
+    # Quoting the full helper for SSH can exceed the Windows command line
+    # limit. Only the fixed-size prefix from the installed plugin is code.
+    # The rest of stdin stays JSON, including any package-supplied strings.
+    program = Path(__file__).with_name("restore.py").read_bytes()
+    loader = f"import sys; exec(compile(sys.stdin.buffer.read({len(program)}), 'restore.py', 'exec'))"
     proc = subprocess.run(
-        [str(cli), "run", "--workdir", "/tmp", "python3", "-I", "-c", program, "--stdin"],
-        env=native.environment(profile), input=json.dumps(payload).encode(), capture_output=True,
+        [str(cli), "run", "--workdir", "/tmp", "python3", "-I", "-c", loader, "--stdin"],
+        env=native.environment(profile), input=program + json.dumps(payload).encode(), capture_output=True,
         timeout=timeout, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     if proc.returncode:
         raise ImportFailure("未能完整读取或恢复登录数据。请检查账号浏览器和 Desktop，原有数据已保留。")

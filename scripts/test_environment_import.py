@@ -10,6 +10,7 @@ import sqlite3
 from contextlib import closing
 import importlib.util
 import subprocess
+import shlex
 import os
 import unittest
 from pathlib import Path
@@ -214,7 +215,12 @@ class ImportTest(unittest.TestCase):
             self.assertEqual(command[1:4], ["run", "--workdir", "/tmp"])
             self.assertEqual(Path(kwargs["env"]["CLAUDE_CAGE_CONFIG"]), self.root / "config.json")
             self.assertNotIn("SECRET", str(command))
-            payload = json.loads(kwargs["input"])
+            # Windows must still be able to launch SSH after shell quoting
+            # and adding its own options, paths and remote command wrapper.
+            self.assertLess(len(shlex.join(command)), 4096)
+            program = Path(restore.__file__).read_bytes()
+            self.assertTrue(kwargs["input"].startswith(program))
+            payload = json.loads(kwargs["input"][len(program):])
             self.assertEqual(payload, {"account": "a" * 24, "cookies": cookie_settings["cookies"]})
             env = dict(kwargs["env"], HOME=str(guest_home), USERPROFILE=str(guest_home))
             proc = run([sys.executable, *command[5:]], **dict(kwargs, env=env))
