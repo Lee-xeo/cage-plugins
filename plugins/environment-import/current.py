@@ -144,6 +144,18 @@ def prepare_network(profile, settings):
     return {"exit_node_id": nodes[0]["id"]}
 
 
+def imported_exit(settings, status=None):
+    # The package's proxy endpoint and the public IP seen by the workbench can
+    # differ. Never forward the node object: it may contain credentials.
+    node = settings["node"]
+    result = {"name": node["name"], "address": f"{node['server']}:{node['port']}"}
+    if status and status.get("network_open") and not status.get("network_error"):
+        ip = (status.get("safety") or {}).get("exit_ip") or (status.get("location") or {}).get("ip")
+        if ip:
+            result["ip"] = ip
+    return result
+
+
 def create(profile, settings, label):
     label = profiles.validate_label(label)
     if not settings.get("network_prepared"):
@@ -222,6 +234,8 @@ def import_locked(profile, settings, label):
               "cookies": "kept" if prior_browser else "empty", "cookie_count": 0,
               "code": "pending" if settings.get("code_auth") else settings.get("code_auth_status", "missing"),
               "desktop": "pending" if settings.get("desktop_auth") else settings.get("desktop_auth_status", "missing")}
+    if settings.get("network_node"):
+        result["imported_exit"] = imported_exit(settings, status)
     if cookies or wanted_auth or settings.get('browser_state'):
         try:
             restored = restore_data(profile, record["browser"], [] if prior_browser else cookies, deadline,
@@ -297,7 +311,10 @@ def migration_status(profile, settings):
         raise ImportFailure("未确认设备迁移完成，请检查工作台任务并使用同一环境包重试。")
     if job.get("running") is False:
         settings["device_ready"] = True
-    return {"running": not settings.get("device_ready")}
+    result = {"running": not settings.get("device_ready")}
+    if not result["running"] and settings["device_only"] and settings.get("network_node"):
+        result["imported_exit"] = imported_exit(settings)
+    return result
 
 
 def portable_accounts(profile):

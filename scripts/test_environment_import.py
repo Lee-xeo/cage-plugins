@@ -273,12 +273,38 @@ class ImportTest(unittest.TestCase):
                 patch.object(server.current, "restore_data", return_value={"cookie_count": 1, "code": "missing", "desktop": "missing"}):
             result = self.app.call("import_here", p)
             self.assertEqual(result["network"], "kept")
+            self.assertFalse(result.get("imported_exit"))
             self.assertEqual(api.call_count, 3)
             self.assertEqual(api.call_args.args[1:], ("request", "POST", "/api/claude-account-browsers"))
             self.assertEqual(api.call_args.kwargs["body"], {"label": "Example"})
             self.assertNotIn("SECRET", json.dumps(result))
             with self.assertRaises(bundle.ImportFailure):
                 self.app.call("import_here", p)
+
+    def test_result_distinguishes_package_endpoint_from_verified_public_ip(self):
+        self.path.write_text(json.dumps(fixture(with_exit, 10000)))
+        for use_local in (False, True):
+            preview = self.preview()
+            replies = [{"proxy_import": {"source_id": "added", "imported": 1, "skipped": 0}},
+                       {"sources": [{"id": "added", "nodes": [{"id": "out"}]}]},
+                       {"ready": True, "vm_running": True, "network_open": True,
+                        "safety": {"exit_ip": "203.0.113.90"}, "location": {"ip": "192.0.2.8"}},
+                       {"network_open": True, "selected": "local" if use_local else "out"},
+                       {"http_status": 200, "body": {"account_id": "a"*24, "id": "a"*24, "browser_profile": True}}]
+            with patch.object(server.current, "agent", side_effect=replies), \
+                    patch.object(server.current, "restore_data", return_value={"cookie_count": 1}):
+                self.app.call("prepare_network", preview)
+                if use_local:
+                    self.app.call("use_local_network", preview)
+                result = self.app.call("import_here", preview)
+            if use_local:
+                self.assertFalse(result.get("imported_exit"))
+                self.assertNotIn("198.51.100.24", json.dumps(result))
+            else:
+                self.assertEqual(result["imported_exit"], {"name": "SOCKS5 · US", "address": "198.51.100.24:10800",
+                                                           "ip": "203.0.113.90"})
+            for secret in ("EXIT-USER", "EXIT-PASS", "MIDDLE-SECRET", "never-use-this-uri", "192.0.2.8"):
+                self.assertNotIn(secret, json.dumps(result))
 
     def test_legacy_vmess_uses_the_same_network_first_flow(self):
         self.path.write_text(json.dumps(fixture(with_line)))
@@ -294,6 +320,7 @@ class ImportTest(unittest.TestCase):
             self.assertEqual(self.app.call("prepare_network", p), {"exit_node_id": "new-exit"})
             result = self.app.call("import_here", p)
         self.assertEqual((result["network"], result["cookies"]), ("selected", "restored"))
+        self.assertEqual(result["imported_exit"], {"name": "VMess · MY", "address": "203.0.113.55:8080"})
         self.assertEqual([c.args[1:] for c in api.call_args_list], [
             ("call", "proxy.import"), ("call", "proxy.status"), ("call", "status"),
             ("call", "proxy.status"), ("request", "POST", "/api/claude-account-browsers")])

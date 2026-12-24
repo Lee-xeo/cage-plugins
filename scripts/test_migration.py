@@ -235,6 +235,25 @@ class MigrationTest(unittest.TestCase):
         api.assert_not_called()
         self.assertFalse(self.preview(self.source)["can_overwrite"])
 
+    def test_device_only_reports_package_exit_after_successful_restart(self):
+        def change(data):
+            device_package(data)
+            data.update(deviceOnly=True, portableBrowserCookies=[])
+        self.source.write_text(json.dumps(fixture(change, 10000)))
+        info = self.preview(self.source)
+        replies = [{"proxy_import": {"source_id": "added", "imported": 1, "skipped": 0}},
+                   {"sources": [{"id": "added", "nodes": [{"id": "out"}]}]},
+                   {"network_open": True, "selected": "out"},
+                   {"http_status": 200, "body": {"kind": "device-migration", "id": "job"}},
+                   {"id": "job", "running": True}, {"id": "job", "running": False}]
+        with patch.object(server.current, "agent", side_effect=replies):
+            self.app.call("prepare_network", info)
+            self.app.call("migrate_device", info)
+            self.assertNotIn("imported_exit", self.app.call("migration_status", info))
+            done = self.app.call("migration_status", info)
+        self.assertEqual(done["imported_exit"], {"name": "SOCKS5 · US", "address": "198.51.100.24:10800"})
+        self.assertIsNone(self.app.preview)
+
     def test_account_waits_for_device_verification(self):
         info = self.preview(self.source)
         self.app.preview[1]["network_prepared"] = True

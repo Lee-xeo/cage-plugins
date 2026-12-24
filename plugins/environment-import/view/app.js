@@ -31,7 +31,18 @@ async function tool(name, args = {}) {
   if (result.isError) throw new Error(result.content[0].text);
   return result.structuredContent || JSON.parse(result.content[0].text);
 }
+function showExit(after, exit) {
+  if (!exit) return;
+  const summary = el("exitSummary");
+  el(after).after(summary);
+  el("exitNode").textContent = exit.name + " · " + exit.address;
+  el("exitIP").textContent = exit.ip || "";
+  el("exitIP").parentElement.hidden = !exit.ip;
+  summary.hidden = false;
+}
 function show(id) {
+  el("exitSummary").hidden = true;
+  el("exitNode").textContent = el("exitIP").textContent = "";
   for (const section of document.querySelectorAll("section")) section.hidden = section.id !== id;
   el("history").hidden = !["pick", "done", "finished"].includes(id);
   if (id !== "confirm") el("import").textContent = "导入账号数据";
@@ -302,10 +313,11 @@ el("import").onclick = () => run("正在恢复账号登录态与客户端授权�
     const overwrite = selected("mode") === "overwrite";
     if (overwrite && !packageInfo.applied) {
       el("message").textContent = "正在重启并核对本机设备…";
-      await waitFor(await tool("migrate_device", {preview}), "migration_status", {preview});
+      const migration = await waitFor(await tool("migrate_device", {preview}), "migration_status", {preview});
       packageInfo.applied = true;
       if (packageInfo.device_only) {
         finish("已更新本机设备", "环境已重启，系统标识和网卡地址已核对。此包不含账号。");
+        showExit("finishDetail", migration.imported_exit);
         return;
       }
       el("message").textContent = "设备已更新，正在添加账号…";
@@ -317,8 +329,9 @@ el("import").onclick = () => run("正在恢复账号登录态与客户端授权�
       : record.cookies === "kept" ? "已保留此前导入的浏览器登录态。"
       : record.cookies === "pending" ? "账号已保留，登录数据尚未全部恢复。请重新选择同一环境包重试，将继续使用该账号。"
       : "包内没有可恢复的浏览器 Cookie。";
-    el("result").textContent = cookies + (record.cookies === "pending" ? "" : outcomes[record.network]);
+    el("result").textContent = cookies + (record.cookies === "pending" || record.imported_exit ? "" : outcomes[record.network]);
     el("result").className = record.cookies !== "pending" && ["kept", "selected"].includes(record.network) ? "" : "warning";
+    showExit("result", record.imported_exit);
     el("created").focus();
     for (const kind of ["code", "desktop"]) {
       el("result-" + kind).textContent = authorizationOutcomes[record[kind] || "missing"];
