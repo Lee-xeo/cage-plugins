@@ -1,0 +1,62 @@
+{
+  "zh-CN": {
+    "displayName": "Camoucat 指纹浏览器",
+    "description": "在工作台内使用运行于本机的 Firefox 指纹浏览器。网络出口、时区和网页语言跟随当前环境，登录状态单独保存在这台电脑上。"
+  },
+  "zh-TW": {
+    "displayName": "Camoucat 指紋瀏覽器",
+    "description": "在工作台使用於本機執行的 Firefox 指紋瀏覽器。網路出口、時區和網頁語言跟隨目前環境，登入狀態單獨儲存在這台電腦上。"
+  },
+  "ru": {
+    "displayName": "Браузер Camoucat",
+    "description": "Браузер на основе Firefox работает на этом компьютере в окне рабочей области. Он использует сеть, часовой пояс и язык среды. Сеансы сохраняются в отдельном локальном профиле."
+  },
+  "ar": {
+    "displayName": "متصفح Camoucat",
+    "description": "متصفح مبني على Firefox يعمل محليًا داخل مساحة العمل ويتبع شبكة البيئة ومنطقتها الزمنية ولغتها. تُحفظ جلسات الدخول في ملف شخصي منفصل على هذا الجهاز."
+  },
+  "fa": {
+    "displayName": "مرورگر Camoucat",
+    "description": "مرورگری مبتنی بر Firefox که روی همین رایانه در فضای کار اجرا می‌شود و از شبکه، منطقه زمانی و زبان محیط پیروی می‌کند. ورودها در نمایه‌ای محلی و جداگانه ذخیره می‌شوند."
+  },
+  "ko": {
+    "displayName": "Camoucat 브라우저",
+    "description": "작업 공간에서 이 컴퓨터의 Firefox 기반 브라우저를 사용합니다. 현재 환경의 네트워크, 시간대, 웹 언어를 따르며 로그인 정보는 별도의 로컬 프로필에 저장합니다."
+  },
+  "es": {
+    "displayName": "Navegador Camoucat",
+    "description": "Navegador basado en Firefox que se ejecuta en este equipo dentro del espacio de trabajo. Usa la red, la zona horaria y el idioma del entorno. Las sesiones se guardan en un perfil local independiente."
+  },
+  "my": {
+    "displayName": "Camoucat ဘရောက်ဇာ",
+    "description": "ဤကွန်ပျူတာပေါ်တွင် လုပ်ဆောင်သည့် Firefox အခြေပြု ဘရောက်ဇာကို အလုပ်နေရာတွင် သုံးပါ။ လက်ရှိပတ်ဝန်းကျင်၏ ကွန်ရက်၊ အချိန်ဇုန်နှင့် ဘာသာစကားကို အသုံးပြုပြီး အကောင့်ဝင်ထားမှုကို သီးခြားသိမ်းဆည်းသည်။"
+  },
+  "be": {
+    "displayName": "Браўзер Camoucat",
+    "description": "Браўзер на аснове Firefox працуе на гэтым камп’ютары ў працоўнай вобласці. Ён выкарыстоўвае сетку, гадзінны пояс і мову асяроддзя. Сеансы захоўваюцца ў асобным лакальным профілі."
+  },
+  "ps": {
+    "displayName": "Camoucat براوزر",
+    "description": "د Firefox پر بنسټ براوزر په دې کمپیوټر کې د کار په ځای کې چلېږي. د چاپېریال شبکه، وخت‌سیمه او ژبه کاروي او د ننوتلو معلومات په جلا ځايي پېژندڅېره کې ساتي."
+  },
+  "prs": {
+    "displayName": "مرورگر Camoucat",
+    "description": "مرورگر مبتنی بر Firefox در فضای کاری روی همین کمپیوتر اجرا می‌شود و از شبکه، منطقهٔ زمانی و زبان محیط استفاده می‌کند. ورودها در یک نمایهٔ محلی جداگانه ذخیره می‌شوند."
+  },
+  "am": {
+    "displayName": "Camoucat አሳሽ",
+    "description": "በFirefox ላይ የተመሠረተ አሳሽ በዚህ ኮምፒውተር ላይ በሥራ ቦታው ውስጥ ይሠራል። የአካባቢውን አውታረ መረብ፣ የሰዓት ሰቅና ቋንቋ ይጠቀማል። የመግቢያ መረጃ በተለየ መገለጫ ይቀመጣል።"
+  },
+  "so": {
+    "displayName": "Biraawsarka Camoucat",
+    "description": "Biraawsar ku salaysan Firefox ayaa ku shaqeeya kombiyuutarkan gudaha goobta shaqada. Wuxuu isticmaalaa shabakadda, aagga waqtiga iyo luqadda deegaanka. Gelitaannada waxaa lagu kaydiyaa astaan gaar ah oo maxalli ah."
+  },
+  "ti": {
+    "displayName": "መርበብ መርኣዪ Camoucat",
+    "description": "ኣብ Firefox ዝተመስረተ መርኣዪ ኣብዚ ኮምፒዩተር ኣብ ውሽጢ መስርሒ ቦታ ይሰርሕ። መርበብ፣ ዞባ ሰዓትን ቋንቋን ናይቲ ከባቢ ይጥቀም። ሓበሬታ መእተዊ ኣብ ፍሉይ ፕሮፋይል ይዕቀብ።"
+  },
+  "fr": {
+    "displayName": "Navigateur Camoucat",
+    "description": "Navigateur basé sur Firefox exécuté sur cet ordinateur dans l’espace de travail. Il reprend le réseau, le fuseau horaire et la langue de l’environnement. Les sessions sont conservées dans un profil local distinct."
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "name": "camoucat",
+  "displayName": "Camoucat Browser",
+  "description": "Browse in the workspace with a local Firefox-based fingerprint browser. It follows the environment's network, time zone and language. Sign-ins stay in a separate profile on this computer.",
+  "version": "0.1.0",
+  "kind": "host",
+  "platforms": ["darwin", "windows", "linux"],
+  "icon": "icon.svg",
+  "engines": { "cage": ">=0.2.9" },
+  "permissions": ["commands", "files", "network"],
+  "categories": ["network"],
+  "contributes": { "hostBrowser": "camoucat" }
+}

@@ -355,7 +355,7 @@ def valid_setting_value(value):
 def contributes(folder, data):
     """Check the second manifest format: what the plugin adds."""
     name, c = folder.name, data["contributes"]
-    only(f"{name}: contributes", c, {"mcpServers", "views", "uriHandlers", "settings", "desktopApps"})
+    only(f"{name}: contributes", c, {"mcpServers", "views", "uriHandlers", "settings", "desktopApps", "hostBrowser"})
     if "command" in data:
         fail(f"{name}: command belongs in contributes.mcpServers")
     engines = data.get("engines")
@@ -370,6 +370,11 @@ def contributes(folder, data):
         fail(f"{name}: kind must be host or guest")
     if data["kind"] == "guest" and data.get("platforms"):
         fail(f"{name}: platforms is for host plugins")
+    if "hostBrowser" in c:
+        if (c != {"hostBrowser": "camoucat"} or name != "camoucat" or data["kind"] != "host"
+                or data.get("activationEvents") or floor < (0, 2, 9)
+                or not {"commands", "files", "network"}.issubset(data["permissions"])):
+            fail(f"{name}: hostBrowser requires the standalone Camoucat host plugin and engines.cage >= 0.2.9")
     servers, views, schemes = [], [], []
     for server in c.get("mcpServers", []):
         only(f"{name}: mcpServers", server, {"id", "command"})
