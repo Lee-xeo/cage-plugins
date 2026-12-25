@@ -1,0 +1,67 @@
+[
+  {
+    "name": "unreal_list_tools",
+    "description": "List native Unreal Editor tools and their input schemas. Use this when Tool Search is off.",
+    "inputSchema": {
+      "type": "object",
+      "properties": { "cursor": { "type": "string", "minLength": 1, "maxLength": 4096 } },
+      "additionalProperties": false
+    },
+    "annotations": { "readOnlyHint": true }
+  },
+  {
+    "name": "unreal_list_toolsets",
+    "description": "List available Unreal Editor toolsets when Tool Search is on.",
+    "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
+    "annotations": { "readOnlyHint": true }
+  },
+  {
+    "name": "unreal_describe_toolset",
+    "description": "Get tool names and input schemas for a specific Unreal Editor toolset.",
+    "inputSchema": {
+      "type": "object",
+      "properties": { "toolset_name": { "type": "string", "minLength": 1, "maxLength": 512 } },
+      "required": ["toolset_name"],
+      "additionalProperties": false
+    },
+    "annotations": { "readOnlyHint": true }
+  },
+  {
+    "name": "unreal_call_tool",
+    "description": "Run an Unreal Editor tool. Its effect depends on the selected tool and arguments, and can include editing assets or executing commands.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "tool_name": { "type": "string", "minLength": 1, "maxLength": 512 },
+        "toolset_name": { "type": "string", "minLength": 1, "maxLength": 512 },
+        "arguments": { "type": "object" }
+      },
+      "required": ["tool_name"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "unreal_list_prompts",
+    "description": "List prompts provided by the running Unreal Editor.",
+    "inputSchema": {
+      "type": "object",
+      "properties": { "cursor": { "type": "string", "minLength": 1, "maxLength": 4096 } },
+      "additionalProperties": false
+    },
+    "annotations": { "readOnlyHint": true }
+  },
+  {
+    "name": "unreal_get_prompt",
+    "description": "Retrieve an Unreal Editor prompt with the supplied template arguments.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 512 },
+        "arguments": { "type": "object", "additionalProperties": { "type": "string" } }
+      },
+      "required": ["name"],
+      "additionalProperties": false
+    },
+    "annotations": { "readOnlyHint": true }
+  }
+]

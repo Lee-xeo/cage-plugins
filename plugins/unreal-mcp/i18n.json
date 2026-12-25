@@ -1,0 +1,62 @@
+{
+  "zh-CN": {
+    "displayName": "Unreal Editor",
+    "description": "连接正在运行的虚幻编辑器，查看和编辑项目资产。需要启用编辑器的 MCP 服务。"
+  },
+  "zh-TW": {
+    "displayName": "Unreal Editor",
+    "description": "連線至執行中的 Unreal Editor，以檢視及編輯專案資產。需要啟用編輯器的 MCP 服務。"
+  },
+  "ru": {
+    "displayName": "Unreal Editor",
+    "description": "Подключается к запущенному Unreal Editor для просмотра и редактирования ресурсов проекта. Требуется служба MCP редактора."
+  },
+  "ar": {
+    "displayName": "Unreal Editor",
+    "description": "يتصل بمحرر Unreal Editor أثناء تشغيله لفحص أصول المشروع وتعديلها. يتطلب تفعيل خدمة MCP في المحرر."
+  },
+  "fa": {
+    "displayName": "Unreal Editor",
+    "description": "برای بررسی و ویرایش دارایی‌های پروژه به Unreal Editor در حال اجرا متصل می‌شود. سرویس MCP ویرایشگر باید فعال باشد."
+  },
+  "ko": {
+    "displayName": "Unreal Editor",
+    "description": "실행 중인 Unreal Editor에 연결하여 프로젝트 에셋을 확인하고 편집합니다. 에디터의 MCP 서비스를 활성화해야 합니다."
+  },
+  "es": {
+    "displayName": "Unreal Editor",
+    "description": "Se conecta a una instancia activa de Unreal Editor para inspeccionar y editar los recursos del proyecto. Requiere el servicio MCP del editor."
+  },
+  "my": {
+    "displayName": "Unreal Editor",
+    "description": "ဖွင့်ထားသော Unreal Editor နှင့် ချိတ်ဆက်ပြီး ပရောဂျက်ရှိ အက်ဆက်များကို စစ်ဆေးပြင်ဆင်နိုင်သည်။ Editor ၏ MCP ဝန်ဆောင်မှုကို ဖွင့်ထားရန် လိုသည်။"
+  },
+  "be": {
+    "displayName": "Unreal Editor",
+    "description": "Падключаецца да запушчанага Unreal Editor для прагляду і рэдагавання рэсурсаў праекта. Патрабуецца служба MCP рэдактара."
+  },
+  "ps": {
+    "displayName": "Unreal Editor",
+    "description": "له چالان Unreal Editor سره نښلي څو د پروژې شتمنۍ وکتل او سمې شي. د اېډېټر د MCP خدمت فعالول اړین دي."
+  },
+  "prs": {
+    "displayName": "Unreal Editor",
+    "description": "برای بررسی و ویرایش دارایی‌های پروژه به Unreal Editor در حال اجرا وصل می‌شود. خدمت MCP ویرایشگر باید فعال باشد."
+  },
+  "am": {
+    "displayName": "Unreal Editor",
+    "description": "የፕሮጀክቱን ንብረቶች ለመመርመር እና ለማርትዕ ሥራ ላይ ካለው Unreal Editor ጋር ይገናኛል። የአርታዒው MCP አገልግሎት መንቃት አለበት።"
+  },
+  "so": {
+    "displayName": "Unreal Editor",
+    "description": "Wuxuu ku xirmaa Unreal Editor oo furan si loo eego oo loo tafatiro hantida mashruuca. Wuxuu u baahan yahay adeegga MCP ee tifaftiraha."
+  },
+  "ti": {
+    "displayName": "Unreal Editor",
+    "description": "ናይ ፕሮጀክት ንብረት ንምርማርን ንምእራምን ምስ ዝሰርሕ ዘሎ Unreal Editor ይተኣሳሰር። ናይቲ ኣርታዒ ኣገልግሎት MCP ክነጥፍ ኣለዎ።"
+  },
+  "fr": {
+    "displayName": "Unreal Editor",
+    "description": "Se connecte à une instance ouverte d’Unreal Editor pour examiner et modifier les ressources du projet. Nécessite le service MCP de l’éditeur."
+  }
+}

@@ -1,0 +1,39 @@
+{
+  "name": "unreal-mcp",
+  "displayName": "Unreal Editor",
+  "version": "0.1.2",
+  "description": "Connects to a running Unreal Editor to inspect and edit project assets. Requires the editor's MCP service.",
+  "icon": "icon.png",
+  "engines": { "cage": ">=0.2.0" },
+  "kind": "host",
+  "platforms": ["windows"],
+  "permissions": ["files", "commands", "screen", "network"],
+  "categories": ["developer"],
+  "contributes": {
+    "mcpServers": [
+      {
+        "id": "unreal",
+        "command": ["python", "server.py"]
+      }
+    ],
+    "settings": [
+      {
+        "id": "address",
+        "title": "Editor address",
+        "description": "Loopback address of the Unreal Editor MCP service.",
+        "type": "choice",
+        "env": "UNREAL_MCP_ADDRESS",
+        "default": "127.0.0.1",
+        "choices": ["127.0.0.1", "localhost", "[::1]"]
+      },
+      {
+        "id": "port",
+        "title": "Editor port",
+        "description": "Port of the Unreal Editor MCP service, from 1 to 65535.",
+        "type": "string",
+        "env": "UNREAL_MCP_PORT",
+        "default": "8000"
+      }
+    ]
+  }
+}
