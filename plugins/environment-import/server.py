@@ -76,6 +76,18 @@ def diagnostic(profile, name, exc):
     return detail
 
 
+def capture_account(profile, identifier, account, summary):
+    data = current.export_account(profile, identifier, account)
+    auth, _ = authorizations(data)
+    if any(auth[k + '_auth_status'] == 'unsupported' for k in ('code', 'desktop')):
+        raise ImportFailure('本机客户端授权未能完整读取，未导出。请检查账号后重试。')
+    summary.update(browser=bool(data.get('browserState', {}).get('files')),
+                   code=bool(auth['code_auth']), desktop=bool(auth['desktop_auth']))
+    if not any(summary.values()):
+        raise ImportFailure('本机账号没有可导出的登录数据，请先完成登录。')
+    return data
+
+
 class Importer:
     def __init__(self, root):
         self.root = root
@@ -121,15 +133,7 @@ class Importer:
                 raise ImportFailure("账号信息已变化，请解锁后重新选择。")
             summary = {}
             def capture():
-                data = current.export_account(self.root.parent, identifier, account)
-                auth, _ = authorizations(data)
-                if any(auth[k + '_auth_status'] == 'unsupported' for k in ('code', 'desktop')):
-                    raise ImportFailure('本机客户端授权未能完整读取，未导出。请检查账号后重试。')
-                summary.update(browser=bool(data.get('browserState', {}).get('files')),
-                               code=bool(auth['code_auth']), desktop=bool(auth['desktop_auth']))
-                if not any(summary.values()):
-                    raise ImportFailure('本机账号没有可导出的登录数据，请先完成登录。')
-                return data
+                return capture_account(self.root.parent, identifier, account, summary)
             def save():
                 return {"cancelled": not native.export(self.root.parent, args["source"], account, capture=capture),
                         "included": summary}

@@ -74,6 +74,56 @@ class LaunchingApplicationTest(unittest.TestCase):
 
 
 class MigrationTest(unittest.TestCase):
+    def test_ssh_migration_checks_remote_network_and_reuses_receipt(self):
+        import transfer
+        remote = self.root / "remote"
+        remote.mkdir()
+        identifier = "a" * 24
+        source = dict(id=identifier, label="Selected", email="selected@example.org", proxy_node_id="PRIVATE")
+        (self.root / "claude-accounts.json").write_text(json.dumps({"accounts": [source]}))
+        account = server.current.portable_accounts(self.root)[identifier]
+        with patch.object(server.current, "export_account", return_value={}), \
+                self.assertRaisesRegex(bundle.ImportFailure, "没有可导出"):
+            transfer.prepare(self.root, source)
+        state = {"engine": "firefox", "files": {"cookies.sqlite": base64.b64encode(b"synthetic").decode()}}
+        with patch.object(server.current, "export_account", return_value={"browserState": state,
+                "cage": {k:v for k,v in account.items() if not k.startswith("_")}}):
+            prepared = transfer.prepare(self.root, source)
+            with self.assertRaisesRegex(bundle.ImportFailure, "已变化"):
+                transfer.prepare(self.root, dict(source, email="other@example.org"))
+        self.assertNotIn("PRIVATE", json.dumps(prepared))
+        self.assertNotIn("synthetic", json.dumps(prepared))
+        self.assertEqual(prepared["summary"], dict(label="Selected", browser=True, code=False, desktop=False))
+        self.assertEqual(list(self.root.rglob("*.cagepkg")), [self.source])
+        catalog = remote / "claude-accounts.json"
+        records = [{"id": "b"*24, "label": "Existing"}]
+        catalog.write_text(json.dumps({"accounts": records}))
+        online = False
+        def controller(profile, *args, **kwargs):
+            self.assertEqual(profile, remote)
+            if args == ("call", "status"):
+                return dict(vm_running=True, ready=True, portable_browser_state=1)
+            if args == ("call", "proxy.status"):
+                return dict(network_open=online)
+            self.assertEqual(args, ("request", "POST", "/api/claude-account-browsers"))
+            records.append(dict(id="c"*24, label="Selected", browser_instance_id="d"*24))
+            catalog.write_text(json.dumps({"accounts": records}))
+            return dict(http_status=200, body=dict(account_id="c"*24, id="d"*24, browser_profile=True))
+        with patch.object(server.current, "agent", side_effect=controller), \
+                patch.object(server.current, "restore_data", side_effect=[OSError(), dict(cookie_count=0)]) as restore_login:
+            with self.assertRaisesRegex(bundle.ImportFailure, "网络尚未就绪"):
+                transfer.receive(remote, prepared["transfer"])
+            self.assertEqual(len(records), 1)
+            online = True
+            self.assertEqual(transfer.receive(remote, prepared["transfer"])["cookies"], "pending")
+            self.assertEqual(transfer.receive(remote, prepared["transfer"])["cookies"], "restored")
+            self.assertEqual(restore_login.call_args.kwargs["browser_state"]["files"], state["files"])
+            with self.assertRaisesRegex(bundle.ImportFailure, "已导入"):
+                transfer.receive(remote, prepared["transfer"])
+            self.assertEqual([a["label"] for a in records], ["Existing", "Selected"])
+            with self.assertRaisesRegex(bundle.ImportFailure, "只接受"):
+                transfer.receive(remote, {"password": PASSWORD, "package": self.source.read_text()})
+
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
