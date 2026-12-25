@@ -1,0 +1,105 @@
+{
+  "name": "cellmate",
+  "displayName": "Cellmate",
+  "version": "0.4.3",
+  "description": "Lightweight CLI model relay supporting OpenAI, Anthropic, Gemini, OpenAI-compatible APIs, local Ollama, and custom endpoints with selectable models and reasoning effort.",
+  "icon": "icon.svg",
+  "engines": {
+    "cage": ">=0.2.0"
+  },
+  "kind": "guest",
+  "permissions": [
+    "files",
+    "commands",
+    "network"
+  ],
+  "categories": [
+    "developer",
+    "productivity"
+  ],
+  "contributes": {
+    "mcpServers": [
+      {
+        "id": "cellmate",
+        "command": [
+          "python3",
+          "-u",
+          "server.py"
+        ]
+      }
+    ],
+    "settings": [
+      {
+        "id": "protocol",
+        "title": "API Protocol",
+        "description": "Upstream API protocol for direct calls. Auto selects OpenAI Responses, Anthropic Messages, Gemini, or OpenAI-compatible Completions from the base URL.",
+        "type": "choice",
+        "env": "CELLMATE_PROTOCOL",
+        "choices": [
+          "auto",
+          "openai-responses",
+          "openai-completions",
+          "anthropic-messages",
+          "google-generative-ai"
+        ],
+        "default": "auto"
+      },
+      {
+        "id": "base-url",
+        "title": "API Base URL",
+        "description": "Endpoint base URL without query string or credentials (for example https://api.openai.com/v1, https://api.deepseek.com/v1, https://openrouter.ai/api/v1, or http://127.0.0.1:11434/v1).",
+        "type": "string",
+        "env": "CELLMATE_BASE_URL"
+      },
+      {
+        "id": "api-key",
+        "title": "API Key / Token",
+        "description": "Encrypted API key or bearer token for the configured endpoint (leave blank only for unauthenticated loopback servers).",
+        "type": "secret",
+        "env": "CELLMATE_API_KEY"
+      },
+      {
+        "id": "default-model",
+        "title": "Default Model",
+        "description": "Optional fallback model ID when a tool call omits model. Leave blank to select per call or set your own default (e.g. gpt-5.4, deepseek-reasoner, or gemini-2.5-pro).",
+        "type": "string",
+        "env": "CELLMATE_DEFAULT_MODEL"
+      },
+      {
+        "id": "default-effort",
+        "title": "Default Thinking Effort",
+        "description": "Default reasoning intensity when a tool call omits effort.",
+        "type": "choice",
+        "env": "CELLMATE_DEFAULT_EFFORT",
+        "choices": [
+          "off",
+          "minimal",
+          "low",
+          "medium",
+          "high",
+          "xhigh"
+        ],
+        "default": "medium"
+      },
+      {
+        "id": "cli-backend",
+        "title": "Default CLI Backend",
+        "description": "Default lightweight coding CLI runtime: pi (minimal prompt, supports OpenAI/Anthropic/Gemini/compatible APIs) or claude (Claude CLI for anthropic-messages endpoints).",
+        "type": "choice",
+        "env": "CELLMATE_CLI_BACKEND",
+        "choices": [
+          "pi",
+          "claude"
+        ],
+        "default": "pi"
+      },
+      {
+        "id": "custom-models",
+        "title": "Custom Model IDs",
+        "description": "Optional comma-separated model IDs to list when the endpoint does not expose /models.",
+        "type": "string",
+        "env": "CELLMATE_CUSTOM_MODELS"
+      }
+    ]
+  }
+}
