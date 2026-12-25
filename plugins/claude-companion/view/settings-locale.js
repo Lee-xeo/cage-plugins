@@ -1,0 +1,73 @@
+"use strict";
+
+const settingsCopy = {
+  "zh-CN": {
+    title: "小克挂件设置", name: "小克", intro: "打开 Cage 的 Claude Desktop，可以在默认桌面左下角找到小克。",
+    show: "显示挂件", restart: "重新启动挂件", restarting: "正在重新启动小克。", hide: "隐藏挂件", refresh: "重新读取状态",
+    click: "单击", clickHint: "小克会回弹并叫一声，气泡显示账号额度和重置时间。再点气泡可看一句台词。",
+    doubleClick: "双击", doubleClickHint: "看小克变换表情、说一句台词。",
+    drag: "拖动", dragHint: "小克在画面左边朝右，在右边朝左。",
+    rightClick: "右键", rightClickHint: "调整人物或额度环大小，开关额度环或声音。「累计用量」显示 Token 总数和 API 等价估算。",
+    turn: "启用会话桥后，回复结束时会显示对话名称与状态、本轮 Token 和 API 等价估算。缺少的读数显示「未报告」。",
+    connecting: "正在连接 Cage…", offline: "请从 Cage 左侧打开「小克」以管理挂件。",
+    reading: "正在读取挂件状态。", showing: "正在请求显示小克。", hiding: "正在请求隐藏小克。",
+    approval: "如 Cage 弹出授权窗口，请处理本次请求。",
+    readFailed: "暂时无法读取状态。", writeFailed: "尚未确认本次操作。",
+    refused: "Cage 未确认这次调用。可重新授权后再试。", forbidden: "Cage 暂未允许调用挂件工具。请确认插件已启用。",
+    unavailable: "挂件服务未就绪。请确认 Cage 环境运行正常，插件已启用。",
+    timeout: "等待 Cage 响应超时。请检查是否有待处理的确认窗口。",
+    unsupported: "工作台与设置页的协议不兼容。请核对 Cage 版本。", failed: "请查看 Cage 插件日志，或重新读取状态。",
+    hidingPending: "已请求隐藏小克。", hidden: "小克已隐藏。", enabled: "小克已启用。",
+    waiting: "等待默认 Claude Desktop 启动。", other: "另一插件服务实例正在管理小克。",
+    showingPending: "已请求显示小克。", starting: "小克正在启动。", retryHint: "可重新读取状态查看进度。",
+    running: "小克已启动，回到 Claude Desktop 即可查看。", error: "小克启动失败，请查看 Cage 插件日志。",
+  },
+  "zh-TW": {
+    title: "小克掛件設定", name: "小克", intro: "打開 Cage 的 Claude Desktop，即可在預設桌面左下角找到小克。",
+    show: "顯示掛件", restart: "重新啟動掛件", restarting: "正在重新啟動小克。", hide: "隱藏掛件", refresh: "重新讀取狀態",
+    click: "單擊", clickHint: "小克會回彈並叫一聲，氣泡會顯示帳號額度和重設時間。再點氣泡可看一句台詞。",
+    doubleClick: "按兩下", doubleClickHint: "看小克變換表情、說一句台詞。",
+    drag: "拖曳", dragHint: "小克在畫面左邊朝右，在右邊朝左。",
+    rightClick: "按右鍵", rightClickHint: "調整角色或額度環的大小，開關額度環或音效。「累計用量」顯示 Token 總數與 API 等值估算。",
+    turn: "啟用工作階段橋接後，回覆結束時會顯示對話名稱與狀態、本輪 Token 和 API 等值估算。缺少的讀數會標示為「未報告」。",
+    connecting: "正在連接 Cage…", offline: "請從 Cage 左側開啟「小克」來管理掛件。",
+    reading: "正在讀取掛件狀態。", showing: "正在要求顯示小克。", hiding: "正在要求隱藏小克。",
+    approval: "若 Cage 顯示授權視窗，請處理這次要求。",
+    readFailed: "暫時無法讀取狀態。", writeFailed: "尚未確認這次操作。",
+    refused: "Cage 未確認這次要求。請重新授權後再試。", forbidden: "Cage 暫時不允許使用掛件工具。請確認外掛程式已啟用。",
+    unavailable: "掛件服務尚未就緒。請確認 Cage 環境正在運作，且已啟用外掛程式。",
+    timeout: "等候 Cage 回應逾時。請檢查是否有待處理的確認視窗。",
+    unsupported: "工作台與設定頁的協定不相容。請檢查 Cage 版本。", failed: "請查看 Cage 外掛程式日誌，或重新讀取狀態。",
+    hidingPending: "已要求隱藏小克。", hidden: "小克已隱藏。", enabled: "小克已啟用。",
+    waiting: "正在等候預設的 Claude Desktop 啟動。", other: "另一個外掛程式服務正在管理小克。",
+    showingPending: "已要求顯示小克。", starting: "小克正在啟動。", retryHint: "可重新讀取狀態以查看進度。",
+    running: "小克已啟動，切換到 Claude Desktop 即可查看。", error: "小克啟動失敗，請查看 Cage 外掛程式日誌。",
+  },
+  en: {
+    title: "Xiaoke settings", name: "Xiaoke", intro: "Open Claude Desktop in Cage. Xiaoke starts in the lower-left corner of the default desktop.",
+    show: "Show companion", restart: "Restart companion", restarting: "Restarting Xiaoke.", hide: "Hide companion", refresh: "Refresh status",
+    click: "Click", clickHint: "Xiaoke bounces and squeaks. The bubble shows your account quota and reset times. Click the bubble for a quote.",
+    doubleClick: "Double-click", doubleClickHint: "Change Xiaoke’s expression and show a quote.",
+    drag: "Drag", dragHint: "Xiaoke turns toward the center of the desktop as you move her.",
+    rightClick: "Right-click", rightClickHint: "Resize the character or quota ring, toggle the ring or sound, or view total tokens and estimated API cost.",
+    turn: "With the session bridge enabled, a completed turn shows the conversation name and status, tokens used, and estimated API cost. Missing readings are marked as unreported.",
+    connecting: "Connecting to Cage…", offline: "Open Xiaoke from the Cage sidebar to manage the companion.",
+    reading: "Reading companion status.", showing: "Requesting to show Xiaoke.", hiding: "Requesting to hide Xiaoke.",
+    approval: "If Cage asks for permission, respond to the prompt.",
+    readFailed: "Could not read the status.", writeFailed: "The change has not been confirmed.",
+    refused: "Cage did not approve the request. Try again to grant permission.", forbidden: "Cage has not allowed the tool call. Check that the plugin is enabled.",
+    unavailable: "The service is unavailable. Check that the Cage environment is running and the plugin is enabled.",
+    timeout: "Cage took too long to respond. Check for a pending approval prompt.",
+    unsupported: "The workbench and settings page use incompatible protocols. Check the Cage version.", failed: "Check the plugin log or refresh the status.",
+    hidingPending: "Hide requested.", hidden: "Xiaoke is hidden.", enabled: "Xiaoke is enabled.",
+    waiting: "Waiting for the default Claude Desktop to start.", other: "Another service instance is managing Xiaoke.",
+    showingPending: "Show requested.", starting: "Xiaoke is starting.", retryHint: "Refresh the status to check progress.",
+    running: "Xiaoke is running. Switch to Claude Desktop to see her.", error: "Xiaoke could not start. Check the Cage plugin log.",
+  },
+};
+
+function settingsLanguage(locale) {
+  const tag = String(locale || "").toLowerCase().split("-");
+  if (tag[0] !== "zh") return "en";
+  return tag.some(part => ["hant", "tw", "hk", "mo"].includes(part)) ? "zh-TW" : "zh-CN";
+}
