@@ -1,0 +1,25 @@
+{
+  "name": "ip-check",
+  "displayName": "IP Check",
+  "version": "0.1.0",
+  "description": "Checks the current public exit IP or a public address you supply. ip-check.leeguoo.com reports the network type, ASN and a risk estimate based on public network signals.",
+  "icon": "icon.svg",
+  "engines": { "cage": ">=0.2.1" },
+  "kind": "guest",
+  "permissions": ["network"],
+  "categories": ["network"],
+  "contributes": {
+    "mcpServers": [
+      { "id": "ip-check", "command": ["python3", "server.py"] }
+    ],
+    "settings": [
+      {
+        "id": "api-key",
+        "title": "API key (optional)",
+        "description": "A free ipck_ key from account.leeguoo.com/apikeys raises the daily lookup limit from 10 to 100. It is sent only to ip-check.leeguoo.com.",
+        "type": "secret",
+        "env": "IPCHECK_API_KEY"
+      }
+    ]
+  }
+}

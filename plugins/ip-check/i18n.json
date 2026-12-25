@@ -1,0 +1,62 @@
+{
+  "zh-CN": {
+    "displayName": "IP 检测",
+    "description": "查询当前公网出口或指定公网 IP。ip-check.leeguoo.com 根据公开网络信息提供网络类型、ASN 和风险估计。"
+  },
+  "zh-TW": {
+    "displayName": "IP 檢測",
+    "description": "查詢目前的公網出口或指定的公網 IP。ip-check.leeguoo.com 根據公開網路資訊提供網路類型、ASN 與風險估計。"
+  },
+  "ru": {
+    "displayName": "Проверка IP",
+    "description": "Проверяет текущий внешний IP-адрес или указанный публичный IP. Сервис ip-check.leeguoo.com сообщает тип сети, ASN и оценку риска на основе открытых сетевых данных."
+  },
+  "ar": {
+    "displayName": "فحص IP",
+    "description": "يفحص عنوان IP العام للاتصال الحالي أو عنوانًا عامًا تحدده. تعرض خدمة ip-check.leeguoo.com نوع الشبكة ورقم النظام المستقل وتقدير المخاطر استنادًا إلى بيانات الشبكة العامة."
+  },
+  "fa": {
+    "displayName": "بررسی IP",
+    "description": "نشانی IP عمومی اتصال فعلی یا یک نشانی عمومی دلخواه را بررسی می‌کند. سرویس ip-check.leeguoo.com نوع شبکه، شماره سامانه خودگردان و برآورد ریسک را بر پایه داده‌های عمومی شبکه ارائه می‌دهد."
+  },
+  "ko": {
+    "displayName": "IP 검사",
+    "description": "현재 연결의 공인 IP 주소나 입력한 공인 IP 주소를 조회합니다. ip-check.leeguoo.com에서 공개 네트워크 정보를 바탕으로 네트워크 유형, ASN 및 추정 위험도를 제공합니다."
+  },
+  "es": {
+    "displayName": "Comprobación de IP",
+    "description": "Consulta la IP pública de salida o una dirección pública que indiques. ip-check.leeguoo.com informa del tipo de red, el ASN y el riesgo estimado a partir de datos públicos de la red."
+  },
+  "my": {
+    "displayName": "IP စစ်ဆေးခြင်း",
+    "description": "လက်ရှိ ချိတ်ဆက်မှု၏ အများသုံး IP လိပ်စာ သို့မဟုတ် သင်သတ်မှတ်သော အများသုံး IP လိပ်စာကို စစ်ဆေးသည်။ ip-check.leeguoo.com က အများသုံးကွန်ရက် အချက်အလက်များကို အခြေခံ၍ ကွန်ရက်အမျိုးအစား၊ ASN နှင့် ခန့်မှန်းအန္တရာယ်ကို ဖော်ပြသည်။"
+  },
+  "be": {
+    "displayName": "Праверка IP",
+    "description": "Правярае бягучы знешні IP-адрас або ўказаны публічны IP. Сэрвіс ip-check.leeguoo.com паказвае тып сеткі, ASN і ацэнку рызыкі паводле адкрытых сеткавых даных."
+  },
+  "ps": {
+    "displayName": "د IP ازموینه",
+    "description": "د اوسني اتصال عامه IP پته یا ستاسو ټاکل شوې عامه پته ګوري. ip-check.leeguoo.com د شبکې د عامه معلوماتو پر بنسټ د شبکې ډول، ASN او د خطر اټکل ښيي."
+  },
+  "prs": {
+    "displayName": "بررسی IP",
+    "description": "نشانی IP عمومی اتصال فعلی یا یک نشانی عمومی به انتخاب شما را بررسی می‌کند. سرویس ip-check.leeguoo.com نوع شبکه، شماره سیستم خودمختار و برآورد خطر را بر اساس معلومات عمومی شبکه نشان می‌دهد."
+  },
+  "am": {
+    "displayName": "IP ፍተሻ",
+    "description": "የአሁኑን ግንኙነት ይፋዊ IP አድራሻ ወይም የሚያስገቡትን ይፋዊ IP አድራሻ ይፈትሻል። ip-check.leeguoo.com በይፋዊ የአውታረ መረብ ውሂብ ላይ ተመሥርቶ የአውታረ መረብ ዓይነት፣ ASN እና የስጋት ግምት ያሳያል።"
+  },
+  "so": {
+    "displayName": "Hubinta IP",
+    "description": "Wuxuu hubiyaa cinwaanka IP-ga guud ee xiriirka hadda ama cinwaan guud oo aad geliso. ip-check.leeguoo.com wuxuu soo bandhigaa nooca shabakadda, ASN iyo qiyaasta khatarta isagoo adeegsanaya xogta shabakadda ee dadweynaha."
+  },
+  "ti": {
+    "displayName": "ፍተሻ IP",
+    "description": "ናይዚ ሕጂ ዘሎ ምትእስሳር ህዝባዊ IP ኣድራሻ ወይ እትእትዎ ህዝባዊ IP ኣድራሻ ይፍትሽ። ip-check.leeguoo.com ኣብ ህዝባዊ ሓበሬታ መርበብ ተመርኲሱ ዓይነት መርበብ፣ ASN ከምኡውን ግምት ሓደጋ የቕርብ።"
+  },
+  "fr": {
+    "displayName": "Vérification d'IP",
+    "description": "Vérifie l’adresse IP publique de la connexion actuelle ou une adresse publique de votre choix. Le service ip-check.leeguoo.com indique le type de réseau, l’ASN et une estimation du risque d’après des données réseau publiques."
+  }
+}
