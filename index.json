@@ -473,8 +473,8 @@
     },
     {
       "name": "camoucat",
-      "version": "0.1.1",
-      "description": "Browse in the workspace with a local Firefox-based fingerprint browser. It follows the environment's network, time zone and language. Sign-ins stay in a separate profile on this computer.",
+      "version": "0.1.2",
+      "description": "Requires 0.2.9 stable or later. Browse in the workspace with a local Firefox-based fingerprint browser. It follows the environment's network, time zone and language. Sign-ins stay in a separate profile on this computer.",
       "permissions": [
         "commands",
         "files",
@@ -487,63 +487,63 @@
       "i18n": {
         "zh-CN": {
           "displayName": "Camoucat 指纹浏览器",
-          "description": "在工作台内使用运行于本机的 Firefox 指纹浏览器。网络出口、时区和网页语言跟随当前环境，登录状态单独保存在这台电脑上。"
+          "description": "需 0.2.9 正式版或更高版本。在工作台使用本机运行的 Firefox 指纹浏览器。网络出口、时区和网页语言跟随当前环境，登录状态单独保存在这台电脑上。"
         },
         "zh-TW": {
           "displayName": "Camoucat 指紋瀏覽器",
-          "description": "在工作台使用於本機執行的 Firefox 指紋瀏覽器。網路出口、時區和網頁語言跟隨目前環境，登入狀態單獨儲存在這台電腦上。"
+          "description": "需要 0.2.9 正式版或更新版本。在工作台使用於本機執行的 Firefox 指紋瀏覽器。網路出口、時區和網頁語言跟隨目前環境，登入狀態單獨儲存在這台電腦上。"
         },
         "ru": {
           "displayName": "Браузер Camoucat",
-          "description": "Браузер на основе Firefox работает на этом компьютере в окне рабочей области. Он использует сеть, часовой пояс и язык среды. Сеансы сохраняются в отдельном локальном профиле."
+          "description": "Требуется стабильная версия 0.2.9 или новее. Браузер на основе Firefox работает на этом компьютере в окне рабочей области. Он использует сеть, часовой пояс и язык среды. Сеансы сохраняются в отдельном локальном профиле."
         },
         "ar": {
           "displayName": "متصفح Camoucat",
-          "description": "متصفح مبني على Firefox يعمل محليًا داخل مساحة العمل ويتبع شبكة البيئة ومنطقتها الزمنية ولغتها. تُحفظ جلسات الدخول في ملف شخصي منفصل على هذا الجهاز."
+          "description": "يتطلب الإصدار المستقر 0.2.9 أو أحدث. متصفح مبني على Firefox يعمل محليًا داخل مساحة العمل ويتبع شبكة البيئة ومنطقتها الزمنية ولغتها. تُحفظ جلسات الدخول في ملف شخصي منفصل على هذا الجهاز."
         },
         "fa": {
           "displayName": "مرورگر Camoucat",
-          "description": "مرورگری مبتنی بر Firefox که روی همین رایانه در فضای کار اجرا می‌شود و از شبکه، منطقه زمانی و زبان محیط پیروی می‌کند. ورودها در نمایه‌ای محلی و جداگانه ذخیره می‌شوند."
+          "description": "به نسخهٔ پایدار 0.2.9 یا جدیدتر نیاز دارد. مرورگری مبتنی بر Firefox که روی همین رایانه در فضای کار اجرا می‌شود و از شبکه، منطقه زمانی و زبان محیط پیروی می‌کند. ورودها در نمایه‌ای محلی و جداگانه ذخیره می‌شوند."
         },
         "ko": {
           "displayName": "Camoucat 브라우저",
-          "description": "작업 공간에서 이 컴퓨터의 Firefox 기반 브라우저를 사용합니다. 현재 환경의 네트워크, 시간대, 웹 언어를 따르며 로그인 정보는 별도의 로컬 프로필에 저장합니다."
+          "description": "정식 버전 0.2.9 이상이 필요합니다. 작업 공간에서 이 컴퓨터의 Firefox 기반 브라우저를 사용합니다. 현재 환경의 네트워크, 시간대, 웹 언어를 따르며 로그인 정보는 별도의 로컬 프로필에 저장합니다."
         },
         "es": {
           "displayName": "Navegador Camoucat",
-          "description": "Navegador basado en Firefox que se ejecuta en este equipo dentro del espacio de trabajo. Usa la red, la zona horaria y el idioma del entorno. Las sesiones se guardan en un perfil local independiente."
+          "description": "Requiere la versión estable 0.2.9 o posterior. Navegador basado en Firefox que se ejecuta en este equipo dentro del espacio de trabajo. Usa la red, la zona horaria y el idioma del entorno. Las sesiones se guardan en un perfil local independiente."
         },
         "my": {
           "displayName": "Camoucat ဘရောက်ဇာ",
-          "description": "ဤကွန်ပျူတာပေါ်တွင် လုပ်ဆောင်သည့် Firefox အခြေပြု ဘရောက်ဇာကို အလုပ်နေရာတွင် သုံးပါ။ လက်ရှိပတ်ဝန်းကျင်၏ ကွန်ရက်၊ အချိန်ဇုန်နှင့် ဘာသာစကားကို အသုံးပြုပြီး အကောင့်ဝင်ထားမှုကို သီးခြားသိမ်းဆည်းသည်။"
+          "description": "တည်ငြိမ်သော ဗားရှင်း 0.2.9 သို့မဟုတ် နောက်ပိုင်း လိုအပ်သည်။ ဤကွန်ပျူတာပေါ်တွင် လုပ်ဆောင်သည့် Firefox အခြေပြု ဘရောက်ဇာကို အလုပ်နေရာတွင် သုံးပါ။ လက်ရှိပတ်ဝန်းကျင်၏ ကွန်ရက်၊ အချိန်ဇုန်နှင့် ဘာသာစကားကို အသုံးပြုပြီး အကောင့်ဝင်ထားမှုကို သီးခြားသိမ်းဆည်းသည်။"
         },
         "be": {
           "displayName": "Браўзер Camoucat",
-          "description": "Браўзер на аснове Firefox працуе на гэтым камп’ютары ў працоўнай вобласці. Ён выкарыстоўвае сетку, гадзінны пояс і мову асяроддзя. Сеансы захоўваюцца ў асобным лакальным профілі."
+          "description": "Патрабуецца стабільная версія 0.2.9 ці навейшая. Браўзер на аснове Firefox працуе на гэтым камп’ютары ў працоўнай вобласці. Ён выкарыстоўвае сетку, гадзінны пояс і мову асяроддзя. Сеансы захоўваюцца ў асобным лакальным профілі."
         },
         "ps": {
           "displayName": "Camoucat براوزر",
-          "description": "د Firefox پر بنسټ براوزر په دې کمپیوټر کې د کار په ځای کې چلېږي. د چاپېریال شبکه، وخت‌سیمه او ژبه کاروي او د ننوتلو معلومات په جلا ځايي پېژندڅېره کې ساتي."
+          "description": "ثابتې نسخې 0.2.9 یا تر دې نوې نسخې ته اړتیا لري. د Firefox پر بنسټ براوزر په دې کمپیوټر کې د کار په ځای کې چلېږي. د چاپېریال شبکه، وخت‌سیمه او ژبه کاروي او د ننوتلو معلومات په جلا ځايي پېژندڅېره کې ساتي."
         },
         "prs": {
           "displayName": "مرورگر Camoucat",
-          "description": "مرورگر مبتنی بر Firefox در فضای کاری روی همین کمپیوتر اجرا می‌شود و از شبکه، منطقهٔ زمانی و زبان محیط استفاده می‌کند. ورودها در یک نمایهٔ محلی جداگانه ذخیره می‌شوند."
+          "description": "به نسخهٔ پایدار 0.2.9 یا جدیدتر نیاز دارد. مرورگر مبتنی بر Firefox در فضای کاری روی همین کمپیوتر اجرا می‌شود و از شبکه، منطقهٔ زمانی و زبان محیط استفاده می‌کند. ورودها در یک نمایهٔ محلی جداگانه ذخیره می‌شوند."
         },
         "am": {
           "displayName": "Camoucat አሳሽ",
-          "description": "በFirefox ላይ የተመሠረተ አሳሽ በዚህ ኮምፒውተር ላይ በሥራ ቦታው ውስጥ ይሠራል። የአካባቢውን አውታረ መረብ፣ የሰዓት ሰቅና ቋንቋ ይጠቀማል። የመግቢያ መረጃ በተለየ መገለጫ ይቀመጣል።"
+          "description": "የተረጋጋ ስሪት 0.2.9 ወይም ከዚያ በላይ ያስፈልጋል። በFirefox ላይ የተመሠረተ አሳሽ በዚህ ኮምፒውተር ላይ በሥራ ቦታው ውስጥ ይሠራል። የአካባቢውን አውታረ መረብ፣ የሰዓት ሰቅና ቋንቋ ይጠቀማል። የመግቢያ መረጃ በተለየ መገለጫ ይቀመጣል።"
         },
         "so": {
           "displayName": "Biraawsarka Camoucat",
-          "description": "Biraawsar ku salaysan Firefox ayaa ku shaqeeya kombiyuutarkan gudaha goobta shaqada. Wuxuu isticmaalaa shabakadda, aagga waqtiga iyo luqadda deegaanka. Gelitaannada waxaa lagu kaydiyaa astaan gaar ah oo maxalli ah."
+          "description": "Wuxuu u baahan yahay nooca deggan 0.2.9 ama ka dambeeya. Biraawsar ku salaysan Firefox ayaa ku shaqeeya kombiyuutarkan gudaha goobta shaqada. Wuxuu isticmaalaa shabakadda, aagga waqtiga iyo luqadda deegaanka. Gelitaannada waxaa lagu kaydiyaa astaan gaar ah oo maxalli ah."
         },
         "ti": {
           "displayName": "መርበብ መርኣዪ Camoucat",
-          "description": "ኣብ Firefox ዝተመስረተ መርኣዪ ኣብዚ ኮምፒዩተር ኣብ ውሽጢ መስርሒ ቦታ ይሰርሕ። መርበብ፣ ዞባ ሰዓትን ቋንቋን ናይቲ ከባቢ ይጥቀም። ሓበሬታ መእተዊ ኣብ ፍሉይ ፕሮፋይል ይዕቀብ።"
+          "description": "ርጉእ ስሪት 0.2.9 ወይ ልዕሊኡ የድሊ። ኣብ Firefox ዝተመስረተ መርኣዪ ኣብዚ ኮምፒዩተር ኣብ ውሽጢ መስርሒ ቦታ ይሰርሕ። መርበብ፣ ዞባ ሰዓትን ቋንቋን ናይቲ ከባቢ ይጥቀም። ሓበሬታ መእተዊ ኣብ ፍሉይ ፕሮፋይል ይዕቀብ።"
         },
         "fr": {
           "displayName": "Navigateur Camoucat",
-          "description": "Navigateur basé sur Firefox exécuté sur cet ordinateur dans l’espace de travail. Il reprend le réseau, le fuseau horaire et la langue de l’environnement. Les sessions sont conservées dans un profil local distinct."
+          "description": "Nécessite la version stable 0.2.9 ou une version ultérieure. Navigateur basé sur Firefox exécuté sur cet ordinateur dans l’espace de travail. Il reprend le réseau, le fuseau horaire et la langue de l’environnement. Les sessions sont conservées dans un profil local distinct."
         }
       },
       "displayName": "Camoucat Browser",
@@ -568,9 +568,9 @@
         "url": "https://github.com/daijro/camoucat"
       },
       "icon": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/plugins/camoucat/icon.svg",
-      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/camoucat-0.1.1.tar.gz",
-      "sha256": "5e276a35ed53d4eb7ebeab7815e747dda450eaeccc311b5e08f9500f3a69c14c",
-      "bytes": 10182
+      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/camoucat-0.1.2.tar.gz",
+      "sha256": "8fa45c77edaa2a50bb5afd658afb34649c1550480b8b32b34b38ffaeeda4c19c",
+      "bytes": 10664
     },
     {
       "name": "chrome-app",
