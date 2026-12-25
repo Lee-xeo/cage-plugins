@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en" data-presentation="floating">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Session Meter</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main id="hud" class="hud">
+  <header class="head">
+    <span class="dot" id="head-dot" aria-hidden="true"></span>
+    <h1 id="title">Session Meter</h1>
+    <button id="refresh" class="icon-button" type="button" aria-label="Refresh">
+      <svg viewBox="0 0 16 16" aria-hidden="true">
+        <path d="M13.2 8a5.2 5.2 0 1 1-1.5-3.7" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+        <path d="M13.4 2.6v2.9h-2.9" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+    </button>
+  </header>
+
+  <p id="note" class="note">Loading…</p>
+
+  <div id="accounts" class="accounts" hidden></div>
+
+  <section id="auto" class="card auto" data-on="false" hidden>
+    <div class="auto-head">
+      <span id="auto-title" class="auto-title">Auto-compact</span>
+      <span id="auto-value" class="auto-value">70%</span>
+      <button id="auto-switch" class="switch" type="button" role="switch" aria-checked="false"><i></i></button>
+    </div>
+    <input id="auto-range" class="range" type="range" min="10" max="95" step="5" value="70">
+    <p id="auto-hint" class="auto-hint"></p>
+    <div id="auto-pending" class="auto-pending" hidden>
+      <div id="pending-title" class="pending-title"></div>
+      <div class="pending-row">
+        <span id="pending-how" class="pending-how"></span>
+        <span id="pending-chips" class="pending-chips"></span>
+      </div>
+    </div>
+  </section>
+
+  <footer id="foot" class="foot" hidden>
+    <span id="line-state" class="line-state"></span>
+    <button id="line-toggle" class="text-button" type="button" hidden></button>
+  </footer>
+</main>
+<script type="module" src="app.js"></script>
+</body>
+</html>
