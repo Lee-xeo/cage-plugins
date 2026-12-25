@@ -473,7 +473,7 @@
     },
     {
       "name": "camoucat",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "description": "Browse in the workspace with a local Firefox-based fingerprint browser. It follows the environment's network, time zone and language. Sign-ins stay in a separate profile on this computer.",
       "permissions": [
         "commands",
@@ -568,9 +568,9 @@
         "url": "https://github.com/daijro/camoucat"
       },
       "icon": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/plugins/camoucat/icon.svg",
-      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/camoucat-0.1.0.tar.gz",
-      "sha256": "061de8328b6e09e95526d888c1c1a658202c3cc7661f2cff9e743774955e8d4c",
-      "bytes": 8900
+      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/camoucat-0.1.1.tar.gz",
+      "sha256": "5e276a35ed53d4eb7ebeab7815e747dda450eaeccc311b5e08f9500f3a69c14c",
+      "bytes": 10182
     },
     {
       "name": "chrome-app",
