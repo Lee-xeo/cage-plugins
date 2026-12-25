@@ -1498,6 +1498,121 @@
       "bytes": 34935
     },
     {
+      "name": "file-directory",
+      "version": "0.1.0",
+      "description": "Browse folders in the environment and copy any path as is or as a safely quoted Bash argument.",
+      "permissions": [],
+      "author": {
+        "name": "caihao373-star"
+      },
+      "i18n": {
+        "zh-CN": {
+          "displayName": "文件目录",
+          "description": "浏览当前环境中的目录，复制任意路径，或复制为可安全粘贴的 Bash 终端参数。"
+        },
+        "zh-TW": {
+          "displayName": "檔案目錄",
+          "description": "瀏覽目前環境中的目錄，複製任意路徑，或複製為可安全貼上的 Bash 終端參數。"
+        },
+        "ru": {
+          "displayName": "Каталог файлов",
+          "description": "Просматривайте папки в текущей среде и копируйте любой путь как есть или как безопасно заключённый в кавычки аргумент Bash."
+        },
+        "ar": {
+          "displayName": "دليل الملفات",
+          "description": "تصفّح المجلدات في البيئة الحالية، وانسخ أي مسار كما هو أو كوسيط Bash محاط بعلامات اقتباس بشكل آمن."
+        },
+        "fa": {
+          "displayName": "فهرست فایل‌ها",
+          "description": "پوشه‌های محیط فعلی را مرور کنید و هر مسیر را همان‌طور که هست یا به‌صورت آرگومان Bash با نقل‌قول ایمن کپی کنید."
+        },
+        "ko": {
+          "displayName": "파일 디렉터리",
+          "description": "현재 환경의 폴더를 탐색하고, 경로를 그대로 복사하거나 안전하게 따옴표 처리된 Bash 인수로 복사합니다."
+        },
+        "es": {
+          "displayName": "Directorio de archivos",
+          "description": "Explora las carpetas del entorno actual y copia cualquier ruta tal cual o como argumento de Bash entrecomillado de forma segura."
+        },
+        "my": {
+          "displayName": "ဖိုင်လမ်းညွှန်",
+          "description": "လက်ရှိပတ်ဝန်းကျင်ရှိ ဖိုင်တွဲများကို ကြည့်ရှုပြီး မည်သည့်လမ်းကြောင်းကိုမဆို မူရင်းအတိုင်း သို့မဟုတ် ဘေးကင်းစွာ ကိုးကားထားသော Bash အာဂျူမင့်အဖြစ် ကူးယူပါ။"
+        },
+        "be": {
+          "displayName": "Каталог файлаў",
+          "description": "Праглядайце папкі ў бягучым асяроддзі і капіруйце любы шлях як ёсць або як бяспечна ўзяты ў двукоссе аргумент Bash."
+        },
+        "ps": {
+          "displayName": "د فایلونو لارښود",
+          "description": "په اوسني چاپېریال کې فولډرونه وګورئ او هره لاره هماغسې یا د Bash د خوندي نقل شوي ارګومنټ په توګه کاپي کړئ."
+        },
+        "prs": {
+          "displayName": "فهرست فایل‌ها",
+          "description": "پوشه‌های محیط فعلی را مرور کنید و هر مسیر را به شکل اصلی یا به شکل آرگومنت Bash با نقل‌قول مصون کاپی کنید."
+        },
+        "am": {
+          "displayName": "የፋይል ማውጫ",
+          "description": "በአሁኑ አካባቢ ያሉ አቃፊዎችን ያስሱ፣ ማንኛውንም ዱካ እንዳለ ወይም በደህና በጥቅስ ምልክት እንደተከበበ የBash አርጉመንት ይቅዱ።"
+        },
+        "so": {
+          "displayName": "Tusaha Faylasha",
+          "description": "Ku baadh galalka deegaanka hadda, oo u koobiyee waddo kasta sida ay tahay ama sida dood Bash ah oo si ammaan ah loo xigtay."
+        },
+        "ti": {
+          "displayName": "ማውጫ ፋይላት",
+          "description": "ኣብ ህሉው ከባቢ ዘለዉ ማህደራት ዳህስሱ፣ ዝኾነ መንገዲ ከምዘለዎ ወይ ብውሑስ መንገዲ ብጥቕሲ ዝተኸበ ናይ Bash ኣርጉመንት ጌርኩም ቅድሑ።"
+        },
+        "fr": {
+          "displayName": "Répertoire de fichiers",
+          "description": "Parcourez les dossiers de l’environnement actuel et copiez n’importe quel chemin tel quel ou comme argument Bash protégé par des guillemets."
+        }
+      },
+      "displayName": "File Directory",
+      "categories": [
+        "files",
+        "developer"
+      ],
+      "kind": "guest",
+      "engines": {
+        "cage": ">=0.2.1"
+      },
+      "contributes": {
+        "mcpServers": [
+          {
+            "id": "directory",
+            "command": [
+              "python3",
+              "server.py"
+            ]
+          }
+        ],
+        "views": [
+          {
+            "id": "page",
+            "title": "File Directory",
+            "icon": "icon.svg",
+            "entry": "view/index.html",
+            "server": "directory"
+          },
+          {
+            "id": "panel",
+            "title": "File Directory Panel",
+            "icon": "icon.svg",
+            "entry": "view/index.html",
+            "server": "directory",
+            "presentation": "floating",
+            "width": 380,
+            "height": 480
+          }
+        ]
+      },
+      "runtime": "python3",
+      "icon": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/plugins/file-directory/icon.svg",
+      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/file-directory-0.1.0.tar.gz",
+      "sha256": "fe0a29c3ba0f24a67489e548ceec3aa4bbd4c204ec88d29ed88f03e5df3ceec4",
+      "bytes": 27987
+    },
+    {
       "name": "firefox-app",
       "version": "0.1.0",
       "description": "Open Firefox in the environment from the sidebar, with its own tabs, address bar and profile.",
