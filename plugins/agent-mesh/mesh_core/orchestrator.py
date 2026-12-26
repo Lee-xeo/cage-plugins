@@ -15,6 +15,7 @@ from typing import Any
 
 from .discovery import (
     ag_bridge_request,
+    get_active_workspace_dir,
     list_local_codex_projects,
     list_local_desktop_instances,
     list_local_workspace_projects,
@@ -27,25 +28,37 @@ from .providers import (
     list_provider_metas,
     read_local_session_summary,
 )
-from .security import validate_account_id, validate_api_base, validate_conversation_id
+from .security import (
+    MAX_INPUT_FILE_BYTES,
+    validate_account_id,
+    validate_api_base,
+    validate_conversation_id,
+)
 from .storage import (
     CONVS_FILE,
     MODELS_FILE,
     PROJECTS_FILE,
     SECRETS_FILE,
+    TASK_REGISTRY,
     TURN_EVENT,
     VERSION,
     StateLock,
+    api_session_path,
+    bump_state_generation,
     delete_secret,
     ensure_dirs,
+    get_secret,
+    is_shutting_down,
     load_api_session,
     load_json_file,
     local_date_str,
+    log,
     mask_secret,
     normalize_path,
     save_api_session,
     save_json_file,
     set_secret,
+    state_generation,
     utc_now,
 )
 
@@ -257,9 +270,62 @@ def _count_pending_inbox(convs: dict[str, Any]) -> int:
     return count
 
 
+def reconcile_interrupted_conversations() -> int:
+    """
+    Reconcile leftover local sessions marked 'running' from an earlier server process
+    that exited unexpectedly so the UI and callers never see zombie 'running' tasks.
+    """
+    ensure_dirs()
+    with StateLock():
+        convs = load_json_file(CONVS_FILE)
+        stale_cids: list[str] = []
+        for cid, rec in convs.items():
+            if not isinstance(rec, dict):
+                continue
+            prov = str(rec.get("provider") or "antigravity")
+            adapter = get_provider(prov)
+            if adapter is None or not adapter.meta.uses_local_session:
+                continue
+            if rec.get("status") == "running" and TASK_REGISTRY.get(cid) is None:
+                stale_cids.append(cid)
+
+    reconciled = 0
+    for cid in stale_cids:
+        try:
+            finalize_turn(
+                cid,
+                error_msg="Task interrupted before completion (server restarted).",
+                error_prefix="[Interrupted]",
+            )
+            reconciled += 1
+        except Exception:
+            continue
+    if reconciled:
+        log(f"Reconciled {reconciled} interrupted conversation(s) from prior run.")
+    return reconciled
+
+
+def cancel_all_active_tasks() -> list[str]:
+    """Cancel all in-flight active background tasks cleanly on server shutdown."""
+    cids = TASK_REGISTRY.cancel_all()
+    for cid in cids:
+        try:
+            with StateLock():
+                convs = load_json_file(CONVS_FILE)
+                rec = convs.get(cid) or {}
+            prov = str(rec.get("provider") or "antigravity")
+            adapter = get_provider(prov)
+            if adapter is not None and adapter.meta.uses_local_session:
+                finalize_turn(cid, cancelled=True)
+        except Exception:
+            pass
+    return cids
+
+
 # ---- High-Level Public API ----
 def get_health(active_project_dir: str = "") -> dict[str, Any]:
     ensure_dirs()
+    resolved_dir = get_active_workspace_dir(active_project_dir)
     with StateLock():
         convs = load_json_file(CONVS_FILE)
         projects = load_json_file(PROJECTS_FILE)
@@ -272,7 +338,7 @@ def get_health(active_project_dir: str = "") -> dict[str, Any]:
         "version": VERSION,
         "mode": "embedded",
         "time": utc_now(),
-        "active_project_dir": active_project_dir or None,
+        "active_project_dir": resolved_dir or None,
         "agentapi_available": ag_info["available"],
         "antigravity_bridge_online": ag_info["bridge_online"],
         "codex_available": codex_info["available"],
@@ -288,15 +354,17 @@ def get_health(active_project_dir: str = "") -> dict[str, Any]:
 
 
 def list_projects(active_project_dir: str = "") -> dict[str, Any]:
+    resolved_dir = get_active_workspace_dir(active_project_dir)
     return {
         "ok": True,
-        "active_project_dir": active_project_dir or None,
+        "active_project_dir": resolved_dir or None,
         "projects": get_all_normalized_projects(),
     }
 
 
 def discover_resources(force_refresh: bool = False, active_project_dir: str = "") -> dict[str, Any]:
     """App-only local resource discovery (never exposed to model)."""
+    resolved_dir = get_active_workspace_dir(active_project_dir)
     ag_projects: list[dict[str, Any]] = []
     scanned = 0
     ag_online = False
@@ -310,7 +378,7 @@ def discover_resources(force_refresh: bool = False, active_project_dir: str = ""
     codex_info = probe_codex()
     return {
         "ok": True,
-        "active_project_dir": active_project_dir or None,
+        "active_project_dir": resolved_dir or None,
         "antigravity_bridge_online": ag_online,
         "codex_available": codex_info["available"],
         "codex_default_model": codex_info["default_model"],
@@ -330,8 +398,9 @@ def save_project(body: dict[str, Any], active_project_dir: str = "") -> dict[str
         raise ValueError("key is required")
     display_name = str(body.get("display_name") or key).strip()
     ws = str(body.get("workspace_path") or "").strip()
+    resolved_dir = get_active_workspace_dir(active_project_dir)
     if not ws and body.get("workspace_path") is None:
-        ws = active_project_dir
+        ws = resolved_dir
 
     controller_in = body.get("controller")
     controller_clean: dict[str, Any] | None = None
@@ -456,6 +525,34 @@ def delete_model(key: str) -> dict[str, Any]:
     return {"ok": True, "removed": removed is not None, "key": key}
 
 
+def test_model(body: dict[str, Any]) -> dict[str, Any]:
+    """Probe an OpenAI-compatible API endpoint without mutating saved models or secrets."""
+    from .providers.openai_compat import test_model_connection
+
+    key = str(body.get("key") or "").strip()
+    api_base = str(body.get("api_base") or "").strip()
+    model_id = str(body.get("model_id") or "").strip()
+    thinking_level = str(body.get("thinking_level") or "").strip().lower()
+    raw_api_key = str(body.get("api_key") or "").strip()
+    if key and (not api_base or not model_id):
+        with StateLock():
+            saved = load_json_file(MODELS_FILE).get(key) or {}
+        api_base = api_base or str(saved.get("api_base") or "").strip()
+        model_id = model_id or str(saved.get("model_id") or "").strip()
+        if not thinking_level:
+            thinking_level = str(saved.get("thinking_level") or "").strip().lower()
+    if not raw_api_key and key:
+        raw_api_key = get_secret(f"model:{key}")
+    if not model_id:
+        raise ValueError("model_id is required")
+    return test_model_connection(
+        api_base=validate_api_base(api_base),
+        api_key=raw_api_key,
+        model=model_id,
+        thinking_level=thinking_level,
+    )
+
+
 def create_conversation(
     prompt: str,
     title: str | None = None,
@@ -466,9 +563,10 @@ def create_conversation(
     model: str | None = None,
     profile: str | None = None,
 ) -> dict[str, Any]:
+    resolved_dir = get_active_workspace_dir(project_dir or "") or None
     proj, collab = resolve_project_and_collaborator(
         project_key=project,
-        project_dir=project_dir,
+        project_dir=resolved_dir,
         target=target,
         project_id_explicit=project_id,
     )
@@ -480,7 +578,7 @@ def create_conversation(
         collab=collab,
         prompt=prompt,
         title=title,
-        project_dir=project_dir,
+        project_dir=resolved_dir,
         model=model,
         profile=profile,
     )
@@ -491,11 +589,40 @@ def send_message(
     message: str,
     title: str | None = None,
     project_dir: str | None = None,
+    append: bool = False,
+    finalize: bool = True,
 ) -> dict[str, Any]:
     cid = validate_conversation_id(conversation_id)
+    resolved_dir = get_active_workspace_dir(project_dir or "") or None
+    if not finalize:
+        with StateLock():
+            sess = load_api_session(cid)
+            prev = str(sess.get("draft_message") or "") if append else ""
+            combined = prev + message
+            if len(combined.encode("utf-8")) > MAX_INPUT_FILE_BYTES:
+                raise ValueError(f"draft_message exceeds maximum allowed size ({MAX_INPUT_FILE_BYTES} bytes)")
+            sess["draft_message"] = combined
+            save_api_session(cid, sess)
+        return {
+            "ok": True,
+            "conversation_id": cid,
+            "status": "drafting",
+            "draft_bytes": len(combined.encode("utf-8")),
+        }
+
     with StateLock():
         convs = load_json_file(CONVS_FILE)
         rec = convs.get(cid, {"conversation_id": cid, "created_at": utc_now()})
+        sess = load_api_session(cid)
+        prev = str(sess.pop("draft_message", "") or "")
+        final_message = (prev + message) if (append and prev) else message
+        if prev:
+            save_api_session(cid, sess)
+    if not final_message.strip():
+        raise ValueError("message is required")
+    if len(final_message.encode("utf-8")) > MAX_INPUT_FILE_BYTES:
+        raise ValueError(f"message exceeds maximum allowed size ({MAX_INPUT_FILE_BYTES} bytes)")
+
     prov = str(rec.get("provider") or "antigravity")
     adapter = get_provider(prov)
     if adapter is None:
@@ -503,9 +630,9 @@ def send_message(
     return adapter.send_followup(
         conversation_id=cid,
         rec=rec,
-        message=message,
+        message=final_message.strip(),
         title=title,
-        project_dir=project_dir,
+        project_dir=resolved_dir,
     )
 
 
@@ -533,8 +660,7 @@ def cancel_conversation(conversation_id: str) -> dict[str, Any]:
             cur["latest_reply_preview"] = "[Task cancelled by user]"
             convs[cid] = cur
             save_json_file(CONVS_FILE, convs)
-        with TURN_EVENT:
-            TURN_EVENT.notify_all()
+        bump_state_generation()
 
     return {
         "ok": True,
@@ -544,77 +670,103 @@ def cancel_conversation(conversation_id: str) -> dict[str, Any]:
     }
 
 
+def _file_stat_token(path: Path) -> tuple[int, int] | None:
+    try:
+        st = path.stat()
+        return (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return None
+
+
 def wait_reply(
     conversation_id: str,
     timeout_seconds: int = 25,
     after_step: int = -1,
+    include_reasoning: bool = False,
 ) -> dict[str, Any]:
     cid = validate_conversation_id(conversation_id)
     timeout = min(max(int(timeout_seconds), 1), 120)
     deadline = time.monotonic() + timeout
+    sess_file = api_session_path(cid)
+    last_observed_gen = -1
+    last_stat_snap: tuple[Any, ...] | None = None
+    last_external_poll = 0.0
+
+    def _build_wait_payload(eff: str, done: bool, tr: dict[str, Any], rec: dict[str, Any]) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "ok": True,
+            "conversation_id": cid,
+            "done": done,
+            "status": eff,
+            "last_step_index": tr.get("last_step_index"),
+            "latest_reply": tr.get("latest_reply"),
+            "recent_tools": (
+                []
+                if eff == "cancelled"
+                else [tname for s in (tr.get("recent_steps") or [])[-5:] for tname in (s.get("tool_names") or [])]
+            ),
+        }
+        err_val = tr.get("error") or rec.get("error")
+        if err_val:
+            payload["error"] = err_val
+        if include_reasoning and tr.get("latest_reasoning"):
+            payload["reasoning"] = tr.get("latest_reasoning")
+        if not done and tr.get("streaming_reply"):
+            payload["partial_reply"] = tr.get("streaming_reply")
+        return payload
+
     while True:
+        if is_shutting_down():
+            return _build_wait_payload("error", False, {"latest_reply": None, "recent_steps": [], "last_step_index": -1}, {})
         with StateLock():
             convs = load_json_file(CONVS_FILE)
             record = convs.get(cid, {"conversation_id": cid})
+            last_observed_gen = state_generation()
         tr = read_conv_transcript(record, cid, last_n=20, include_full_latest=True)
+        last_stat_snap = (
+            _file_stat_token(CONVS_FILE),
+            _file_stat_token(sess_file),
+            _file_stat_token(Path(str(tr.get("path") or ""))) if tr.get("path") else None,
+        )
+        last_external_poll = time.monotonic()
         eff = compute_effective_status(record, tr)
         latest_reply_step = tr.get("latest_reply_step", -1)
         has_new_reply = latest_reply_step > after_step and bool(tr.get("latest_reply"))
 
         if eff in ("waiting_approval", "waiting_relay"):
-            return {
-                "ok": True,
-                "conversation_id": cid,
-                "done": False,
-                "status": eff,
-                "last_step_index": tr.get("last_step_index"),
-                "latest_reply": tr.get("latest_reply"),
-                "recent_tools": [
-                    tname for s in (tr.get("recent_steps") or [])[-5:] for tname in (s.get("tool_names") or [])
-                ],
-            }
+            return _build_wait_payload(eff, False, tr, record)
 
         if eff == "cancelled":
-            return {
-                "ok": True,
-                "conversation_id": cid,
-                "done": True,
-                "status": "cancelled",
-                "last_step_index": tr.get("last_step_index"),
-                "latest_reply": tr.get("latest_reply"),
-                "recent_tools": [],
-            }
+            return _build_wait_payload("cancelled", True, tr, record)
 
         if eff in ("completed", "error") and (
             after_step < 0 or has_new_reply or tr.get("last_step_index", -1) > after_step
         ):
-            return {
-                "ok": True,
-                "conversation_id": cid,
-                "done": True,
-                "status": eff,
-                "last_step_index": tr.get("last_step_index"),
-                "latest_reply": tr.get("latest_reply"),
-                "recent_tools": [
-                    tname for s in (tr.get("recent_steps") or [])[-5:] for tname in (s.get("tool_names") or [])
-                ],
-            }
+            return _build_wait_payload(eff, True, tr, record)
 
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            return {
-                "ok": True,
-                "conversation_id": cid,
-                "done": False,
-                "status": eff,
-                "last_step_index": tr.get("last_step_index"),
-                "latest_reply": tr.get("latest_reply"),
-                "recent_tools": [
-                    tname for s in (tr.get("recent_steps") or [])[-5:] for tname in (s.get("tool_names") or [])
-                ],
-            }
-        with TURN_EVENT:
-            TURN_EVENT.wait(timeout=min(0.45, remaining))
+        # Wait efficiently until in-process state changes or underlying files change on disk.
+        while True:
+            if is_shutting_down():
+                return _build_wait_payload(eff, False, tr, record)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return _build_wait_payload(eff, False, tr, record)
+            with TURN_EVENT:
+                if state_generation() != last_observed_gen or is_shutting_down():
+                    break
+                TURN_EVENT.wait(timeout=min(0.45, remaining))
+                if state_generation() != last_observed_gen or is_shutting_down():
+                    break
+            now_mono = time.monotonic()
+            if now_mono - last_external_poll >= 0.45:
+                cur_snap = (
+                    _file_stat_token(CONVS_FILE),
+                    _file_stat_token(sess_file),
+                    _file_stat_token(Path(str(tr.get("path") or ""))) if tr.get("path") else None,
+                )
+                last_external_poll = now_mono
+                if cur_snap != last_stat_snap:
+                    break
 
 
 def get_history(conversation_id: str, last_n: int = 30) -> dict[str, Any]:
@@ -625,7 +777,7 @@ def get_history(conversation_id: str, last_n: int = 30) -> dict[str, Any]:
         record = convs.get(cid, {"conversation_id": cid})
     tr = read_conv_transcript(record, cid, last_n=n, include_full_latest=True)
     eff = compute_effective_status(record, tr)
-    return {
+    res = {
         "ok": True,
         "conversation_id": cid,
         "status": eff,
@@ -633,6 +785,11 @@ def get_history(conversation_id: str, last_n: int = 30) -> dict[str, Any]:
         "latest_reply": tr.get("latest_reply"),
         "turns": tr.get("turns") or [],
     }
+    if tr.get("streaming_reply"):
+        res["streaming_reply"] = tr.get("streaming_reply")
+    if tr.get("streaming_reasoning"):
+        res["streaming_reasoning"] = tr.get("streaming_reasoning")
+    return res
 
 
 def _hydrate_conversation_summary(cid: str, rec: dict[str, Any]) -> dict[str, Any]:
@@ -804,14 +961,41 @@ def check_inbox(account: str | None = None) -> dict[str, Any]:
     return {"ok": True, "pending": pending_items}
 
 
-def reply_inbox(conversation_id: str, reply_text: str, responder: str = "") -> dict[str, Any]:
+def reply_inbox(
+    conversation_id: str,
+    reply_text: str,
+    responder: str = "",
+    append: bool = False,
+    finalize: bool = True,
+) -> dict[str, Any]:
     cid = validate_conversation_id(conversation_id)
-    text = reply_text.strip()
-    if not text:
-        raise ValueError("reply is required")
+    if not finalize:
+        with StateLock():
+            sess = load_api_session(cid)
+            prev = str(sess.get("draft_reply") or "") if append else ""
+            combined = prev + reply_text
+            if len(combined.encode("utf-8")) > MAX_INPUT_FILE_BYTES:
+                raise ValueError(f"draft_reply exceeds maximum allowed size ({MAX_INPUT_FILE_BYTES} bytes)")
+            sess["draft_reply"] = combined
+            save_api_session(cid, sess)
+        return {
+            "ok": True,
+            "conversation_id": cid,
+            "status": "waiting_relay",
+            "draft_bytes": len(combined.encode("utf-8")),
+        }
+
     now = utc_now()
     with StateLock():
         sess = load_api_session(cid)
+        prev = str(sess.pop("draft_reply", "") or "")
+        text = ((prev + reply_text) if (append and prev) else reply_text).strip()
+        if not text:
+            if prev:
+                save_api_session(cid, sess)
+            raise ValueError("reply is required")
+        if len(text.encode("utf-8")) > MAX_INPUT_FILE_BYTES:
+            raise ValueError(f"reply exceeds maximum allowed size ({MAX_INPUT_FILE_BYTES} bytes)")
         turns = list(sess.get("turns") or [])
         turns.append(
             {
@@ -837,6 +1021,5 @@ def reply_inbox(conversation_id: str, reply_text: str, responder: str = "") -> d
         convs[cid] = rec
         save_json_file(CONVS_FILE, convs)
 
-    with TURN_EVENT:
-        TURN_EVENT.notify_all()
+    bump_state_generation()
     return {"ok": True, "conversation_id": cid, "status": "completed"}

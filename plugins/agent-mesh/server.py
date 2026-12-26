@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """
-Agent Mesh MCP Server (v1.0.0)
+Agent Mesh MCP Server (v1.1.0)
 Speaks newline-delimited JSON-RPC 2.0 over UTF-8 stdin/stdout with zero external dependencies.
-Dispatches tool calls concurrently on a thread pool so long-running wait calls never block
-UI interactions, inbox replies, or task cancellation.
+Dispatches normal RPCs and blocking wait calls on separate thread pools so long-running
+wait calls never starve UI interactions, inbox replies, or task cancellation.
 """
 
 from __future__ import annotations
@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import concurrent.futures
 import json
+import signal
 import sys
 import threading
 from pathlib import Path
@@ -23,23 +24,29 @@ import mesh_core as engine  # noqa: E402
 PROTOCOL_VERSION = "2024-11-05"
 SERVER_INFO = {"name": "agent-mesh", "version": engine.VERSION}
 
-ACTIVE_PROJECT_DIR: str = ""
+_CLI_PROJECT_DIR: str = ""
 _STDOUT_LOCK = threading.Lock()
 
 
-def resolve_text_input(text: str | None, file_path: str | None, label: str) -> str:
-    if text and text.strip():
+def active_project_dir() -> str:
+    return engine.get_active_workspace_dir(_CLI_PROJECT_DIR)
+
+
+def resolve_text_input(text: str | None, file_path: str | None, label: str, allow_empty: bool = False) -> str:
+    if text is not None and text.strip():
         return text.strip()
     if file_path and file_path.strip():
         safe_path = engine.resolve_safe_project_file(
             file_path=file_path.strip(),
-            active_project_dir=ACTIVE_PROJECT_DIR,
+            active_project_dir=active_project_dir(),
             label=label,
         )
         content = safe_path.read_text(encoding="utf-8", errors="replace").strip()
         if not content:
             raise RuntimeError(f"{label}_file is empty: {safe_path.name}")
         return content
+    if allow_empty and text is not None:
+        return text
     raise RuntimeError(f"Provide either '{label}' or '{label}_file'.")
 
 
@@ -149,6 +156,26 @@ TOOLS: list[dict[str, Any]] = [
         "_meta": {"ui": {"visibility": ["app"]}},
     },
     {
+        "name": "mesh_test_model",
+        "description": "Probe an OpenAI-compatible model endpoint connectivity and response latency for the panel UI.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "key": {"type": "string", "description": "Optional saved model key to load stored URL, model ID, or API key."},
+                "api_base": {"type": "string", "description": "API base URL (https:// or local loopback)."},
+                "model_id": {"type": "string", "description": "Model identifier to probe."},
+                "api_key": {"type": "string", "description": "Optional API key override (never persisted)."},
+                "thinking_level": {
+                    "type": "string",
+                    "enum": ["", "minimal", "low", "medium", "high", "xhigh"],
+                    "description": "Optional reasoning effort level.",
+                },
+            },
+            "additionalProperties": False,
+        },
+        "_meta": {"ui": {"visibility": ["app"]}},
+    },
+    {
         "name": "mesh_delete_model",
         "description": "Delete a saved API model configuration by key.",
         "inputSchema": {
@@ -191,6 +218,8 @@ TOOLS: list[dict[str, Any]] = [
                 "message": {"type": "string", "description": "Follow-up message text (use message_file for messages longer than 3000 bytes)."},
                 "message_file": {"type": "string", "description": "Relative path inside the active workspace folder to a UTF-8 file containing a longer message (max 512 KiB)."},
                 "title": {"type": "string", "description": "Optional short message title."},
+                "append": {"type": "boolean", "description": "Append chunk to a staged draft message before sending."},
+                "finalize": {"type": "boolean", "description": "Set false to stage draft chunks without dispatching yet (default true)."},
             },
             "additionalProperties": False,
         },
@@ -206,6 +235,7 @@ TOOLS: list[dict[str, Any]] = [
                 "conversation_id": {"type": "string", "description": "Target conversation UUID."},
                 "timeout_seconds": {"type": "integer", "minimum": 1, "maximum": 120, "description": "Max seconds to wait before returning current progress (default 25)."},
                 "after_step": {"type": "integer", "description": "Optional step index from previous_step_index to wait for a newer turn."},
+                "include_reasoning": {"type": "boolean", "description": "Include latest reasoning summary when available."},
             },
             "additionalProperties": False,
         },
@@ -277,6 +307,8 @@ TOOLS: list[dict[str, Any]] = [
                 "conversation_id": {"type": "string", "description": "Pending invitation conversation UUID."},
                 "reply": {"type": "string", "description": "Reply content to send back."},
                 "responder": {"type": "string", "description": "Optional responder label."},
+                "append": {"type": "boolean", "description": "Append chunk to a staged draft reply before finalizing."},
+                "finalize": {"type": "boolean", "description": "Set false to stage draft chunks without finalizing yet (default true)."},
             },
             "additionalProperties": False,
         },
@@ -286,20 +318,21 @@ TOOLS: list[dict[str, Any]] = [
 
 
 def handle_tool_call(name: str, args: dict[str, Any]) -> dict[str, Any]:
+    cur_dir = active_project_dir()
     if name == "mesh_health":
-        return engine.get_health(ACTIVE_PROJECT_DIR)
+        return engine.get_health(cur_dir)
 
     if name == "mesh_list_projects":
-        return engine.list_projects(ACTIVE_PROJECT_DIR)
+        return engine.list_projects(cur_dir)
 
     if name == "mesh_discover_projects":
         return engine.discover_resources(
             force_refresh=bool(args.get("refresh")),
-            active_project_dir=ACTIVE_PROJECT_DIR,
+            active_project_dir=cur_dir,
         )
 
     if name == "mesh_save_project":
-        return engine.save_project(args, active_project_dir=ACTIVE_PROJECT_DIR)
+        return engine.save_project(args, active_project_dir=cur_dir)
 
     if name == "mesh_bind_project":
         return engine.save_project(
@@ -307,10 +340,10 @@ def handle_tool_call(name: str, args: dict[str, Any]) -> dict[str, Any]:
                 "key": args["key"],
                 "project_id": args["project_id"],
                 "display_name": args.get("display_name") or args["key"],
-                "workspace_path": args.get("workspace_path") or ACTIVE_PROJECT_DIR,
+                "workspace_path": args.get("workspace_path") or cur_dir,
                 "default_model": args.get("default_model") or "",
             },
-            active_project_dir=ACTIVE_PROJECT_DIR,
+            active_project_dir=cur_dir,
         )
 
     if name == "mesh_unbind_project":
@@ -321,6 +354,9 @@ def handle_tool_call(name: str, args: dict[str, Any]) -> dict[str, Any]:
 
     if name == "mesh_save_model":
         return engine.save_model(args)
+
+    if name == "mesh_test_model":
+        return engine.test_model(args)
 
     if name == "mesh_delete_model":
         return engine.delete_model(str(args["key"]))
@@ -333,19 +369,28 @@ def handle_tool_call(name: str, args: dict[str, Any]) -> dict[str, Any]:
             project=args.get("project"),
             target=args.get("target"),
             project_id=args.get("project_id"),
-            project_dir=ACTIVE_PROJECT_DIR or None,
+            project_dir=cur_dir or None,
             model=args.get("model"),
             profile=args.get("profile"),
         )
 
     if name == "mesh_send_message":
         conv_id = engine.validate_conversation_id(str(args["conversation_id"]))
-        message = resolve_text_input(args.get("message"), args.get("message_file"), "message")
+        finalize = args.get("finalize", True) is not False
+        append = bool(args.get("append", False))
+        message = resolve_text_input(
+            args.get("message"),
+            args.get("message_file"),
+            "message",
+            allow_empty=(not finalize or append),
+        )
         return engine.send_message(
             conversation_id=conv_id,
             message=message,
             title=args.get("title"),
-            project_dir=ACTIVE_PROJECT_DIR or None,
+            project_dir=cur_dir or None,
+            append=append,
+            finalize=finalize,
         )
 
     if name == "mesh_wait_reply":
@@ -353,6 +398,7 @@ def handle_tool_call(name: str, args: dict[str, Any]) -> dict[str, Any]:
             conversation_id=engine.validate_conversation_id(str(args["conversation_id"])),
             timeout_seconds=int(args.get("timeout_seconds", 25)),
             after_step=int(args.get("after_step", -1)),
+            include_reasoning=bool(args.get("include_reasoning", False)),
         )
 
     if name == "mesh_cancel_conversation":
@@ -384,6 +430,8 @@ def handle_tool_call(name: str, args: dict[str, Any]) -> dict[str, Any]:
             conversation_id=engine.validate_conversation_id(str(args["conversation_id"])),
             reply_text=str(args["reply"]),
             responder=str(args.get("responder") or ""),
+            append=bool(args.get("append", False)),
+            finalize=args.get("finalize", True) is not False,
         )
 
     raise RuntimeError(f"Unknown tool: {name}")
@@ -394,6 +442,10 @@ def send_json(obj: dict[str, Any]) -> None:
     with _STDOUT_LOCK:
         sys.stdout.write(line)
         sys.stdout.flush()
+
+
+def send_error(req_id: Any, code: int, message: str) -> None:
+    send_json({"jsonrpc": "2.0", "id": req_id, "error": {"code": code, "message": message}})
 
 
 def _execute_tool_call(req_id: Any, tool_name: str, tool_args: dict[str, Any]) -> None:
@@ -422,53 +474,83 @@ def _execute_tool_call(req_id: Any, tool_name: str, tool_args: dict[str, Any]) -
         )
 
 
-def handle_request(msg: dict[str, Any], executor: concurrent.futures.ThreadPoolExecutor) -> None:
+def handle_request(
+    msg: dict[str, Any],
+    rpc_executor: concurrent.futures.ThreadPoolExecutor,
+    wait_executor: concurrent.futures.ThreadPoolExecutor,
+) -> None:
+    if "id" not in msg:
+        return
     req_id = msg.get("id")
-    method = msg.get("method", "")
-    params = msg.get("params") or {}
-
-    if req_id is None:
+    if req_id is None or not isinstance(req_id, (int, str)) or isinstance(req_id, bool):
+        send_error(None, -32600, "Invalid Request: id must be a string or integer")
         return
 
-    if method == "initialize":
-        send_json(
-            {
-                "jsonrpc": "2.0",
-                "id": req_id,
-                "result": {
-                    "protocolVersion": params.get("protocolVersion", PROTOCOL_VERSION),
-                    "capabilities": {"tools": {}},
-                    "serverInfo": SERVER_INFO,
-                },
-            }
-        )
+    method = msg.get("method")
+    if not isinstance(method, str) or not method:
+        send_error(req_id, -32600, "Invalid Request: method must be a non-empty string")
         return
 
-    if method == "ping":
-        send_json({"jsonrpc": "2.0", "id": req_id, "result": {}})
+    raw_params = msg.get("params")
+    if raw_params is None:
+        params: dict[str, Any] = {}
+    elif isinstance(raw_params, dict):
+        params = raw_params
+    else:
+        send_error(req_id, -32602, "Invalid params: expected object")
         return
 
-    if method == "tools/list":
-        send_json({"jsonrpc": "2.0", "id": req_id, "result": {"tools": TOOLS}})
-        return
+    try:
+        if method == "initialize":
+            proto = params.get("protocolVersion")
+            if proto is not None and not isinstance(proto, str):
+                send_error(req_id, -32602, "Invalid params: protocolVersion must be a string")
+                return
+            send_json(
+                {
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "result": {
+                        "protocolVersion": proto or PROTOCOL_VERSION,
+                        "capabilities": {"tools": {}},
+                        "serverInfo": SERVER_INFO,
+                    },
+                }
+            )
+            return
 
-    if method == "tools/call":
-        tool_name = str(params.get("name") or "")
-        tool_args = params.get("arguments") if isinstance(params.get("arguments"), dict) else {}
-        executor.submit(_execute_tool_call, req_id, tool_name, tool_args)
-        return
+        if method == "ping":
+            send_json({"jsonrpc": "2.0", "id": req_id, "result": {}})
+            return
 
-    send_json(
-        {
-            "jsonrpc": "2.0",
-            "id": req_id,
-            "error": {"code": -32601, "message": f"Method not found: {method}"},
-        }
-    )
+        if method == "tools/list":
+            send_json({"jsonrpc": "2.0", "id": req_id, "result": {"tools": TOOLS}})
+            return
+
+        if method == "tools/call":
+            tool_name = params.get("name")
+            if not isinstance(tool_name, str) or not tool_name.strip():
+                send_error(req_id, -32602, "Invalid params: tool name must be a non-empty string")
+                return
+            raw_args = params.get("arguments")
+            if raw_args is None:
+                tool_args: dict[str, Any] = {}
+            elif isinstance(raw_args, dict):
+                tool_args = raw_args
+            else:
+                send_error(req_id, -32602, "Invalid params: arguments must be an object")
+                return
+            target_exec = wait_executor if tool_name == "mesh_wait_reply" else rpc_executor
+            target_exec.submit(_execute_tool_call, req_id, tool_name, tool_args)
+            return
+
+        send_error(req_id, -32601, f"Method not found: {method}")
+    except Exception as exc:
+        send_error(req_id, -32603, f"Internal error: {exc}")
 
 
 def main() -> None:
-    global ACTIVE_PROJECT_DIR
+    global _CLI_PROJECT_DIR
     for stream in (sys.stdin, sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             try:
@@ -479,14 +561,34 @@ def main() -> None:
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument("--project-dir", default="")
     known, _ = parser.parse_known_args()
-    ACTIVE_PROJECT_DIR = known.project_dir.strip()
-    if ACTIVE_PROJECT_DIR == "${PROJECT_DIR}":
-        ACTIVE_PROJECT_DIR = ""
+    cli_dir = known.project_dir.strip()
+    _CLI_PROJECT_DIR = "" if cli_dir == "${PROJECT_DIR}" else cli_dir
 
     engine.ensure_dirs()
+    engine.reconcile_interrupted_conversations()
 
-    with concurrent.futures.ThreadPoolExecutor(max_workers=16, thread_name_prefix="mesh-rpc") as executor:
+    shutdown_event = threading.Event()
+
+    def _on_signal(_signum: int, _frame: Any) -> None:
+        shutdown_event.set()
+        engine.request_shutdown()
+        engine.cancel_all_active_tasks()
+        raise SystemExit(0)
+
+    for sig_name in ("SIGTERM", "SIGINT"):
+        sig = getattr(signal, sig_name, None)
+        if sig is not None:
+            try:
+                signal.signal(sig, _on_signal)
+            except Exception:
+                pass
+
+    rpc_executor = concurrent.futures.ThreadPoolExecutor(max_workers=16, thread_name_prefix="mesh-rpc")
+    wait_executor = concurrent.futures.ThreadPoolExecutor(max_workers=64, thread_name_prefix="mesh-wait")
+    try:
         for raw in sys.stdin:
+            if shutdown_event.is_set() or engine.is_shutting_down():
+                break
             raw = raw.strip()
             if not raw:
                 continue
@@ -495,9 +597,17 @@ def main() -> None:
             except json.JSONDecodeError as exc:
                 sys.stderr.write(f"Invalid JSON-RPC input: {exc}\n")
                 sys.stderr.flush()
+                send_error(None, -32700, f"Parse error: {exc}")
                 continue
             if isinstance(msg, dict):
-                handle_request(msg, executor)
+                handle_request(msg, rpc_executor, wait_executor)
+            else:
+                send_error(None, -32600, "Invalid Request: expected JSON object")
+    finally:
+        engine.request_shutdown()
+        engine.cancel_all_active_tasks()
+        wait_executor.shutdown(wait=False, cancel_futures=True)
+        rpc_executor.shutdown(wait=False, cancel_futures=True)
 
 
 if __name__ == "__main__":

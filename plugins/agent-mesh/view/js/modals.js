@@ -1,7 +1,16 @@
-import { getLang, statusLabel, t, thinkingLabel } from "./i18n.js";
+import { getLang, isZhLocale, statusLabel, t, thinkingLabel } from "./i18n.js";
 import { renderMarkdown } from "./markdown.js";
 import { getProviderMeta, PROVIDER_REGISTRY } from "./providers.js";
-import { callTool, confirmAction, notify, rpc } from "./rpc.js";
+import {
+  callChunkedTextTool,
+  callTool,
+  confirmAction,
+  notify,
+  rpc,
+  sanitizeApprovalText,
+  saveUiState,
+  utf8ByteLength,
+} from "./rpc.js";
 import {
   buildWorkspaceItems,
   el,
@@ -16,6 +25,14 @@ import {
 let _refreshAll = async () => {};
 let _discoverResources = async () => {};
 let _loadModels = async () => {};
+let _sessionsPollTimer = null;
+
+export function stopSessionsPolling() {
+  if (_sessionsPollTimer) {
+    clearTimeout(_sessionsPollTimer);
+    _sessionsPollTimer = null;
+  }
+}
 
 export function bindModalCallbacks({ refreshAll, discoverResources, loadModels }) {
   _refreshAll = refreshAll;
@@ -108,10 +125,12 @@ export function renderDraftAgents() {
 }
 
 function formatInstanceLabel(inst) {
-  const isZh = getLang() === "zh";
+  const isZh = isZhLocale();
   const plan = inst.plan_label || "";
   let cap = "";
-  if (inst.is_free) {
+  if (inst.enabled === false) {
+    cap = t("tag_disabled");
+  } else if (inst.is_free) {
     cap = "Free · " + (isZh ? "仅对话 / 协作信箱" : "Dialogue / Relay");
   } else if (plan && inst.code_cli_ready) {
     cap = plan + " · " + (isZh ? "桌面端 + Code 就绪" : "Desktop + Code Ready");
@@ -123,6 +142,9 @@ function formatInstanceLabel(inst) {
     cap = isZh ? "Code 已就绪" : "Code Ready";
   } else {
     cap = isZh ? "未登录" : "Signed Out";
+  }
+  if (inst.five_hour_used !== null && inst.five_hour_used !== undefined) {
+    cap += " · 5h " + Math.round(inst.five_hour_used) + "%";
   }
   return "#" + inst.number + "  " + inst.email + " (" + cap + ")";
 }
@@ -200,8 +222,9 @@ function populateProjectModal(editingItem) {
     state.editingProjectTitle = t("create_project_title");
     document.getElementById("proj-ws").value = "";
     const firstReadyInst =
-      state.discoveredInstances.find((x) => x.code_cli_ready) ||
-      state.discoveredInstances.find((x) => x.desktop_ready || !x.is_free);
+      state.discoveredInstances.find((x) => x.enabled !== false && x.code_cli_ready) ||
+      state.discoveredInstances.find((x) => x.enabled !== false && (x.desktop_ready || !x.is_free)) ||
+      state.discoveredInstances.find((x) => x.code_cli_ready || x.desktop_ready);
     if (firstReadyInst) ctrlSel.value = firstReadyInst.id;
     const boundWs = new Set(Object.values(state.savedProjects).map((p) => normPath(p.workspace_path)));
     const firstUnbound = wsItems.find((w) => !boundWs.has(normPath(w.path)));
@@ -256,13 +279,19 @@ export async function saveProject(btn) {
       return;
     }
 
-    await callTool("mesh_save_project", {
+    const payload = {
       key,
       display_name: display_name || key,
       workspace_path,
       controller,
       collaborators: state.draftCollaborators,
-    });
+    };
+    if (utf8ByteLength(JSON.stringify(payload)) > 3800) {
+      await notify(t("err_payload_too_long"), "error");
+      return;
+    }
+
+    await callTool("mesh_save_project", payload);
     closeProjectModal();
     await notify((display_name || key) + " (" + state.draftCollaborators.length + ")", "info");
     await _refreshAll(false);
@@ -310,7 +339,7 @@ export function updateClaudeInstanceModeNote() {
   }
   const isFree = inst.is_free === true;
   projField.classList.toggle("hidden", isFree);
-  const isZh = getLang() === "zh";
+  const isZh = isZhLocale();
   note.textContent = inst.cli_ready
     ? (isZh ? "已检测到本地 CLI 与配置根目录，将直接后台执行。" : "Local CLI and config root detected; runs directly in background.")
     : (isZh ? "派发任务后将进入「协作信箱」，可在协作信箱或对应桌面窗口接单回复。" : "Tasks will queue in Relay Inbox for pickup via the Inbox drawer or secondary assistant.");
@@ -540,6 +569,8 @@ export async function confirmAddAgent() {
 // Modal 2: Paginated Sessions Modal + Safe Markdown Detail + Task Cancel
 // =========================================================================
 export function showSessionsListView() {
+  stopSessionsPolling();
+  state.currentDetailConvId = "";
   document.getElementById("sessions-list-view").classList.remove("hidden");
   document.getElementById("sessions-detail-view").classList.add("hidden");
   document.getElementById("back-to-list-btn").classList.add("hidden");
@@ -556,9 +587,37 @@ function showSessionsDetailView(title) {
   document.getElementById("sessions-modal-title").textContent = title || t("sessions_title");
 }
 
+function renderDateChips(dates, activeDate) {
+  const bar = document.getElementById("recent-dates-bar");
+  if (!bar) return;
+  bar.textContent = "";
+  const recent = (dates || []).slice(0, 7);
+  if (recent.length === 0) {
+    bar.classList.add("hidden");
+    return;
+  }
+  bar.classList.remove("hidden");
+  bar.appendChild(el("span", null, t("recent_dates_label")));
+  for (const d of recent) {
+    const chip = el(
+      "button",
+      { type: "button", className: "date-chip" + (d === activeDate ? " active" : "") },
+      d
+    );
+    chip.addEventListener("click", () => {
+      const dateInput = document.getElementById("filter-date");
+      dateInput.value = dateInput.value === d ? "" : d;
+      loadSessionsPage(1);
+    });
+    bar.appendChild(chip);
+  }
+}
+
 export async function openSessionsModal(projectKey, title, collabs) {
+  stopSessionsPolling();
   state.sessionsProjectKey = projectKey || "";
   state.sessionsProjectTitle = title || t("all_sessions_title");
+  state.sessionsCollabs = collabs || [];
   state.sessionsPage = 1;
   document.getElementById("filter-date").value = "";
   document.getElementById("filter-q").value = "";
@@ -576,21 +635,27 @@ export async function openSessionsModal(projectKey, title, collabs) {
     }
   }
 
+  saveUiState({ lastSessionsProjectKey: state.sessionsProjectKey });
   showSessionsListView();
   document.getElementById("sessions-backdrop").classList.remove("hidden");
   await loadSessionsPage(1);
 }
 
 export function closeSessionsModal() {
+  stopSessionsPolling();
+  state.currentDetailConvId = "";
   document.getElementById("sessions-backdrop").classList.add("hidden");
 }
 
-export async function loadSessionsPage(page) {
+export async function loadSessionsPage(page, opts = { silent: false }) {
   await runSafe(async () => {
+    stopSessionsPolling();
     state.sessionsPage = Math.max(1, page);
     const box = document.getElementById("sessions-list-box");
-    box.textContent = "";
-    box.appendChild(el("div", { className: "project-sub" }, t("loading_sessions")));
+    if (!opts || !opts.silent) {
+      box.textContent = "";
+      box.appendChild(el("div", { className: "project-sub" }, t("loading_sessions")));
+    }
 
     const args = { page: state.sessionsPage, page_size: state.sessionsPageSize };
     if (state.sessionsProjectKey) args.project = state.sessionsProjectKey;
@@ -606,6 +671,8 @@ export async function loadSessionsPage(page) {
     const total = data.total || 0;
     state.sessionsPage = data.page || 1;
     state.sessionsTotalPages = data.total_pages || 1;
+    state.sessionsDates = data.available_dates || [];
+    renderDateChips(state.sessionsDates, dateVal);
 
     document.getElementById("page-info").textContent =
       total + " · " + state.sessionsPage + " / " + state.sessionsTotalPages;
@@ -618,12 +685,14 @@ export async function loadSessionsPage(page) {
       return;
     }
 
+    let hasActive = false;
     for (const c of items) {
       const row = el("div", { className: "session-row", tabindex: "0", role: "button" });
       const top = el("div", { className: "session-top" });
       top.appendChild(el("span", { className: "session-title" }, c.title || (c.conversation_id || "").slice(0, 8)));
 
       const st = c.effective_status || c.status || "unknown";
+      if (st === "running" || st === "waiting_approval") hasActive = true;
       const stCls = st === "completed" ? "ok" : st === "error" || st === "cancelled" ? "err" : "warn";
       top.appendChild(el("span", { className: "tag " + stCls }, statusLabel(st)));
       row.appendChild(top);
@@ -650,62 +719,133 @@ export async function loadSessionsPage(page) {
       });
       box.appendChild(row);
     }
+
+    const backdrop = document.getElementById("sessions-backdrop");
+    const listVisible = !backdrop.classList.contains("hidden") && !document.getElementById("sessions-list-view").classList.contains("hidden");
+    if (hasActive && listVisible && !state.currentDetailConvId) {
+      _sessionsPollTimer = setTimeout(() => {
+        if (!backdrop.classList.contains("hidden") && !state.currentDetailConvId) {
+          loadSessionsPage(state.sessionsPage, { silent: true });
+        }
+      }, 2500);
+    }
   });
 }
 
-export async function openSessionDetail(convId, title) {
+export async function openSessionDetail(convId, title, opts = { silent: false }) {
   await runSafe(async () => {
+    stopSessionsPolling();
     state.currentDetailConvId = convId;
     state.currentDetailTitle = title || "";
     showSessionsDetailView(title);
     const turnsBox = document.getElementById("detail-turns-box");
     const metaEl = document.getElementById("detail-meta");
     const cancelBtn = document.getElementById("cancel-task-btn");
-    cancelBtn.classList.add("hidden");
-    turnsBox.textContent = "";
-    turnsBox.appendChild(el("div", { className: "project-sub" }, t("loading_detail")));
-    state.currentDetailReply = "";
+    const livePill = document.getElementById("detail-live-pill");
+    const followupBox = document.getElementById("detail-followup-box");
+    if (!opts || !opts.silent) {
+      cancelBtn.classList.add("hidden");
+      livePill.classList.add("hidden");
+      followupBox.classList.add("hidden");
+      turnsBox.textContent = "";
+      turnsBox.appendChild(el("div", { className: "project-sub" }, t("loading_detail")));
+      state.currentDetailReply = "";
+    }
 
     const data = await callTool("mesh_get_history", { conversation_id: convId, last_n: 50 });
+    if (state.currentDetailConvId !== convId) return;
     const conv = data.conversation || {};
     const turns = data.turns || [];
-    state.currentDetailReply = data.latest_reply || "";
+    const curStatus = data.status || "unknown";
+    state.currentDetailStatus = curStatus;
+    state.currentDetailProvider = conv.provider || "";
+    state.currentDetailReply = data.latest_reply || data.streaming_reply || "";
 
     metaEl.textContent =
       (conv.collaborator_label || conv.model || conv.provider || "") +
-      " · " + statusLabel(data.status || "unknown") +
+      " · " + statusLabel(curStatus) +
       " · " + turns.length;
 
-    cancelBtn.classList.toggle("hidden", data.status !== "running");
+    const isActive = curStatus === "running" || curStatus === "waiting_approval" || curStatus === "waiting_relay";
+    cancelBtn.classList.toggle("hidden", curStatus !== "running");
+    livePill.classList.toggle("hidden", !isActive);
+    followupBox.classList.toggle("hidden", curStatus === "running" || curStatus === "waiting_relay");
 
     turnsBox.textContent = "";
-    if (turns.length === 0) {
+    if (turns.length === 0 && !data.streaming_reply) {
       turnsBox.appendChild(el("div", { className: "empty-state" }, t("no_turns")));
-      return;
-    }
+    } else {
+      for (const turn of turns) {
+        const isUser = turn.role === "user";
+        const card = el("div", { className: "turn-card " + (isUser ? "user" : "assistant") });
+        const head = el("div", { className: "turn-head" });
+        head.appendChild(el("strong", null, isUser ? t("role_user") : (conv.collaborator_label || t("role_assistant"))));
+        head.appendChild(el("span", null, formatTime(turn.created_at)));
+        card.appendChild(head);
 
-    for (const turn of turns) {
-      const isUser = turn.role === "user";
-      const card = el("div", { className: "turn-card " + (isUser ? "user" : "assistant") });
-      const head = el("div", { className: "turn-head" });
-      head.appendChild(el("strong", null, isUser ? t("role_user") : (conv.collaborator_label || t("role_assistant"))));
-      head.appendChild(el("span", null, formatTime(turn.created_at)));
-      card.appendChild(head);
+        if (turn.reasoning_content) {
+          const det = el("details", { className: "thinking-box" });
+          det.appendChild(el("summary", null, t("view_thinking")));
+          det.appendChild(el("pre", { className: "turn-body mt-6" }, turn.reasoning_content));
+          card.appendChild(det);
+        }
 
-      if (turn.reasoning_content) {
-        const det = el("details", { className: "thinking-box" });
-        det.appendChild(el("summary", null, t("view_thinking")));
-        det.appendChild(el("pre", { className: "turn-body mt-6" }, turn.reasoning_content));
-        card.appendChild(det);
+        if (isUser) {
+          card.appendChild(el("pre", { className: "turn-body" }, turn.content || ""));
+        } else {
+          card.appendChild(renderMarkdown(turn.content || ""));
+        }
+        turnsBox.appendChild(card);
       }
 
-      if (isUser) {
-        card.appendChild(el("pre", { className: "turn-body" }, turn.content || ""));
-      } else {
-        card.appendChild(renderMarkdown(turn.content || ""));
+      if (curStatus === "running" && (data.streaming_reply || data.streaming_reasoning)) {
+        const liveCard = el("div", { className: "turn-card assistant" });
+        const liveHead = el("div", { className: "turn-head" });
+        liveHead.appendChild(el("strong", null, conv.collaborator_label || t("role_assistant")));
+        liveHead.appendChild(el("span", { className: "tag warn" }, t("streaming_label")));
+        liveCard.appendChild(liveHead);
+        if (data.streaming_reasoning) {
+          const det = el("details", { className: "thinking-box", open: "true" });
+          det.appendChild(el("summary", null, t("view_thinking")));
+          det.appendChild(el("pre", { className: "turn-body mt-6" }, data.streaming_reasoning));
+          liveCard.appendChild(det);
+        }
+        if (data.streaming_reply) {
+          liveCard.appendChild(renderMarkdown(data.streaming_reply));
+        }
+        turnsBox.appendChild(liveCard);
       }
-      turnsBox.appendChild(card);
     }
+
+    const backdrop = document.getElementById("sessions-backdrop");
+    if (isActive && !backdrop.classList.contains("hidden") && state.currentDetailConvId === convId) {
+      _sessionsPollTimer = setTimeout(() => {
+        if (!backdrop.classList.contains("hidden") && state.currentDetailConvId === convId) {
+          openSessionDetail(convId, title, { silent: true });
+        }
+      }, 2000);
+    }
+  });
+}
+
+export async function sendDetailFollowup(btn) {
+  if (!state.currentDetailConvId) return;
+  const input = document.getElementById("detail-followup-input");
+  const msgText = sanitizeApprovalText(input.value).trim();
+  if (!msgText) {
+    await notify(t("err_need_followup"), "error");
+    return;
+  }
+  await withBusy(btn, async () => {
+    await callChunkedTextTool(
+      "mesh_send_message",
+      { conversation_id: state.currentDetailConvId },
+      "message",
+      msgText
+    );
+    input.value = "";
+    await notify(t("followup_sent_ok"), "info");
+    await openSessionDetail(state.currentDetailConvId, state.currentDetailTitle, { silent: true });
   });
 }
 
@@ -733,6 +873,11 @@ export function resetModelForm() {
   document.getElementById("m-apikey").value = "";
   document.getElementById("m-apikey").placeholder = t("api_key_ph");
   document.getElementById("m-system").value = "";
+  const stEl = document.getElementById("model-test-status");
+  if (stEl) {
+    stEl.textContent = "";
+    stEl.className = "hint-box hidden";
+  }
 }
 
 function fillModelForm(key, m) {
@@ -747,6 +892,11 @@ function fillModelForm(key, m) {
     ? (m.api_key_masked || "****") + t("api_key_keep_hint")
     : t("api_key_ph");
   document.getElementById("m-system").value = m.system_prompt || "";
+  const stEl = document.getElementById("model-test-status");
+  if (stEl) {
+    stEl.textContent = "";
+    stEl.className = "hint-box hidden";
+  }
 }
 
 export function renderSavedModelsList() {
@@ -814,14 +964,14 @@ export async function saveModel(btn) {
     const api_base = document.getElementById("m-base").value.trim();
     const thinking_level = document.getElementById("m-thinking").value;
     const api_key = document.getElementById("m-apikey").value.trim();
-    const system_prompt = document.getElementById("m-system").value.trim();
+    const system_prompt = sanitizeApprovalText(document.getElementById("m-system").value).trim();
 
     if (!api_base || !model_id) {
       await notify(t("err_need_model_fields"), "error");
       return;
     }
 
-    await callTool("mesh_save_model", {
+    const payload = {
       key,
       name: name || model_id,
       api_base,
@@ -829,12 +979,54 @@ export async function saveModel(btn) {
       thinking_level,
       api_key,
       system_prompt,
-    });
+    };
+    if (utf8ByteLength(JSON.stringify(payload)) > 3800) {
+      await notify(t("err_payload_too_long"), "error");
+      return;
+    }
+
+    await callTool("mesh_save_model", payload);
     await _loadModels();
     renderSavedModelsList();
     resetModelForm();
     await _refreshAll(false);
     await notify(name || model_id, "info");
+  });
+}
+
+export async function testModelConnection(btn) {
+  const key = document.getElementById("m-key").value.trim();
+  const model_id = document.getElementById("m-id").value.trim();
+  const api_base = document.getElementById("m-base").value.trim();
+  const thinking_level = document.getElementById("m-thinking").value;
+  const api_key = document.getElementById("m-apikey").value.trim();
+  const stEl = document.getElementById("model-test-status");
+
+  if (!api_base || !model_id) {
+    await notify(t("err_need_model_fields"), "error");
+    return;
+  }
+
+  await withBusy(btn, async () => {
+    if (stEl) {
+      stEl.className = "hint-box";
+      stEl.textContent = t("testing_model");
+    }
+    const res = await callTool("mesh_test_model", {
+      key,
+      api_base,
+      model_id,
+      thinking_level,
+      api_key,
+    });
+    if (!stEl) return;
+    if (res && res.ok) {
+      stEl.className = "hint-box test-status-ok";
+      stEl.textContent = t("test_model_ok") + " · " + res.latency_ms + " ms · " + (res.reply_preview || "OK");
+    } else {
+      stEl.className = "hint-box test-status-err";
+      stEl.textContent = t("test_model_fail") + ((res && res.error) || "Unknown error");
+    }
   });
 }
 
@@ -882,17 +1074,21 @@ export async function loadInboxList() {
       const actRow = el("div", { className: "inbox-reply-actions" });
       const sendBtn = el("button", { type: "button", className: "primary sm" }, t("inbox_send_btn"));
       sendBtn.addEventListener("click", async () => {
-        const replyVal = ta.value.trim();
+        const replyVal = sanitizeApprovalText(ta.value).trim();
         if (!replyVal) {
           await notify(t("err_need_reply"), "error");
           return;
         }
         await withBusy(sendBtn, async () => {
-          await callTool("mesh_reply_inbox", {
-            conversation_id: item.conversation_id,
-            reply: replyVal,
-            responder: item.collaborator_label || "panel",
-          });
+          await callChunkedTextTool(
+            "mesh_reply_inbox",
+            {
+              conversation_id: item.conversation_id,
+              responder: item.collaborator_label || "panel",
+            },
+            "reply",
+            replyVal
+          );
           await notify(t("inbox_sent_ok"), "info");
           await loadInboxList();
           await _refreshAll(false);
@@ -932,5 +1128,94 @@ export async function copySelectedWorkspace() {
     }
     await rpc("ui/copy", { text: ws });
     await notify(t("copied_path") + ws, "info");
+  });
+}
+
+// =========================================================================
+// Modal 5: Parallel Dispatch Modal (Send 1 prompt to >=1 AI collaborators)
+// =========================================================================
+export function openDispatchModal(projectKey, projectTitle, collabs) {
+  state.dispatchProjectKey = projectKey;
+  state.dispatchProjectTitle = projectTitle || projectKey;
+  state.dispatchCollabs = collabs || [];
+
+  document.getElementById("dispatch-modal-title").textContent =
+    t("dispatch_title") + " · " + state.dispatchProjectTitle;
+  document.getElementById("dispatch-title-input").value = "";
+  document.getElementById("dispatch-prompt-input").value = "";
+
+  const box = document.getElementById("dispatch-collab-list");
+  box.textContent = "";
+  for (const c of state.dispatchCollabs) {
+    const labelEl = el("label", { className: "dispatch-option" });
+    const cb = el("input", { type: "checkbox", value: c.id, checked: "checked" });
+    labelEl.appendChild(cb);
+    const meta = getProviderMeta(c.type);
+    const tagText = meta ? meta.formatCardChip(c).text : (c.label || c.id);
+    labelEl.appendChild(el("span", { className: "tag " + (meta ? meta.tagClass : "") }, tagText));
+    box.appendChild(labelEl);
+  }
+  document.getElementById("dispatch-backdrop").classList.remove("hidden");
+}
+
+export function closeDispatchModal() {
+  document.getElementById("dispatch-backdrop").classList.add("hidden");
+}
+
+export function toggleSelectAllDispatch() {
+  const boxes = [...document.querySelectorAll("#dispatch-collab-list input[type=checkbox]")];
+  const allChecked = boxes.length > 0 && boxes.every((b) => b.checked);
+  for (const b of boxes) b.checked = !allChecked;
+}
+
+export async function sendParallelDispatch(btn) {
+  const selectedIds = [...document.querySelectorAll("#dispatch-collab-list input[type=checkbox]:checked")].map((b) => b.value);
+  if (selectedIds.length === 0) {
+    await notify(t("err_dispatch_need_collab"), "error");
+    return;
+  }
+  const titleVal = sanitizeApprovalText(document.getElementById("dispatch-title-input").value).trim();
+  const promptVal = sanitizeApprovalText(document.getElementById("dispatch-prompt-input").value).trim();
+  if (!promptVal) {
+    await notify(t("err_dispatch_need_prompt"), "error");
+    return;
+  }
+  const sampleArgs = {
+    project: state.dispatchProjectKey,
+    target: selectedIds[0],
+    prompt: promptVal,
+    ...(titleVal ? { title: titleVal } : {}),
+  };
+  if (utf8ByteLength(JSON.stringify(sampleArgs)) > 3800) {
+    await notify(t("err_prompt_too_long"), "error");
+    return;
+  }
+
+  await withBusy(btn, async () => {
+    const results = await Promise.allSettled(
+      selectedIds.map((targetId) =>
+        callTool("mesh_create_conversation", {
+          project: state.dispatchProjectKey,
+          target: targetId,
+          prompt: promptVal,
+          ...(titleVal ? { title: titleVal } : {}),
+        })
+      )
+    );
+    const okCount = results.filter((r) => r.status === "fulfilled").length;
+    const failed = results.filter((r) => r.status === "rejected");
+    const msg =
+      failed.length === 0
+        ? t("dispatch_sent_summary") + " " + okCount
+        : t("dispatch_sent_summary") + " " + okCount + " " + t("dispatch_partial_fail") + " " + failed.length;
+    await notify(msg, failed.length > 0 && okCount === 0 ? "error" : "info");
+    const pKey = state.dispatchProjectKey;
+    const pTitle = state.dispatchProjectTitle;
+    const pCollabs = state.dispatchCollabs;
+    closeDispatchModal();
+    await _refreshAll(false);
+    if (okCount > 0) {
+      await openSessionsModal(pKey, pTitle, pCollabs);
+    }
   });
 }
