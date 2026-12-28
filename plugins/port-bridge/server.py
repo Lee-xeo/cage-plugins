@@ -1,0 +1,241 @@
+"""Page-only MCP server, following the workbench's environment-import plugin."""
+import asyncio
+import json
+from pathlib import Path
+import sys
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+from rules import Rules
+from forward import BridgeError, diagnostic, resolve, probe, start, stop
+
+
+def tool(name, description, fields):
+    return {"name": name, "description": description, "_meta": {"ui": {"visibility": ["app"]}},
+            "inputSchema": {"type": "object", "properties": {k: {"type": v} for k, v in fields.items()},
+                            "required": list(fields), "additionalProperties": False}}
+
+
+KEY = {"id": "string"}
+FIELDS = dict(KEY, name="string", direction="string", service="integer", access="integer", auto="boolean")
+TOOLS = [
+    tool("list_rules", "列出本工作台的映射和实时状态。", {}),
+    tool("save_rule", "保存一条未启用的映射。", FIELDS),
+    tool("check_ports", "预检指定端口的可用性。", FIELDS),
+    tool("start_rule", "启用选定映射。", KEY),
+    tool("stop_rule", "停止选定映射并记住停用状态。", KEY),
+    tool("check_rule", "检查选定映射两端的端口。", KEY),
+    tool("delete_rule", "删除已停用的映射。", KEY),
+]
+
+
+class Manager:
+    def __init__(self, profile):
+        self.profile = profile
+        self.rules = Rules(profile)
+        self.jobs = {}
+        self.pending = {}
+        self.errors = {}
+        self.checks = {}
+        self.limit = asyncio.Semaphore(3)
+
+    def restore(self):
+        for key, row in self.rules.items.items():
+            if row["enabled"] and row["auto"]:
+                self.launch(key)
+
+    def launch(self, key):
+        self.errors.pop(key, None)
+        self.checks.pop(key, None)
+        self.pending[key] = asyncio.create_task(self.open(key))
+
+    async def open(self, key):
+        proc = None
+        try:
+            async with self.limit:
+                row = self.rules.items[key]
+                target = await resolve(self.profile)
+                check = await probe(target, row, False)
+                self.checks[key] = check
+                if check["access"] != "free":
+                    raise BridgeError({"busy": "访问端口已被占用，请换一个端口。",
+                                       "denied": "没有绑定此端口的权限，请改用其他端口。"}
+                                      .get(check["access"], "无法确认访问端口可用，请检查环境连接。"))
+                proc = await start(target, row)
+                if not row["enabled"]:
+                    self.rules.enable(key, True)
+                self.jobs[key] = proc
+                self.checks[key] = {"service": check["service"], "access": "listening"}
+                proc = None
+        except BridgeError as exc:
+            diagnostic("start_rule", exc)
+            self.errors[key] = str(exc)
+        except OSError as exc:
+            diagnostic("start_rule", exc)
+            self.errors[key] = "无法启动转发或保存状态，请检查本机程序和配置目录权限。"
+        finally:
+            if proc is not None:
+                await stop(proc)
+            self.pending.pop(key, None)
+
+    def state(self, key):
+        if key in self.pending:
+            return "starting"
+        if key in self.jobs:
+            if self.jobs[key].returncode is None:
+                return "running"
+            self.jobs.pop(key)
+            self.checks.pop(key, None)
+            self.errors[key] = "SSH 会话已断开，恢复环境后请重新启用。"
+        return "error" if key in self.errors else "stopped"
+
+    def snapshot(self):
+        rows = []
+        for key, rule in self.rules.items.items():
+            rows.append(dict(rule, state=self.state(key), error=self.errors.get(key),
+                             check=self.checks.get(key)))
+        return {"rules": rows}
+
+    async def call(self, name, args):
+        if name == "list_rules":
+            return self.snapshot()
+        key = args.get("id", "")
+        if not isinstance(key, str) or (key and key not in self.rules.items):
+            raise ValueError("映射已变化，请刷新。")
+        state = self.state(key)
+        active = state in ("starting", "running")
+        if name in ("save_rule", "delete_rule", "check_ports", "start_rule") and active:
+            raise ValueError("请先停用该映射。")
+        if name == "save_rule":
+            saved = self.rules.save(args)
+            self.errors.pop(key, None)
+            self.checks.pop(key, None)
+            return dict(self.snapshot(), saved=saved["id"])
+        if name == "check_ports":
+            row = self.rules.draft(args)
+            return await probe(await resolve(self.profile), row, False)
+        if not key:
+            raise ValueError("请选择一条映射。")
+        if name == "check_rule":
+            if state == "starting":
+                raise ValueError("正在启动，请稍后检查。")
+            self.checks.pop(key, None)
+            row = self.rules.items[key]
+            check = await probe(await resolve(self.profile), row, active)
+            if self.rules.items.get(key) is not row or state != self.state(key):
+                raise ValueError("映射状态已变化，请重新检查。")
+            self.checks[key] = check
+            return check
+        if name == "start_rule":
+            self.launch(key)
+        elif name in ("stop_rule", "delete_rule"):
+            if name == "delete_rule":
+                self.rules.delete(key)
+            else:
+                if key in self.pending:
+                    task = self.pending[key]
+                    task.cancel()
+                    await asyncio.gather(task, return_exceptions=True)
+                    self.pending.pop(key, None)
+                if key in self.jobs:
+                    await stop(self.jobs[key])
+                    self.jobs.pop(key)
+                self.checks.pop(key, None)
+                if self.rules.items[key]["enabled"]:
+                    try:
+                        self.rules.enable(key, False)
+                    except OSError as exc:
+                        warning = "当前转发已停止，但未能保存停用状态。"
+                        if self.rules.items[key]["auto"]:
+                            warning += "下次加载仍将自动启动。请检查磁盘和目录权限后再次点停用。"
+                        self.errors[key] = warning
+                        raise ValueError(warning) from exc
+            self.checks.pop(key, None)
+            self.errors.pop(key, None)
+        else:
+            raise ValueError("未知操作。")
+        return self.snapshot()
+
+    async def close(self):
+        pending = list(self.pending.values())
+        for task in pending:
+            task.cancel()
+        await asyncio.gather(*pending, return_exceptions=True)
+        await asyncio.gather(*(stop(p) for p in self.jobs.values()))
+        self.jobs.clear()
+
+
+async def reply_tool(manager, installed, params, answer):
+    try:
+        if not installed:
+            raise ValueError("请在本机工作台安装插件后使用。")
+        if not manager:
+            raise ValueError("无法读取 port-bridge/rules.json，已保留原件。请修复后重新加载插件。")
+        data = await manager.call(params["name"], params.get("arguments") or {})
+        result = {"structuredContent": data, "content": [{"type": "text", "text": "完成"}]}
+    except (ValueError, BridgeError, OSError, KeyError, TypeError, AttributeError) as exc:
+        if isinstance(exc, (BridgeError, OSError)) or exc.__cause__:
+            diagnostic("page_call", exc)
+        message = str(exc) if isinstance(exc, (ValueError, BridgeError)) else "操作失败，请检查参数、配置目录权限和本机环境。"
+        result = {"isError": True, "content": [{"type": "text", "text": message}]}
+    print(json.dumps(dict(answer, result=result)), flush=True)
+
+
+async def main():
+    # The draft validator performs initialize/tools/list outside the installation.
+    installed = HERE.parent.name == "plugins"
+    try:
+        manager = Manager(HERE.parent.parent) if installed else None
+    except (OSError, ValueError) as exc:
+        diagnostic("load_rules", exc)
+        manager = None
+    restored = False
+    checks = set()
+    try:
+        while line := await asyncio.to_thread(sys.stdin.buffer.readline):
+            try:
+                msg = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(msg, dict) or "id" not in msg:
+                continue
+            method, params = msg.get("method"), msg.get("params") or {}
+            answer = {"jsonrpc": "2.0", "id": msg["id"]}
+            if method == "initialize":
+                result = {"protocolVersion": params["protocolVersion"], "capabilities": {"tools": {}},
+                          "serverInfo": {"name": "port-bridge", "version": "0.1.4"}}
+            elif method == "ping":
+                result = {}
+            elif method == "tools/list":
+                result = {"tools": TOOLS}
+                if manager and not restored:
+                    restored = True
+                    manager.restore()
+            elif method == "tools/call":
+                # Keep reading stdin during probes so a plugin unload can close
+                # even a busy tunnel within the workbench's two-second deadline.
+                if params.get("name") in ("check_ports", "check_rule"):
+                    task = asyncio.create_task(reply_tool(manager, installed, params, answer))
+                    checks.add(task)
+                    task.add_done_callback(checks.discard)
+                else:
+                    await reply_tool(manager, installed, params, answer)
+                continue
+            else:
+                result = None
+            if result is None:
+                answer["error"] = {"code": -32601, "message": "Method not found"}
+            else:
+                answer["result"] = result
+            print(json.dumps(answer), flush=True)
+    finally:
+        outstanding = list(checks)
+        for task in outstanding:
+            task.cancel()
+        if manager:
+            await manager.close()
+        await asyncio.gather(*outstanding, return_exceptions=True)
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

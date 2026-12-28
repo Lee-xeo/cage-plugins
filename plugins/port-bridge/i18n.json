@@ -1,0 +1,17 @@
+{
+  "zh-CN": {"displayName":"端口映射","description":"双向映射本机和环境内的 TCP 端口，检查端口并记住启动偏好。"},
+  "zh-TW": {"displayName":"連接埠對應","description":"在本機與環境之間雙向轉送 TCP 連接埠，檢查連線並儲存啟動偏好。"},
+  "ru": {"displayName":"Проброс портов","description":"Двунаправленный проброс локальных TCP-портов с проверкой доступности и сохранением настроек запуска."},
+  "ar": {"displayName":"إعادة توجيه المنافذ","description":"وجّه منافذ TCP المحلية في الاتجاهين وتحقق من توفرها واحفظ تفضيلات بدء التشغيل."},
+  "fa": {"displayName":"هدایت درگاه‌ها","description":"درگاه‌های محلی TCP را در هر دو جهت هدایت کنید، دسترسی را بسنجید و تنظیمات راه‌اندازی را ذخیره کنید."},
+  "ko": {"displayName":"포트 전달","description":"로컬 TCP 포트를 양방향으로 전달하고 연결을 확인하며 시작 설정을 저장합니다."},
+  "es": {"displayName":"Reenvío de puertos","description":"Reenvía puertos TCP locales en ambas direcciones, comprueba la conexión y guarda las preferencias de inicio."},
+  "my": {"displayName":"ပေါက် လွှဲပြောင်းခြင်း","description":"ဒေသတွင်း TCP ပေါက်များကို နှစ်ဖက်လွှဲပေးပြီး ချိတ်ဆက်မှုစစ်ကာ စတင်ချိန် ဆက်တင်များကို မှတ်ထားပါ။"},
+  "be": {"displayName":"Перанакіраванне партоў","description":"Перанакіроўвайце лакальныя TCP-парты ў абодва бакі, правярайце злучэнне і захоўвайце налады запуску."},
+  "ps": {"displayName":"د پورټونو لېږد","description":"ځايي TCP پورټونه دواړو لورو ته ولېږدئ، اړیکه وازمویئ او د پیلېدو امستنې خوندي کړئ."},
+  "prs": {"displayName":"هدایت پورت‌ها","description":"پورت‌های محلی TCP را در هر دو جهت هدایت کنید، اتصال را بیازمایید و تنظیمات آغاز را ذخیره کنید."},
+  "am": {"displayName":"የወደብ ማስተላለፊያ","description":"የአካባቢ TCP ወደቦችን በሁለቱም አቅጣጫዎች ያስተላልፉ፣ ግንኙነቱን ይፈትሹ እና የማስጀመሪያ ምርጫዎችን ያስቀምጡ።"},
+  "so": {"displayName":"Gudbinta dekedaha","description":"U gudbi dekedaha TCP ee maxalliga ah labada jiho, hubi isku xirka oo kaydi dookhyada bilowga."},
+  "ti": {"displayName":"ምትሕልላፍ ፖርት","description":"ናይ ከባቢ TCP ፖርትታት ብኽልቲኡ ኣንፈት ኣመሓላልፍ፣ ርክብ ፈትሽን ምርጫታት ምጅማር ዓቅብን።"},
+  "fr": {"displayName":"Redirection de ports","description":"Redirigez des ports TCP locaux dans les deux sens, vérifiez la connexion et enregistrez vos préférences de démarrage."}
+}
