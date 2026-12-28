@@ -1,0 +1,717 @@
+:root {
+  color-scheme: dark;
+  --bg: #1f1f1d;
+  --chrome: #252522;
+  --surface: #272724;
+  --surface-hover: #2f2f2b;
+  --ink: #e5e4de;
+  --strong: #f4f3ee;
+  --muted: #9b9991;
+  --line: rgba(255, 255, 255, 0.09);
+  --line-strong: rgba(255, 255, 255, 0.15);
+  --input-bg: #2c2c29;
+  --accent: #6ea3f7;
+  --accent-soft: rgba(110, 163, 247, 0.16);
+  --code-bg: rgba(255, 255, 255, 0.07);
+  --code-block-bg: #181816;
+  --success: #3fb950;
+  --danger: #f87171;
+  --btn-bg: #3b82f6;
+  --btn-ink: #ffffff;
+}
+
+html[data-scheme="light"] {
+  color-scheme: light;
+  --bg: #faf9f5;
+  --chrome: #f3f1ea;
+  --surface: #f4f2eb;
+  --surface-hover: #eae7dd;
+  --ink: #2c2b28;
+  --strong: #141413;
+  --muted: #6f6d66;
+  --line: rgba(20, 20, 19, 0.11);
+  --line-strong: rgba(20, 20, 19, 0.18);
+  --input-bg: #ffffff;
+  --accent: #2563eb;
+  --accent-soft: rgba(37, 99, 235, 0.12);
+  --code-bg: rgba(20, 20, 19, 0.06);
+  --code-block-bg: #f1efe7;
+  --success: #16a34a;
+  --danger: #dc2626;
+  --btn-bg: #2563eb;
+  --btn-ink: #ffffff;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--ink);
+  /* 1:1 贴合 Claude Desktop 的无衬线中英混排字体栈与舒适字号行高 */
+  font-family: "Anthropic Sans", -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
+  font-size: 14.5px;
+  line-height: 1.72;
+  letter-spacing: 0.01em;
+  -webkit-font-smoothing: antialiased;
+}
+
+.shell {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  position: relative;
+  background: var(--bg);
+}
+
+.toolbar {
+  flex: 0 0 auto;
+  padding: 8px 12px 7px;
+  border-bottom: 1px solid var(--line);
+  background: var(--chrome);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.toolbar-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* 彻底修复深色主题下原生 select 白底白字问题 */
+.session-select {
+  flex: 1 1 auto;
+  min-width: 100px;
+  height: 29px;
+  padding: 0 9px;
+  border-radius: 7px;
+  border: 1px solid var(--line-strong);
+  background-color: var(--input-bg);
+  color: var(--strong);
+  font-size: 12.5px;
+  outline: none;
+  cursor: pointer;
+}
+
+.session-select option {
+  background-color: var(--input-bg);
+  color: var(--strong);
+}
+
+.session-select:focus {
+  border-color: var(--accent);
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  flex: 0 0 auto;
+  flex-wrap: nowrap;
+}
+
+.icon-btn {
+  height: 29px;
+  padding: 0 7px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--ink);
+  font-size: 11.5px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.icon-btn:hover {
+  background: var(--surface-hover);
+}
+
+.icon-btn.active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 500;
+}
+
+.status-bar {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 11.5px;
+  color: var(--muted);
+  min-height: 18px;
+}
+
+.status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--muted);
+  flex: 0 0 auto;
+}
+.status-dot.ok { background: var(--success); }
+.status-dot.busy { background: var(--accent); animation: pulse 1s ease-in-out infinite; }
+.status-dot.err { background: var(--danger); }
+
+@keyframes pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+
+.status-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.engine-badge {
+  flex: 0 0 auto;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.link-btn {
+  border: none;
+  background: transparent;
+  color: var(--accent);
+  font-size: 11.5px;
+  cursor: pointer;
+  padding: 0 2px;
+}
+.link-btn:hover { text-decoration: underline; }
+
+/* 主阅读区：去厚重卡片框，还原 Claude Desktop 呼吸感文档流 */
+.feed {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 16px 20px 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.empty {
+  margin: auto 16px;
+  padding: 24px 18px;
+  border-radius: 12px;
+  border: 1px dashed var(--line-strong);
+  color: var(--muted);
+  text-align: center;
+  font-size: 13px;
+  line-height: 1.8;
+  white-space: pre-line;
+}
+
+.banner {
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--danger);
+  color: var(--danger);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.turn-assistant {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--line);
+}
+
+.turn-assistant:last-child {
+  border-bottom: none;
+}
+
+.turn-user {
+  align-self: flex-end;
+  max-width: 92%;
+  border-radius: 12px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  padding: 10px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.turn-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.role-label {
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.turn-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.copy-btn {
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11.5px;
+  cursor: pointer;
+  padding: 2px 6px;
+  border-radius: 5px;
+}
+.copy-btn:hover {
+  background: var(--surface-hover);
+  color: var(--strong);
+}
+
+/* 可折叠思考与工具链 */
+.collapsible {
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+}
+.collapsible.thinking {
+  border-style: dashed;
+}
+
+.fold > summary {
+  list-style: none;
+  cursor: pointer;
+  padding: 8px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--muted);
+  user-select: none;
+}
+.fold > summary::-webkit-details-marker { display: none; }
+.fold > summary:hover {
+  background: var(--surface-hover);
+  border-radius: 10px;
+}
+
+.fold-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.fold-arrow {
+  font-size: 10px;
+  color: var(--muted);
+  transition: transform 140ms ease;
+}
+.fold[open] .fold-arrow { transform: rotate(90deg); }
+
+.fold-body {
+  padding: 10px 14px 12px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* 1:1 复刻 Claude Desktop 底部 A/B/C 交互选项卡片 (mcp__ccd_turn__wrap_up) */
+.wrapup-card {
+  border-radius: 12px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.wrapup-recap {
+  font-size: 13.5px;
+  color: var(--muted);
+  line-height: 1.65;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--line);
+}
+
+.wrapup-ask {
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--strong);
+}
+
+.wrapup-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.wrapup-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  transition: background 120ms ease;
+}
+.wrapup-item:hover {
+  background: var(--surface-hover);
+}
+
+.wrapup-badge {
+  width: 24px;
+  height: 24px;
+  flex: 0 0 auto;
+  border-radius: 6px;
+  border: 1px solid var(--line-strong);
+  background: var(--bg);
+  color: var(--strong);
+  font-size: 12px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-top: 2px;
+}
+
+.wrapup-content {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.wrapup-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.wrapup-label {
+  font-weight: 600;
+  color: var(--strong);
+  font-size: 14px;
+}
+
+.rec-pill {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.wrapup-desc {
+  margin-top: 2px;
+  font-size: 13px;
+  color: var(--muted);
+  line-height: 1.55;
+}
+
+/* 图片与图内文字翻译卡片 */
+.image-card {
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.image-thumb {
+  max-width: 100%;
+  max-height: 260px;
+  object-fit: contain;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  align-self: flex-start;
+}
+
+/* 1:1 Claude Desktop Markdown 排印 */
+.md {
+  color: var(--ink);
+  word-break: break-word;
+}
+
+.md p {
+  margin: 0 0 11px;
+}
+.md p:last-child {
+  margin-bottom: 0;
+}
+
+.md strong {
+  color: var(--strong);
+  font-weight: 650;
+}
+
+.md h1, .md h2, .md h3, .md h4, .md h5, .md h6 {
+  margin: 16px 0 8px;
+  font-weight: 650;
+  color: var(--strong);
+  line-height: 1.38;
+}
+.md h1:first-child, .md h2:first-child, .md h3:first-child { margin-top: 0; }
+.md h1 { font-size: 18px; border-bottom: 1px solid var(--line); padding-bottom: 4px; }
+.md h2 { font-size: 16px; }
+.md h3 { font-size: 15px; }
+.md h4, .md h5, .md h6 { font-size: 14px; }
+
+.md ul, .md ol {
+  margin: 4px 0 12px;
+  padding-left: 22px;
+}
+
+.md li {
+  margin-bottom: 7px;
+}
+.md li:last-child {
+  margin-bottom: 0;
+}
+
+.md li.task-item {
+  list-style: none;
+  margin-left: -18px;
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+}
+
+.md .task-box {
+  margin-top: 4px;
+  width: 14px;
+  height: 14px;
+  flex: 0 0 auto;
+  border-radius: 3px;
+  border: 1.5px solid var(--muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+}
+.md .task-box.checked {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+.md blockquote {
+  margin: 8px 0 11px;
+  padding: 6px 12px;
+  border-left: 3px solid var(--accent);
+  background: var(--surface);
+  border-radius: 0 8px 8px 0;
+  color: var(--ink);
+}
+
+.md hr {
+  border: none;
+  border-top: 1px solid var(--line);
+  margin: 14px 0;
+}
+
+.md a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.md del { opacity: 0.65; }
+
+.md code {
+  font-family: ui-monospace, "JetBrains Mono", "SFMono-Regular", Menlo, Consolas, monospace;
+  font-size: 12.8px;
+  background: var(--code-bg);
+  color: var(--strong);
+  padding: 1.5px 5px;
+  border-radius: 5px;
+}
+
+.code-block {
+  margin: 10px 0 12px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--code-block-bg);
+  overflow: hidden;
+}
+
+.code-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--line);
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.code-block pre {
+  margin: 0;
+  padding: 10px 12px;
+  overflow-x: auto;
+  line-height: 1.52;
+}
+
+.code-block pre code {
+  background: transparent;
+  padding: 0;
+  font-size: 12.5px;
+}
+
+.table-wrap {
+  margin: 10px 0 12px;
+  overflow-x: auto;
+  border-radius: 8px;
+  border: 1px solid var(--line-strong);
+}
+
+.md table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13.5px;
+}
+
+.md th, .md td {
+  padding: 7px 11px;
+  border-bottom: 1px solid var(--line);
+  border-right: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+.md th:last-child, .md td:last-child { border-right: none; }
+.md tr:last-child td { border-bottom: none; }
+.md thead th {
+  background: var(--surface);
+  font-weight: 600;
+  color: var(--strong);
+}
+
+.source-box {
+  margin-top: 6px;
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+  font-size: 12.5px;
+}
+.source-box .md { color: var(--muted); }
+
+.tool-result {
+  border-top: 1px solid var(--line);
+  padding-top: 6px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.tool-result pre {
+  margin: 4px 0 0;
+  padding: 7px 9px;
+  border-radius: 7px;
+  background: var(--code-block-bg);
+  overflow-x: auto;
+  max-height: 180px;
+  font-family: ui-monospace, "JetBrains Mono", Menlo, Consolas, monospace;
+  font-size: 11.5px;
+  white-space: pre-wrap;
+}
+.tool-result.is-error pre {
+  border: 1px solid var(--danger);
+  color: var(--danger);
+}
+
+.cursor {
+  display: inline-block;
+  width: 6px;
+  height: 14px;
+  margin-left: 3px;
+  vertical-align: -2px;
+  background: var(--accent);
+  border-radius: 1px;
+  animation: pulse 0.8s ease-in-out infinite;
+}
+
+.err-note {
+  color: var(--danger);
+  font-size: 12.5px;
+}
+
+.jump-bottom {
+  position: absolute;
+  left: 50%;
+  bottom: 14px;
+  transform: translateX(-50%);
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--btn-bg);
+  color: var(--btn-ink);
+  font-size: 12.5px;
+  cursor: pointer;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
+}
+
+/* 浮窗三向自由拖拽缩放热区（右边缘 / 底边缘 / 右下角） */
+.resize-edge {
+  position: absolute;
+  z-index: 25;
+  transition: background 120ms ease;
+}
+
+.resize-right {
+  top: 0;
+  right: 0;
+  bottom: 16px;
+  width: 6px;
+  cursor: ew-resize;
+}
+
+.resize-bottom {
+  left: 0;
+  right: 16px;
+  bottom: 0;
+  height: 6px;
+  cursor: ns-resize;
+}
+
+.resize-edge:hover {
+  background: var(--accent-soft);
+}
+
+.resize-grip {
+  position: absolute;
+  right: 1px;
+  bottom: 1px;
+  width: 16px;
+  height: 16px;
+  cursor: nwse-resize;
+  z-index: 30;
+  opacity: 0.48;
+  background:
+    linear-gradient(135deg, transparent 48%, var(--muted) 48%, var(--muted) 56%, transparent 56%),
+    linear-gradient(135deg, transparent 70%, var(--muted) 70%, var(--muted) 78%, transparent 78%);
+}
+.resize-grip:hover {
+  opacity: 1;
+}
+
+.hidden { display: none !important; }
