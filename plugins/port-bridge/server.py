@@ -10,7 +10,7 @@ import sys
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from rules import Rules
-from forward import BridgeError, diagnostic, resolve, probe, start, stop
+from forward import BridgeError, TunnelStopError, diagnostic, resolve, probe, start, stop
 
 
 def tool(name, description, fields):
@@ -53,7 +53,6 @@ class Manager:
         self.pending[key] = asyncio.create_task(self.open(key))
 
     async def open(self, key):
-        proc = None
         try:
             async with self.limit:
                 row = self.rules.items[key]
@@ -66,25 +65,23 @@ class Manager:
                                       .get(check["access"], "无法确认访问端口可用，请检查环境连接。"))
                 proc = await start(target, row)
                 if not row["enabled"]:
-                    self.rules.enable(key, True)
+                    try:
+                        self.rules.enable(key, True)
+                    except OSError:
+                        await stop(proc)
+                        raise
                 self.jobs[key] = proc
                 self.checks[key] = {"service": check["service"], "access": "listening"}
-                proc = None
         except BridgeError as exc:
             diagnostic("start_rule", exc)
+            if isinstance(exc, TunnelStopError):
+                self.jobs[key] = exc.proc
             self.errors[key] = str(exc)
         except OSError as exc:
             diagnostic("start_rule", exc)
             self.errors[key] = "无法启动转发或保存状态，请检查本机程序和配置目录权限。"
         finally:
-            try:
-                if proc is not None:
-                    await stop(proc)
-            except BridgeError as exc:
-                diagnostic("stop_pending", exc)
-                self.errors[key] = str(exc)
-            finally:
-                self.pending.pop(key, None)
+            self.pending.pop(key, None)
 
     def state(self, key):
         if key in self.pending:
@@ -145,8 +142,14 @@ class Manager:
                     task.cancel()
                     await asyncio.gather(task, return_exceptions=True)
                     self.pending.pop(key, None)
+                    if key in self.errors:
+                        raise BridgeError(self.errors[key])
                 if key in self.jobs:
-                    await stop(self.jobs[key])
+                    try:
+                        await stop(self.jobs[key])
+                    except TunnelStopError as exc:
+                        self.errors[key] = str(exc)
+                        raise
                     self.jobs.pop(key)
                 self.checks.pop(key, None)
                 if self.rules.items[key]["enabled"]:
@@ -230,7 +233,24 @@ async def main():
                     lambda: asyncio.StreamReaderProtocol(reader), sys.stdin.buffer)
         while True:
             try:
-                line = await (reader.readline() if transport else asyncio.to_thread(sys.stdin.buffer.readline))
+                if transport:
+                    # Discard an oversized message through its newline. Never run its tail.
+                    oversized = False
+                    while True:
+                        try:
+                            line = await reader.readuntil()
+                            break
+                        except asyncio.LimitOverrunError as exc:
+                            oversized = True
+                            await reader.readexactly(exc.consumed)
+                        except asyncio.IncompleteReadError as exc:
+                            line = exc.partial
+                            break
+                    if oversized:
+                        rpc_error(-32700, "Parse error")
+                        continue
+                else:
+                    line = await asyncio.to_thread(sys.stdin.buffer.readline)
                 if not line:
                     break
                 msg = json.loads(line)
@@ -256,7 +276,7 @@ async def main():
             answer = {"jsonrpc": "2.0", "id": msg["id"]}
             if method == "initialize":
                 result = {"protocolVersion": params["protocolVersion"], "capabilities": {"tools": {}},
-                          "serverInfo": {"name": "port-bridge", "version": "0.1.5"}}
+                          "serverInfo": {"name": "port-bridge", "version": "0.1.6"}}
             elif method == "ping":
                 result = {}
             elif method == "tools/list":

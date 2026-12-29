@@ -2445,7 +2445,7 @@
     },
     {
       "name": "port-bridge",
-      "version": "0.1.5",
+      "version": "0.1.6",
       "description": "Map TCP ports in either direction between local loopback addresses, test endpoints and remember startup preferences.",
       "permissions": [
         "files",
@@ -2555,9 +2555,9 @@
       },
       "runtime": "python3",
       "icon": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/plugins/port-bridge/icon.svg",
-      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/port-bridge-0.1.5.tar.gz",
-      "sha256": "4a1ed2972777a6fa9e863db1c3f73593d1eeb80db8203071f3383f38516c4294",
-      "bytes": 21169
+      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/port-bridge-0.1.6.tar.gz",
+      "sha256": "0b3d6a5b7cfeba0890f6f3fcd0abbe29966b366ca610898c819a1d08937083f3",
+      "bytes": 21499
     },
     {
       "name": "powerpoint-slides",

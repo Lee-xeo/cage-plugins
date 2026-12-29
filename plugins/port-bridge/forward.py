@@ -18,6 +18,12 @@ class BridgeError(Exception):
     pass
 
 
+class TunnelStopError(BridgeError):
+    def __init__(self, proc):
+        super().__init__("无法确认转发进程已退出，请检查端口状态并再次停用。")
+        self.proc = proc
+
+
 def diagnostic(operation, error):
     # Never log command lines, raw exceptions, remote output or rule contents.
     error = error.__cause__ or error
@@ -129,12 +135,14 @@ async def resolve(profile):
     return Target(ssh, expected, alias)
 
 
-def local_check(port, connect):
+async def local_check(port, connect):
     try:
         with socket.socket() as sock:
-            sock.settimeout(3 if sys.platform == "win32" else 1.5)
             if connect:
-                sock.connect((IP, port))
+                # A Windows connection refusal can take two seconds. Keep it cancellable on unload.
+                sock.setblocking(False)
+                await asyncio.wait_for(asyncio.get_running_loop().sock_connect(sock, (IP, port)),
+                                       3 if sys.platform == "win32" else 1.5)
                 return "reachable"
             if os.name == "nt":
                 sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
@@ -143,7 +151,7 @@ def local_check(port, connect):
             sock.bind((IP, port))
             sock.listen(1)
             return "free"
-    except socket.timeout:
+    except (asyncio.TimeoutError, socket.timeout):
         return "timeout"
     except OSError as exc:
         if exc.errno in (errno.EACCES, errno.EPERM):
@@ -193,7 +201,7 @@ async def remote_check(target, port, connect):
 async def probe(target, rule, running):
     local, remote = ("service", "access") if rule["direction"] == "to_env" else ("access", "service")
     a, b = await asyncio.gather(
-        asyncio.to_thread(local_check, rule[local], running or local == "service"),
+        local_check(rule[local], running or local == "service"),
         remote_check(target, rule[remote], running or remote == "service"))
     return {local: a, remote: b}
 
@@ -205,10 +213,15 @@ async def stop(proc):
         proc.stdin.close()
         await asyncio.wait_for(proc.wait(), 0.6)
     except asyncio.TimeoutError:
-        await kill_and_wait(proc)
+        pass
     except OSError as exc:
         diagnostic("close_stdin", exc)
-        await kill_and_wait(proc)
+    finally:
+        if proc.returncode is None:
+            try:
+                await kill_and_wait(proc)
+            except BridgeError as exc:
+                raise TunnelStopError(proc) from exc
 
 
 async def drain(stream):

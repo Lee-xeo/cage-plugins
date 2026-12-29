@@ -3,7 +3,7 @@
   "displayName": "Port Bridge",
   "description": "Map TCP ports in either direction between local loopback addresses, test endpoints and remember startup preferences.",
   "icon": "icon.svg",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "engines": { "cage": ">=0.2.1" },
   "kind": "host",
   "platforms": ["windows", "darwin", "linux"],
