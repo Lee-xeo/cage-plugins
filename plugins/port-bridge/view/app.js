@@ -65,7 +65,7 @@ async function action(fn) {
 const labels = {running:"已启用", stopped:"未启用", starting:"正在启动", error:"需处理"};
 const checks = {free:"可用", busy:"已占用", denied:"权限不足", closed:"未连接", reachable:"可连接",
   timeout:"连接超时", unknown:"检查失败", unavailable:"无法绑定", listening:"监听中"};
-const issue = r => r.state === "error" || (r.check &&
+const issue = r => Boolean(r.error) || r.state === "error" || (r.check &&
   (r.check.service !== "reachable" || !["reachable","free","listening"].includes(r.check.access)));
 const sides = dir => dir === "to_env" ? ["宿主机", "Cage 内"] : ["Cage 内", "宿主机"];
 const address = port => "127.0.0.1:" + port;

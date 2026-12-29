@@ -276,7 +276,7 @@ async def main():
             answer = {"jsonrpc": "2.0", "id": msg["id"]}
             if method == "initialize":
                 result = {"protocolVersion": params["protocolVersion"], "capabilities": {"tools": {}},
-                          "serverInfo": {"name": "port-bridge", "version": "0.1.6"}}
+                          "serverInfo": {"name": "port-bridge", "version": "0.1.7"}}
             elif method == "ping":
                 result = {}
             elif method == "tools/list":
