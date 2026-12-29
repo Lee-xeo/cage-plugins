@@ -3,8 +3,12 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 import tempfile
 import uuid
+
+MAX_RULES = 256
+MAX_BYTES = 1024 * 1024
 
 
 def validate(row):
@@ -30,18 +34,37 @@ class Rules:
     def __init__(self, profile):
         self.path = Path(profile) / "port-bridge" / "rules.json"
         self.items = {}
+        self.check_path()
         try:
-            data = json.loads(self.path.read_text(encoding="utf-8"))
+            with self.path.open("rb") as stream:
+                raw = stream.read(MAX_BYTES + 1)
         except FileNotFoundError:
             return
+        if len(raw) > MAX_BYTES:
+            raise ValueError("映射配置不能超过 1 MiB。")
+        data = json.loads(raw.decode("utf-8"))
         if not isinstance(data, dict) or data.get("version") != 1 or not isinstance(data.get("rules"), list):
             raise ValueError("配置格式或版本无效。")
+        if len(data["rules"]) > MAX_RULES:
+            raise ValueError(f"最多支持 {MAX_RULES} 条映射。")
         for item in data["rules"]:
             rule = validate(item)
             if rule["id"] in self.items:
                 raise ValueError("存在重复的映射编号。")
             self.check_ports(rule)
             self.items[rule["id"]] = rule
+
+    def check_path(self):
+        for path in (self.path.parent, self.path):
+            try:
+                info = path.lstat()
+            except FileNotFoundError:
+                continue
+            if (stat.S_ISLNK(info.st_mode)
+                    or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+                raise PermissionError("映射配置目录和文件不能使用链接或重解析点。")
+            if path == self.path and not stat.S_ISREG(info.st_mode):
+                raise PermissionError("映射配置必须是普通文件。")
 
     def check_ports(self, rule):
         for other in self.items.values():
@@ -59,6 +82,8 @@ class Rules:
         key = values.get("id", "")
         if key != "" and (not isinstance(key, str) or key not in self.items):
             raise ValueError("找不到此映射，请刷新。")
+        if not key and len(self.items) >= MAX_RULES:
+            raise ValueError(f"最多支持 {MAX_RULES} 条映射。")
         rule = validate(dict(values, id=key or uuid.uuid4().hex, enabled=False))
         self.check_ports(rule)
         return rule
@@ -81,6 +106,7 @@ class Rules:
         self.write(items)
 
     def write(self, items):
+        self.check_path()
         self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         payload = {"version": 1, "rules": list(items.values())}
         fd, pending = tempfile.mkstemp(dir=self.path.parent, prefix=".pending-")

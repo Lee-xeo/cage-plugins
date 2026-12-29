@@ -1,7 +1,10 @@
 """Page-only MCP server, following the workbench's environment-import plugin."""
 import asyncio
 import json
+import os
 from pathlib import Path
+import signal
+import stat
 import sys
 
 HERE = Path(__file__).resolve().parent
@@ -74,9 +77,14 @@ class Manager:
             diagnostic("start_rule", exc)
             self.errors[key] = "无法启动转发或保存状态，请检查本机程序和配置目录权限。"
         finally:
-            if proc is not None:
-                await stop(proc)
-            self.pending.pop(key, None)
+            try:
+                if proc is not None:
+                    await stop(proc)
+            except BridgeError as exc:
+                diagnostic("stop_pending", exc)
+                self.errors[key] = str(exc)
+            finally:
+                self.pending.pop(key, None)
 
     def state(self, key):
         if key in self.pending:
@@ -160,8 +168,11 @@ class Manager:
         pending = list(self.pending.values())
         for task in pending:
             task.cancel()
-        await asyncio.gather(*pending, return_exceptions=True)
-        await asyncio.gather(*(stop(p) for p in self.jobs.values()))
+        results = await asyncio.gather(*pending, *(stop(p) for p in self.jobs.values()),
+                                       return_exceptions=True)
+        for error in results:
+            if isinstance(error, Exception):
+                diagnostic("close", error)
         self.jobs.clear()
 
 
@@ -171,7 +182,7 @@ async def reply_tool(manager, installed, params, answer):
             raise ValueError("请在本机工作台安装插件后使用。")
         if not manager:
             raise ValueError("无法读取 port-bridge/rules.json，已保留原件。请修复后重新加载插件。")
-        data = await manager.call(params["name"], params.get("arguments") or {})
+        data = await manager.call(params["name"], params["arguments"])
         result = {"structuredContent": data, "content": [{"type": "text", "text": "完成"}]}
     except (ValueError, BridgeError, OSError, KeyError, TypeError, AttributeError) as exc:
         if isinstance(exc, (BridgeError, OSError)) or exc.__cause__:
@@ -181,29 +192,71 @@ async def reply_tool(manager, installed, params, answer):
     print(json.dumps(dict(answer, result=result)), flush=True)
 
 
+def rpc_error(code, message, request_id=None):
+    print(json.dumps({"jsonrpc": "2.0", "id": request_id,
+                      "error": {"code": code, "message": message}}), flush=True)
+
+
 async def main():
     # The draft validator performs initialize/tools/list outside the installation.
     installed = HERE.parent.name == "plugins"
     try:
         manager = Manager(HERE.parent.parent) if installed else None
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, RecursionError) as exc:
         diagnostic("load_rules", exc)
         manager = None
     restored = False
     checks = set()
+    loop = asyncio.get_running_loop()
+    owner = asyncio.current_task()
+    stopping = False
+    transport = None
+
+    def shutdown():
+        nonlocal stopping
+        if not stopping:
+            stopping = True
+            owner.cancel()
+
     try:
-        while line := await asyncio.to_thread(sys.stdin.buffer.readline):
+        if os.name == "posix":
+            for sig in (signal.SIGTERM, signal.SIGINT):
+                loop.add_signal_handler(sig, shutdown)
+            # A blocked executor readline would keep asyncio.run alive after cancellation.
+            mode = os.fstat(sys.stdin.fileno()).st_mode
+            if stat.S_ISFIFO(mode) or stat.S_ISSOCK(mode) or sys.stdin.isatty():
+                reader = asyncio.StreamReader(limit=1024 * 1024)
+                transport, _ = await loop.connect_read_pipe(
+                    lambda: asyncio.StreamReaderProtocol(reader), sys.stdin.buffer)
+        while True:
             try:
+                line = await (reader.readline() if transport else asyncio.to_thread(sys.stdin.buffer.readline))
+                if not line:
+                    break
                 msg = json.loads(line)
-            except ValueError:
+            except (ValueError, RecursionError):
+                rpc_error(-32700, "Parse error")
                 continue
-            if not isinstance(msg, dict) or "id" not in msg:
+            if (not isinstance(msg, dict) or msg.get("jsonrpc") != "2.0"
+                    or not isinstance(msg.get("method"), str) or not msg["method"]
+                    or ("id" in msg and type(msg["id"]) not in (int, str))):
+                rpc_error(-32600, "Invalid request")
                 continue
-            method, params = msg.get("method"), msg.get("params") or {}
+            if "id" not in msg:
+                continue
+            method, params = msg["method"], msg.get("params", {})
+            if (not isinstance(params, dict)
+                    or (method == "initialize" and (not isinstance(params.get("protocolVersion"), str)
+                                                    or not params["protocolVersion"]))
+                    or (method == "tools/call" and (not isinstance(params.get("name"), str)
+                                                    or not params["name"]
+                                                    or not isinstance(params.get("arguments"), dict)))):
+                rpc_error(-32602, "Invalid params", msg["id"])
+                continue
             answer = {"jsonrpc": "2.0", "id": msg["id"]}
             if method == "initialize":
                 result = {"protocolVersion": params["protocolVersion"], "capabilities": {"tools": {}},
-                          "serverInfo": {"name": "port-bridge", "version": "0.1.4"}}
+                          "serverInfo": {"name": "port-bridge", "version": "0.1.5"}}
             elif method == "ping":
                 result = {}
             elif method == "tools/list":
@@ -222,19 +275,26 @@ async def main():
                     await reply_tool(manager, installed, params, answer)
                 continue
             else:
-                result = None
-            if result is None:
-                answer["error"] = {"code": -32601, "message": "Method not found"}
-            else:
-                answer["result"] = result
+                rpc_error(-32601, "Method not found", msg["id"])
+                continue
+            answer["result"] = result
             print(json.dumps(answer), flush=True)
+    except asyncio.CancelledError:
+        if not stopping:
+            raise
     finally:
+        stopping = True
+        if transport:
+            transport.close()
         outstanding = list(checks)
         for task in outstanding:
             task.cancel()
         if manager:
             await manager.close()
         await asyncio.gather(*outstanding, return_exceptions=True)
+        if os.name == "posix":
+            for sig in (signal.SIGTERM, signal.SIGINT):
+                loop.remove_signal_handler(sig)
 
 
 if __name__ == "__main__":

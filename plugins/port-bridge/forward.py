@@ -35,18 +35,21 @@ def binaries():
         key = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\ClaudeCage"
         try:
             with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as record:
-                root = Path(winreg.QueryValueEx(record, "InstallLocation")[0])
+                location = winreg.QueryValueEx(record, "InstallLocation")[0]
+                if not isinstance(location, str) or not location.strip() or "\x00" in location:
+                    raise BridgeError("本机安装记录无效，请检查 Windows 完整版的安装位置。")
+                root = Path(location)
         except OSError as exc:
             raise BridgeError("未找到本机安装记录。请检查 Windows 完整版的安装位置。") from exc
         cli = root / "resources/cage.exe"
         ssh = cli.parent / "runtime/openssh/ssh.exe"
         if not ssh.is_file():
-            ssh = Path(os.environ["SystemRoot"]) / "System32/OpenSSH/ssh.exe"
+            ssh = Path(os.environ.get("SystemRoot", "")) / "System32/OpenSSH/ssh.exe"
     elif sys.platform == "darwin":
         cli, ssh = Path("/Applications/Cage.app/Contents/Resources/cage"), Path("/usr/bin/ssh")
     else:
         cli, ssh = Path("/usr/bin/claude-cage"), Path("/usr/bin/ssh")
-    if not cli.is_absolute() or not cli.is_file() or (cli.parent / "client-only").exists():
+    if not cli.is_absolute() or not cli.is_file() or (cli.resolve().parent / "client-only").exists():
         raise BridgeError("未找到本机完整版命令行程序，请检查安装位置。")
     if not ssh.is_absolute() or not ssh.is_file():
         raise BridgeError("找不到本机 OpenSSH 客户端。")
@@ -64,10 +67,24 @@ class Target:
                    "PasswordAuthentication=no", "KbdInteractiveAuthentication=no",
                    "ProxyCommand=none", "ProxyJump=none", "ConnectTimeout=6",
                    "ServerAliveInterval=15", "ServerAliveCountMax=3", "ForwardAgent=no",
-                   "IdentityAgent=none", "ForwardX11=no", "ControlPath=none",
+                   "IdentityAgent=none", "ForwardX11=no", "ControlPath=none", "GatewayPorts=no",
                    "ExitOnForwardFailure=yes", "ClearAllForwardings=" + ("no" if forwarding else "yes"))
         return [str(self.ssh), "-T", "-e", "none", "-F", str(self.config),
                 *["-o" + option for option in options]]
+
+
+async def kill_and_wait(proc):
+    # TerminateProcess may report access denied when Windows has already begun exiting.
+    failure = None
+    if proc.returncode is None:
+        try:
+            proc.kill()
+        except OSError as exc:
+            failure = exc
+    try:
+        await asyncio.wait_for(proc.wait(), 0.6)
+    except asyncio.TimeoutError as exc:
+        raise BridgeError("无法确认子进程已退出，请检查本机进程及端口状态。") from (failure or exc)
 
 
 async def check_output(command, *, data=None, env=None):
@@ -82,11 +99,7 @@ async def check_output(command, *, data=None, env=None):
         return output.decode()
     finally:
         if proc.returncode is None:
-            try:
-                proc.kill()
-            except ProcessLookupError:
-                pass
-            await proc.wait()
+            await kill_and_wait(proc)
 
 
 async def resolve(profile):
@@ -111,7 +124,7 @@ async def resolve(profile):
         raise BridgeError("无法确认本机环境标识。")
     expected = profile / "state" / "lima" / name / "ssh.config"
     actual = Path(info.get("ssh_config", ""))
-    if not actual.is_absolute() or not expected.is_file() or not actual.samefile(expected):
+    if not actual.is_absolute() or not actual.is_file() or not expected.is_file() or not actual.samefile(expected):
         raise BridgeError("SSH 配置与当前工作台不一致，已停止连接。")
     return Target(ssh, expected, alias)
 
@@ -119,7 +132,7 @@ async def resolve(profile):
 def local_check(port, connect):
     try:
         with socket.socket() as sock:
-            sock.settimeout(1.5)
+            sock.settimeout(3 if sys.platform == "win32" else 1.5)
             if connect:
                 sock.connect((IP, port))
                 return "reachable"
@@ -188,16 +201,22 @@ async def probe(target, rule, running):
 async def stop(proc):
     if proc.returncode is not None:
         return
-    proc.stdin.close()
     try:
-        await asyncio.wait_for(proc.wait(), 1)
+        proc.stdin.close()
+        await asyncio.wait_for(proc.wait(), 0.6)
     except asyncio.TimeoutError:
-        if proc.returncode is None:
-            try:
-                proc.kill()
-            except ProcessLookupError:
-                pass
-        await proc.wait()
+        await kill_and_wait(proc)
+    except OSError as exc:
+        diagnostic("close_stdin", exc)
+        await kill_and_wait(proc)
+
+
+async def drain(stream):
+    try:
+        while await stream.read(65536):
+            pass
+    except OSError as exc:
+        diagnostic("ssh_stdout", exc)
 
 
 async def start(target, rule):
@@ -212,18 +231,36 @@ async def start(target, rule):
         session = (f"""bound=$(/usr/bin/ss -H -ltn 'sport = :{port}' | /usr/bin/awk '{{print $4}}'); """
                    f"""[ "$bound" = '127.0.0.1:{port}' ] || {{ echo invalid-bind; exit 1; }}; """ + session)
     command = [*target.command(True), flag, mapping, target.host, "--", session]
+    # ClearAllForwardings=yes would also discard the requested -L/-R. Check the
+    # effective options, including inherited forwards, before opening the session.
+    try:
+        effective = await check_output([command[0], "-G", *command[1:]])
+    except (OSError, ValueError, asyncio.TimeoutError, subprocess.SubprocessError) as exc:
+        raise BridgeError("无法核对 SSH 转发配置，请检查 OpenSSH 和工作台。") from exc
+    forwards = [line.split() for line in effective.splitlines()
+                if line.startswith(("localforward ", "remoteforward ", "dynamicforward "))]
+    kind = "remoteforward" if flag == "-R" else "localforward"
+    expected = [kind, f"{IP}:{rule['access']}", f"{IP}:{rule['service']}"]
+    if ("gatewayports no" not in effective.splitlines() or len(forwards) != 1
+            or [part.replace("[127.0.0.1]", IP) for part in forwards[0]] != expected):
+        raise BridgeError("SSH 配置含额外转发或监听地址不符，已停止映射。")
     proc = await asyncio.create_subprocess_exec(*command, stdin=asyncio.subprocess.PIPE,
                                                 stdout=asyncio.subprocess.PIPE,
                                                 stderr=asyncio.subprocess.DEVNULL, creationflags=HIDDEN)
     try:
-        ready = await asyncio.wait_for(proc.stdout.readline(), 10)
-        if ready == b"invalid-bind\n":
+        try:
+            ready = (await asyncio.wait_for(proc.stdout.readline(), 10)).rstrip(b"\r\n")
+        finally:
+            proc.drain_task = asyncio.create_task(drain(proc.stdout))
+        if ready == b"invalid-bind":
             raise BridgeError("无法确认仅监听环境内的 127.0.0.1，已停止映射。请检查 SSH 监听策略。")
-        if ready != b"port-ready\n":
+        if ready != b"port-ready":
             raise BridgeError("未能建立映射，请检查访问端口占用和 SSH 转发权限。")
         return proc
     except BaseException as exc:
         await stop(proc)
+        if isinstance(exc, ValueError):
+            raise BridgeError("SSH 启动响应无效，请检查工作台。") from exc
         if isinstance(exc, asyncio.TimeoutError):
             raise BridgeError("连接环境超时，请检查工作台。") from exc
         raise
