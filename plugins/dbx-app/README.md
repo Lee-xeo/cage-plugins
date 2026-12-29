@@ -14,7 +14,7 @@ Cage 通过 GitHub 及其发行文件下载域名 `release-assets.githubusercont
 
 DBX 会连接用户指定的数据库，执行 SQL 时使用该连接的权限。应用检查更新时可能访问 `dl.dbxio.com` 和 GitHub。下载数据库驱动或使用 AI 服务时，还会访问相应的软件源或配置的服务商。插件本身不启动 MCP 服务，也不向助手提供数据库访问权限。
 
-用户在 DBX 内安装扩展时，DBX v0.6.85 会向 `dbxio.com/api/plugins/install` 发送扩展标识和版本。通过 DBX 扩展市场安装或更新时还会发送操作类型和随机生成的安装标识。详见上游的[安装处理](https://github.com/t8y2/dbx/blob/v0.6.85/apps/desktop/src/components/plugins/PluginContributionsPanel.vue#L737-L745)和[统计字段](https://github.com/t8y2/dbx/blob/v0.6.85/apps/desktop/src/lib/plugins/pluginMarketplace.ts#L396-L433)。
+在 DBX 内[安装扩展](https://github.com/t8y2/dbx/blob/v0.6.85/apps/desktop/src/components/plugins/PluginContributionsPanel.vue#L1186-L1204)时，应用会向 `dbxio.com/api/plugins/install` 发送扩展标识和版本。通过 [DBX 扩展市场安装或更新](https://github.com/t8y2/dbx/blob/v0.6.85/apps/desktop/src/components/plugins/PluginContributionsPanel.vue#L737-L745)时还会发送操作类型和随机生成的安装标识。核对 v0.6.85 的[上报实现](https://github.com/t8y2/dbx/blob/v0.6.85/apps/desktop/src/lib/plugins/pluginMarketplace.ts#L396-L433)和调用点后，未发现可关闭这些请求的启动参数、环境变量或配置项。需要避免此类请求时，请勿在 DBX 内安装或更新扩展。
 
 ## 上游
 

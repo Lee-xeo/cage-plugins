@@ -6,6 +6,7 @@ import urllib.request
 from html.parser import HTMLParser
 
 RELEASES = "https://github.com/t8y2/dbx/releases"
+MAX_ASSETS_BYTES = 4 * 1024 * 1024
 
 
 class Assets(HTMLParser):
@@ -14,21 +15,23 @@ class Assets(HTMLParser):
     def __init__(self, path):
         super().__init__()
         self.path = path
-        self.selected = False
+        self.rows = []
         self.digests = []
 
     def handle_starttag(self, tag, attrs):
         if tag == "li":
-            self.selected = False
-        elif tag == "a":
-            self.selected = dict(attrs).get("href") == self.path
+            self.rows.append(False)
+        elif tag == "a" and self.rows:
+            href = dict(attrs).get("href") or ""
+            if "/releases/download/" in href:
+                self.rows[-1] = href == self.path
 
     def handle_endtag(self, tag):
-        if tag == "li":
-            self.selected = False
+        if tag == "li" and self.rows:
+            self.rows.pop()
 
     def handle_data(self, text):
-        if self.selected and re.fullmatch(r"sha256:[a-f0-9]{64}", text.strip()):
+        if self.rows and self.rows[-1] and re.fullmatch(r"sha256:[a-f0-9]{64}", text.strip()):
             self.digests.append(text.strip()[7:])
 
 
@@ -36,14 +39,23 @@ def main(arch):
     if arch not in ("amd64", "arm64"):
         sys.exit("Unsupported DBX architecture")
     with urllib.request.urlopen(f"{RELEASES}/latest", timeout=30) as response:
-        release = re.fullmatch(re.escape(RELEASES) + r"/tag/v(\d+\.\d+\.\d+)", response.geturl())
+        release = re.fullmatch(re.escape(RELEASES) + r"/tag/v([0-9]+\.[0-9]+\.[0-9]+)", response.geturl())
     if not release:
         sys.exit("Unexpected DBX release tag")
     version = release[1]
     path = f"/t8y2/dbx/releases/download/v{version}/DBX_{version}_{arch}.deb"
     assets = Assets(path)
-    with urllib.request.urlopen(f"{RELEASES}/expanded_assets/v{version}", timeout=30) as response:
-        assets.feed(response.read().decode("utf-8"))
+    url = f"{RELEASES}/expanded_assets/v{version}"
+    with urllib.request.urlopen(url, timeout=30) as response:
+        if response.geturl() != url:
+            sys.exit("Unexpected DBX assets URL")
+        page = response.read(MAX_ASSETS_BYTES + 1)
+    if len(page) > MAX_ASSETS_BYTES:
+        sys.exit("DBX assets page exceeds 4 MiB")
+    try:
+        assets.feed(page.decode("utf-8"))
+    except UnicodeDecodeError:
+        sys.exit("DBX assets page is not valid UTF-8")
     assets.close()
     if len(assets.digests) != 1:
         sys.exit("Expected exactly one SHA-256 for the DBX package")
@@ -52,4 +64,6 @@ def main(arch):
 
 
 if __name__ == "__main__":
+    if len(sys.argv) != 2:
+        sys.exit("Usage: resolve.py <amd64|arm64>")
     main(sys.argv[1])

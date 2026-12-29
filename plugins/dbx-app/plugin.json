@@ -1,7 +1,7 @@
 {
   "name": "dbx-app",
   "displayName": "DBX",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Open DBX in its own window from the sidebar to browse tables, run SQL and inspect query results.",
   "icon": "icon.svg",
   "engines": { "cage": ">=0.2.1" },

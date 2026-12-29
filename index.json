@@ -1188,7 +1188,7 @@
     },
     {
       "name": "dbx-app",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "description": "Open DBX in its own window from the sidebar to browse tables, run SQL and inspect query results.",
       "permissions": [],
       "author": {
@@ -1292,9 +1292,9 @@
         "url": "https://github.com/t8y2/dbx"
       },
       "icon": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/plugins/dbx-app/icon.svg",
-      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/dbx-app-0.1.0.tar.gz",
-      "sha256": "b383510a27d26ab1fa34ae26d80c06cdf149f8b108b880a1aea811dc0081fcd2",
-      "bytes": 9857
+      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/dbx-app-0.1.1.tar.gz",
+      "sha256": "626060a7dc92e1f2cfffb5be1470fad4a6a97c4747bb6636a388d2e434e63fea",
+      "bytes": 10228
     },
     {
       "name": "desktop-control",
