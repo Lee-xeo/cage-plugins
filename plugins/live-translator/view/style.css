@@ -193,8 +193,14 @@ html, body {
 .link-btn:hover { text-decoration: underline; }
 
 /* 主阅读区：去厚重卡片框，还原 Claude Desktop 呼吸感文档流 */
-.feed {
+.reader {
+  position: relative;
   flex: 1 1 auto;
+  min-height: 0;
+}
+.feed {
+  height: 100%;
+  overflow-anchor: none;
   overflow-y: auto;
   padding: 16px 20px 28px;
   display: flex;
@@ -202,6 +208,13 @@ html, body {
   gap: 16px;
 }
 
+.feed > * { flex-shrink: 0; }
+.history-btn {
+  align-self: center;
+  font-size: 12.5px;
+  padding: 6px 12px;
+}
+.history-btn:disabled { color: var(--muted); }
 .empty {
   margin: auto 16px;
   padding: 24px 18px;
@@ -334,6 +347,279 @@ html, body {
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+/* 置底固定任务队列容器 */
+.plan-dock {
+  flex: 0 0 auto;
+  padding: 8px 14px 10px;
+  border-top: 1px solid var(--line);
+  background: var(--bg);
+}
+
+.plan-dock.hidden {
+  display: none;
+}
+
+.plan-card.is-docked {
+  max-height: min(245px, 34vh);
+  overflow-y: auto;
+  padding: 11px 14px;
+  gap: 8px;
+}
+
+.plan-dock-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.plan-dock-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  font-size: 12.5px;
+  color: var(--strong);
+  font-weight: 500;
+}
+
+.plan-progress-pill {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.plan-dock-summary {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.plan-dock-toggle {
+  flex: 0 0 auto;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--muted);
+  border-radius: 6px;
+  padding: 2px 8px;
+  font-size: 11px;
+  cursor: pointer;
+}
+.plan-dock-toggle:hover {
+  background: var(--surface-hover);
+  color: var(--ink);
+}
+
+/* Subagent 与后台任务卡片 */
+.subagent-card {
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.subagent-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.subagent-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  flex: 0 0 auto;
+}
+.subagent-dot.is-running {
+  background: var(--accent);
+  animation: pulse 1.1s ease-in-out infinite;
+}
+.subagent-dot.is-done {
+  background: var(--success);
+}
+
+.subagent-pill {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  border-radius: 6px;
+  border: 1px solid var(--line-strong);
+  font-size: 11px;
+  color: var(--strong);
+  font-weight: 500;
+}
+
+.subagent-desc {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+  color: var(--ink);
+}
+
+/* 工具加载资源图片缩略条与灯箱 */
+.thumb-strip {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.thumb-item {
+  padding: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--bg);
+  cursor: zoom-in;
+  width: 68px;
+  height: 46px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 120ms ease, border-color 120ms ease;
+}
+.thumb-item:hover {
+  transform: translateY(-1px);
+  border-color: var(--accent);
+}
+.thumb-item img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  background: rgba(0, 0, 0, 0.78);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+  cursor: zoom-out;
+}
+.lightbox.hidden {
+  display: none;
+}
+.lightbox-img {
+  max-width: 100%;
+  max-height: 100%;
+  border-radius: 8px;
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.5);
+}
+
+/* 1:1 复刻 Claude Desktop 任务队列进度卡片 (mcp__ccd_turn__update_plan) */
+.plan-card {
+  border-radius: 12px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+
+.plan-intro {
+  font-size: 13.5px;
+  color: var(--ink);
+  line-height: 1.6;
+}
+
+.plan-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.plan-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.plan-item.is-in_progress {
+  color: var(--strong);
+  font-weight: 500;
+}
+
+.plan-item.is-completed {
+  color: var(--muted);
+  opacity: 0.82;
+}
+
+.plan-item.is-completed .plan-text {
+  text-decoration: line-through;
+  text-decoration-color: var(--line-strong);
+}
+
+.plan-item.is-skipped {
+  color: var(--muted);
+  opacity: 0.65;
+}
+
+.plan-item.is-failed {
+  color: var(--danger);
+}
+
+.plan-icon {
+  width: 15px;
+  height: 15px;
+  flex: 0 0 auto;
+  margin-top: 3px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.plan-icon.is-in_progress {
+  border: 1.5px solid var(--strong);
+  background: transparent;
+}
+
+.plan-icon.is-pending {
+  border: 1.5px dashed var(--muted);
+  opacity: 0.72;
+}
+
+.plan-icon.is-completed {
+  border: 1.5px solid var(--success);
+  color: var(--success);
+}
+
+.plan-icon.is-skipped {
+  border: 1.5px solid var(--muted);
+  color: var(--muted);
+}
+
+.plan-icon.is-failed {
+  border: 1.5px solid var(--danger);
+  color: var(--danger);
+}
+
+.plan-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  word-break: break-word;
 }
 
 /* 1:1 复刻 Claude Desktop 底部 A/B/C 交互选项卡片 (mcp__ccd_turn__wrap_up) */
@@ -715,3 +1001,130 @@ html, body {
 }
 
 .hidden { display: none !important; }
+
+.cloud-notice {
+  color: var(--ink);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  max-height: 24vh;
+  overflow: auto;
+}
+.engine-badge {
+  max-width: 42%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.status-bar .link-btn { white-space: nowrap; }
+@media (max-width: 390px) {
+  .toolbar { padding: 7px 9px; }
+  .toolbar-row { flex-direction: column; align-items: stretch; }
+  .session-select { flex: none; width: 100%; }
+  .actions { flex-wrap: wrap; }
+  .icon-btn { flex: 1 0 auto; padding: 0 4px; }
+  .status-bar { flex-wrap: wrap; gap: 4px; }
+  .status-text { flex-basis: 60%; }
+  .engine-badge { max-width: 100%; }
+}
+
+.engine-badge { cursor: pointer; background: transparent; line-height: 1.6; }
+.engine-badge::before { content: "⚙ "; }
+.engine-badge:hover { color: var(--accent); border-color: var(--accent); }
+
+.settings {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  container-type: size;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  line-height: 1.55;
+}
+.settings[hidden], .settings [hidden] { display: none; }
+.settings :is(button, input, select, textarea) {
+  font: inherit;
+  font-size: 13px;
+  color: inherit;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--input-bg);
+  padding: 8px 11px;
+  min-width: 0;
+}
+.settings :is(input, select, textarea) { width: 100%; display: block; margin-top: 6px; }
+.settings textarea { resize: vertical; }
+.settings :is(button, select, summary) { cursor: pointer; }
+.settings :disabled { opacity: .6; cursor: default; }
+.settings :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.settings :is(header, footer, .row) {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+.settings :is(header, footer) { padding: 12px 18px; flex: none; background: var(--chrome); }
+.settings header { border-bottom: 1px solid var(--line); font-size: 15px; font-weight: 600; }
+.settings footer { border-top: 1px solid var(--line); }
+.settings .scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 18px 20px; scrollbar-width: thin; }
+.settings p { margin: 6px 0 12px; }
+.settings :is(small, .small) { color: var(--muted); font-size: 12px; line-height: 1.65; }
+.settings .tabs {
+  display: flex;
+  border-radius: 10px;
+  background: var(--chrome);
+  padding: 3px;
+  margin-bottom: 16px;
+  border: 1px solid var(--line);
+}
+.settings .tabs button { flex: 1; border-color: transparent; background: transparent; color: var(--muted); padding: 7px 2px; }
+.settings label { display: block; margin-bottom: 13px; font-size: 13px; font-weight: 500; }
+.settings .row label { margin: 0; }
+.settings .plain { padding: 2px; background: transparent; border-color: transparent; color: var(--accent); }
+.settings h2 { font-size: 13px; font-weight: 500; margin: 0; }
+.settings details { border-top: 1px solid var(--line); padding-top: 13px; margin-top: 14px; font-size: 13px; }
+.settings summary { font-weight: 500; }
+.settings details p { color: var(--muted); }
+.settings .primary { background: #325fae; border-color: #517aca; color: white; font-weight: 500; }
+.settings button:enabled:hover, .settings .tabs button[aria-pressed="true"] {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+#service { margin-bottom: 13px; }
+#smallTab { display: none; }
+#result { padding: 12px; margin-top: 14px; background: var(--accent-soft); border-radius: 8px; }
+#result small { display: block; margin: 4px 0; color: var(--ink); }
+#status { flex: 1 0 110px; }
+#status.error { color: var(--danger); }
+#ocr .row { margin-top: 12px; }
+#enable { width: 17px; height: 17px; margin: 0; accent-color: var(--accent); }
+#key.ready { color: var(--success); }
+@container (max-width: 354px) {
+  .settings .tabs { display: none; }
+  #smallTab { display: block; margin-bottom: 12px; }
+  .settings :is(header, footer, .scroll) { padding: 12px; }
+  .settings :is(button, select, input) { font-size: 12px; padding: 7px; }
+  .settings header { font-size: 14px; }
+  .settings footer button { flex: 1 0 auto; }
+  #status { flex-basis: 100%; }
+}
+@container (max-height: 330px) {
+  .settings .scroll { flex: none; overflow: visible; }
+  .settings :is(header, footer) { padding: 8px 12px; }
+}
+
+/* 矮窗中先给正文留出阅读空间，授权信息与控制栏一起滚动。 */
+@media (max-height: 340px) {
+  .shell { overflow-y: auto; }
+  .toolbar { padding: 4px 8px; gap: 3px; }
+  .reader { flex: 1 0 100px; }
+  .feed { padding: 6px 10px 12px; gap: 8px; }
+  .plan-dock { padding: 3px 8px; }
+  .cloud-notice { max-height: none; overflow: visible; }
+  .settings { position: fixed; }
+}

@@ -14,9 +14,9 @@
           <option value="">自动跟随最新会话</option>
         </select>
         <div class="actions">
-          <button id="toggleSourceBtn" class="icon-btn" type="button" title="切换显示英文原文对照">原文</button>
+          <button id="toggleSourceBtn" class="icon-btn" type="button" title="切换原文对照">原文</button>
           <button id="toggleThinkingBtn" class="icon-btn" type="button" title="显示或隐藏思考过程">思考</button>
-          <button id="toggleToolsBtn" class="icon-btn" type="button" title="显示或隐藏工具链与选项卡">工具</button>
+          <button id="toggleToolsBtn" class="icon-btn" type="button" aria-pressed="false" title="显示或隐藏工具、缩略图、任务队列、子代理和选项卡">工具</button>
           <button id="togglePauseBtn" class="icon-btn" type="button" title="暂停或继续翻译">暂停</button>
           <button id="clearBtn" class="icon-btn" type="button" title="清空缓存并重新翻译">重译</button>
         </div>
@@ -24,14 +24,61 @@
       <div class="status-bar">
         <span id="statusDot" class="status-dot"></span>
         <span id="statusText" class="status-text">正在建立实时会话流…</span>
-        <span id="engineBadge" class="engine-badge"></span>
+        <button id="engineBadge" class="engine-badge" title="翻译设置" aria-label="翻译设置">翻译设置</button>
         <button id="retryBtn" class="link-btn hidden" type="button">重试失败</button>
       </div>
+      <div id="cloudNotice" class="cloud-notice" hidden></div>
     </header>
 
-    <main id="feed" class="feed" aria-live="polite"></main>
+    <div class="reader">
+      <main id="feed" class="feed" aria-live="polite"></main>
+      <button id="jumpBottomBtn" class="jump-bottom hidden" type="button">回到最新译文 ↓</button>
+    </div>
+    <section id="planDock" class="plan-dock hidden" aria-label="当前任务队列"></section>
 
-    <button id="jumpBottomBtn" class="jump-bottom hidden" type="button">回到最新译文 ↓</button>
+    <div id="lightbox" class="lightbox hidden" role="dialog" aria-modal="true" aria-label="图片预览">
+      <img id="lightboxImg" class="lightbox-img" alt="放大预览" />
+    </div>
+
+    <section id="settings" class="settings" role="dialog" aria-modal="true" aria-labelledby="title" hidden>
+      <header><span id="title">翻译设置</span><button id="back" class="plain">‹ 返回译文</button></header>
+      <section class="scroll" id="config">
+      <div class="tabs" aria-label="翻译服务"><button data-tab="local">本地模型</button><button data-tab="openai">OpenAI 兼容</button><button data-tab="anthropic">Anthropic 兼容</button></div>
+      <select aria-label="翻译服务" id="smallTab"><option value="local">本地模型</option><option value="openai">OpenAI 兼容</option><option value="anthropic">Anthropic 兼容</option></select>
+      <div id="local">
+      <div class="row"><label for="service">本地服务</label><button id="discover" class="plain">检测本机服务</button></div>
+      <select id="service"></select>
+      <label>服务地址<input id="endpoint" autocomplete="off" spellcheck="false" placeholder="http://127.0.0.1:端口/v1"></label>
+      <div class="row"><h2>模型名称</h2><button id="refresh" class="plain">刷新模型</button></div>
+      <input aria-label="模型名称" list="models" id="model" maxlength="200" autocomplete="off" spellcheck="false" placeholder="选择或输入模型名"><datalist id="models"></datalist>
+      <p class="small" id="localHint">请先启动本机服务，再检测或填写模型名。插件仅连接回环地址，不会下载模型。</p>
+      <details id="guide"><summary>没有本地模型？试试 Hy-MT2</summary>
+      <p>1.8B 2Bit 版模型约 573 MiB，另需推理程序。已有可用模型可以跳过此步骤。</p>
+      <textarea rows="5" id="prompt" readonly>请帮我为实时双语翻译配置本地模型。先检查系统、可用空间和已有的 Ollama、LM Studio 或 llama.cpp 服务。有可用模型就优先复用。若需要安装 Hy-MT2，请先列出可信来源、版本、下载大小、预计占用及启动方式，等我确认再下载。优先使用支持流式回复的 OpenAI 兼容接口，仅监听本机回环地址。建议选用 Hy-MT2-1.8B-2Bit.gguf，服务端口 18765，别名 hy-mt2。请使用虚构短句验证，最后给我服务地址、模型名和停止服务的方法。</textarea>
+      <button class="plain" id="copy">复制给 Agent 的提示词</button>
+      </details></div>
+      <div id="cloud">
+      <label>接口地址<input id="base" readonly></label>
+      <label>模型名称<input id="cloudModel" readonly></label>
+      <div class="row"><h2>API 密钥</h2><span id="key"></span></div>
+      <p class="small" id="keyInfo">密钥由宿主管理，浮窗不会显示密钥内容。</p>
+      <details id="edit"><summary>如何更改云端配置？</summary><p>在 Cage 的「插件」中打开「实时双语翻译」的插件设置，填写同一协议的地址、模型和密钥。保存并重新加载插件后返回浮窗。</p></details>
+      <p id="privacy" class="small">试译仅发送固定示例句，可能产生 API 费用。翻译真实会话前需要单独授权。</p>
+      </div>
+      <details id="ocr">
+        <summary id="ocrTitle">图片文字识别</summary>
+        <div class="row"><label for="enable">本次运行识别图片中的英文</label><input id="enable" type="checkbox"></div>
+        <p id="ocrHint"></p>
+      </details>
+      <div id="result" hidden role="status"></div>
+      </section>
+      <footer>
+        <small id="status" role="status"></small>
+        <button id="test">试译一句</button>
+        <button id="apply" class="primary">使用此服务</button>
+      </footer>
+    </section>
+
     <div id="resizeRight" class="resize-edge resize-right" title="拖动调整宽度"></div>
     <div id="resizeBottom" class="resize-edge resize-bottom" title="拖动调整高度"></div>
     <div id="resizeCorner" class="resize-grip" title="拖动调整浮窗大小" aria-label="调整浮窗大小"></div>

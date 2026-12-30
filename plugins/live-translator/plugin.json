@@ -1,8 +1,8 @@
 {
   "name": "live-translator",
   "displayName": "Live Translator",
-  "version": "0.3.0",
-  "description": "Streams active session transcripts via persistent file watching and renders 1:1 bilingual Markdown previews including reasoning, tool cards, and image text, with local, OpenAI, and Anthropic protocols.",
+  "version": "0.6.2",
+  "description": "Streams active session transcripts via persistent file watching and renders bilingual Markdown previews including reasoning, tool cards, and image text, with local, OpenAI, and Anthropic protocols.",
   "icon": "icon.svg",
   "engines": {
     "cage": ">=0.2.1"
@@ -13,6 +13,7 @@
   ],
   "permissions": [
     "commands",
+    "files",
     "network"
   ],
   "categories": [
@@ -43,39 +44,59 @@
     "settings": [
       {
         "id": "engine",
-        "title": "翻译协议",
-        "description": "选择翻译后端协议：local（本机离线 Hy-MT2）、openai（OpenAI 兼容接口）或 anthropic（Anthropic Messages 接口）。",
+        "title": "默认翻译服务",
+        "description": "setup 在浮窗选择服务。local 可使用本机已有的兼容模型。云端仅需填写所选协议的一组配置。",
         "type": "choice",
         "env": "LIVE_TRANS_ENGINE",
         "choices": [
+          "setup",
           "local",
           "openai",
           "anthropic"
         ],
-        "default": "local"
+        "default": "setup"
       },
       {
-        "id": "api-base-url",
-        "title": "接口地址 (Base URL)",
-        "description": "在 openai 或 anthropic 模式下填写，例如 https://api.deepseek.com/v1 或 https://api.anthropic.com。",
+        "id": "openai-base-url",
+        "title": "OpenAI 兼容接口地址",
+        "description": "请明确填写可信地址，例如 https://api.openai.com/v1。仅回环地址可使用 HTTP。",
         "type": "string",
-        "env": "LIVE_TRANS_API_BASE",
-        "default": "https://api.deepseek.com/v1"
+        "env": "LIVE_TRANS_OPENAI_BASE"
       },
       {
-        "id": "api-model",
-        "title": "模型名称",
-        "description": "云端接口使用的模型名，例如 deepseek-chat、gpt-4o-mini 或 claude-haiku-4-5-20251001。",
+        "id": "openai-model",
+        "title": "OpenAI 兼容模型名称",
+        "description": "填写该接口支持的模型名。",
         "type": "string",
-        "env": "LIVE_TRANS_API_MODEL",
-        "default": "deepseek-chat"
+        "env": "LIVE_TRANS_OPENAI_MODEL"
       },
       {
-        "id": "api-key",
-        "title": "API 密钥",
-        "description": "云端翻译接口密钥（加密保存、不回显）；使用 local 离线模式时留空即可。",
+        "id": "openai-key",
+        "title": "OpenAI 兼容密钥",
+        "description": "仅供本协议使用，切换服务商时请同时更换地址和密钥。",
         "type": "secret",
-        "env": "LIVE_TRANS_API_KEY"
+        "env": "LIVE_TRANS_OPENAI_KEY"
+      },
+      {
+        "id": "anthropic-base-url",
+        "title": "Anthropic 接口地址",
+        "description": "例如 https://api.anthropic.com 或 https://api.minimax.cn/anthropic。仅回环地址可使用 HTTP。",
+        "type": "string",
+        "env": "LIVE_TRANS_ANTHROPIC_BASE"
+      },
+      {
+        "id": "anthropic-model",
+        "title": "Anthropic 模型名称",
+        "description": "填写该接口支持的模型名。",
+        "type": "string",
+        "env": "LIVE_TRANS_ANTHROPIC_MODEL"
+      },
+      {
+        "id": "anthropic-key",
+        "title": "Anthropic 密钥",
+        "description": "仅供本协议使用，切换服务商时请同时更换地址和密钥。",
+        "type": "secret",
+        "env": "LIVE_TRANS_ANTHROPIC_KEY"
       },
       {
         "id": "target-lang",
@@ -101,18 +122,26 @@
       {
         "id": "show-tools",
         "title": "显示工具调用链与选项卡片",
-        "description": "显示工具调用摘要、执行结果、提问与 A/B/C 交互选项卡片。",
+        "description": "关闭后隐藏工具、结果缩略图、任务队列、子代理和选项卡，并停止翻译这些内容。",
         "type": "boolean",
         "env": "LIVE_TRANS_SHOW_TOOLS",
+        "default": "false"
+      },
+      {
+        "id": "keep-summary",
+        "title": "工具关闭时保留总结和提问",
+        "description": "显示并翻译收尾总结、收尾提问和独立提问的正文，不包含操作选项。",
+        "type": "boolean",
+        "env": "LIVE_TRANS_SUMMARY",
         "default": "true"
       },
       {
         "id": "translate-images",
         "title": "翻译图片内文字",
-        "description": "当会话中出现图片时，自动识别并翻译图内英文（支持本机离线 OCR 或多模态模型）。",
+        "description": "可选，需安装 Tesseract 和英文语言包。用户图片还需开启提问翻译。云端授权后仅发送识别文字。",
         "type": "boolean",
         "env": "LIVE_TRANS_TRANSLATE_IMAGES",
-        "default": "true"
+        "default": "false"
       },
       {
         "id": "translate-user",
