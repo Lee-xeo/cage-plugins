@@ -697,10 +697,12 @@ def main():
         upstream = source(folder)
         if upstream:
             entry["source"] = upstream
-        # The application takes pictures only from plugins/<name>/; a build
-        # for one target shows the picture of the plugin's folder there.
-        if data.get("icon") and (not target_name or (ROOT / "plugins" / data["name"] / data["icon"]).is_file()):
-            entry["icon"] = BASE + "plugins/" + data["name"] + "/" + data["icon"]
+        if data.get("icon"):
+            # Prefer the shared picture. A target-only plugin has no base folder.
+            icon = ROOT / "plugins" / data["name"] / data["icon"]
+            if target_name and not icon.is_file():
+                icon = folder / data["icon"]
+            entry["icon"] = BASE + icon.relative_to(ROOT).as_posix()
         entry["archive"] = BASE + "dist/" + name
         entry["sha256"] = hashlib.sha256(packed).hexdigest()
         entry["bytes"] = len(packed)

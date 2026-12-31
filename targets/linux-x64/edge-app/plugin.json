@@ -1,0 +1,30 @@
+{
+  "name": "edge-app",
+  "displayName": "Microsoft Edge",
+  "version": "0.1.0",
+  "description": "Open Microsoft Edge in an x64 environment from the sidebar, with its own tabs, address bar and profile.",
+  "icon": "icon.png",
+  "engines": { "cage": ">=0.2.10" },
+  "kind": "guest",
+  "permissions": [],
+  "categories": ["network"],
+  "contributes": {
+    "desktopApps": [
+      {
+        "id": "edge",
+        "title": "Microsoft Edge",
+        "icon": "icon.png",
+        "source": {
+          "type": "apt",
+          "repository": "https://packages.microsoft.com/repos/edge-stable",
+          "suite": "stable",
+          "components": ["main"],
+          "key": "https://packages.microsoft.com/keys/microsoft.asc",
+          "fingerprint": "BC528686B50D79E339D3721CEB3E94ADBE1229CF",
+          "package": "microsoft-edge-stable"
+        },
+        "command": ["/usr/bin/microsoft-edge-stable", "--no-default-browser-check"]
+      }
+    ]
+  }
+}
