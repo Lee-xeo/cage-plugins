@@ -2960,6 +2960,130 @@
       "bytes": 30887
     },
     {
+      "name": "vscodium-app",
+      "version": "0.1.1",
+      "description": "Opens VSCodium, the community build of VS Code, from the sidebar to browse and edit project files, with its own extensions and settings.",
+      "permissions": [],
+      "author": {
+        "name": "lsby"
+      },
+      "i18n": {
+        "zh-CN": {
+          "displayName": "VSCodium",
+          "description": "点击侧栏图标打开 VSCodium（VS Code 的社区构建版），浏览和编辑项目文件，使用独立的扩展和设置。"
+        },
+        "zh-TW": {
+          "displayName": "VSCodium",
+          "description": "點選側邊欄圖示開啟 VSCodium（VS Code 的社群建置版），瀏覽和編輯專案檔案，使用獨立的擴充功能和設定。"
+        },
+        "ru": {
+          "displayName": "VSCodium",
+          "description": "Открывает VSCodium, сборку VS Code от сообщества, с боковой панели для просмотра и правки файлов проекта. У редактора свои расширения и настройки."
+        },
+        "ar": {
+          "displayName": "VSCodium",
+          "description": "يفتح VSCodium، وهو إصدار VS Code الذي يبنيه المجتمع، من الشريط الجانبي لتصفح ملفات المشروع وتحريرها، مع إضافات وإعدادات مستقلة."
+        },
+        "fa": {
+          "displayName": "VSCodium",
+          "description": "VSCodium، نسخهٔ ساخت جامعه از VS Code، را از نوار کناری باز می‌کند تا فایل‌های پروژه را مرور و ویرایش کنید؛ با افزونه‌ها و تنظیمات مستقل."
+        },
+        "ko": {
+          "displayName": "VSCodium",
+          "description": "사이드바에서 VS Code의 커뮤니티 빌드인 VSCodium을 열어 프로젝트 파일을 탐색하고 편집합니다. 확장 프로그램과 설정은 별도로 관리됩니다."
+        },
+        "es": {
+          "displayName": "VSCodium",
+          "description": "Abre VSCodium, la compilación comunitaria de VS Code, desde la barra lateral para explorar y editar archivos del proyecto, con sus propias extensiones y ajustes."
+        },
+        "my": {
+          "displayName": "VSCodium",
+          "description": "ဘေးဘားမှ VS Code ၏ အသိုင်းအဝိုင်းတည်ဆောက်မှုဖြစ်သော VSCodium ကို ဖွင့်ပြီး ပရောဂျက်ဖိုင်များကို ကြည့်ရှုတည်းဖြတ်နိုင်သည်။ သီးခြား extension များနှင့် ဆက်တင်များ ပါရှိသည်။"
+        },
+        "be": {
+          "displayName": "VSCodium",
+          "description": "Адкрывае VSCodium, зборку VS Code ад супольнасці, з бакавой панэлі для прагляду і праўкі файлаў праекта. У рэдактара свае пашырэнні і налады."
+        },
+        "ps": {
+          "displayName": "VSCodium",
+          "description": "د VS Code ټولنیزه نسخه VSCodium له اړخپټې پرانیزي، څو د پروژې فایلونه وګورئ او سم کړئ؛ خپل جلا توسیعونه او امستنې لري."
+        },
+        "prs": {
+          "displayName": "VSCodium",
+          "description": "VSCodium، نسخهٔ ساخت جامعه از VS Code، را از نوار کناری باز می‌کند تا فایل‌های پروژه را ببینید و ویرایش کنید؛ با افزونه‌ها و تنظیمات جداگانه."
+        },
+        "am": {
+          "displayName": "VSCodium",
+          "description": "የVS Code የማህበረሰብ ግንባታ የሆነውን VSCodium ከጎን አሞሌው ይከፍታል፤ የፕሮጀክት ፋይሎችን ለማሰስና ለማርትዕ ያገለግላል። የራሱ ቅጥያዎችና ቅንብሮች አሉት።"
+        },
+        "so": {
+          "displayName": "VSCodium",
+          "description": "Wuxuu dhinaca ka furaa VSCodium, nooca bulshadu dhisto ee VS Code, si aad u eegto oo u tafatirto faylasha mashruuca. Wuxuu leeyahay kordhino iyo dejin u gaar ah."
+        },
+        "ti": {
+          "displayName": "VSCodium",
+          "description": "ናይ VS Code ናይ ማሕበረሰብ ህንጸት ዝኾነ VSCodium ካብ ጎናዊ ባር ይኸፍት፤ ፋይላት ፕሮጀክት ንምርኣይን ንምእራምን የገልግል። ናይ ገዛእ ርእሱ መወሰኽታታትን ቅጥዕታትን ኣለዎ።"
+        },
+        "fr": {
+          "displayName": "VSCodium",
+          "description": "Ouvre VSCodium, la version communautaire de VS Code, depuis la barre latérale pour parcourir et modifier les fichiers du projet, avec ses propres extensions et réglages."
+        }
+      },
+      "displayName": "VSCodium",
+      "categories": [
+        "developer"
+      ],
+      "kind": "guest",
+      "engines": {
+        "cage": ">=0.2.8"
+      },
+      "contributes": {
+        "desktopApps": [
+          {
+            "id": "vscodium",
+            "title": "VSCodium",
+            "icon": "icon.png",
+            "source": {
+              "type": "archive",
+              "resolve": [
+                "resolve.py"
+              ],
+              "hosts": [
+                "github.com"
+              ]
+            },
+            "command": [
+              "codium",
+              "--disable-updates",
+              "--password-store=gnome-libsecret"
+            ],
+            "packages": [
+              "libnss3",
+              "libgtk-3-0t64",
+              "libgbm1",
+              "libasound2t64",
+              "libatk-bridge2.0-0t64",
+              "libcups2t64",
+              "libsecret-1-0",
+              "libxkbfile1",
+              "libxkbcommon0",
+              "libdrm2",
+              "git"
+            ]
+          }
+        ]
+      },
+      "source": {
+        "project": "VSCodium/vscodium",
+        "license": "MIT",
+        "url": "https://github.com/VSCodium/vscodium"
+      },
+      "icon": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/plugins/vscodium-app/icon.png",
+      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/vscodium-app-0.1.1.tar.gz",
+      "sha256": "be80903f82a03d52ca350304846622c9802ddc428457c076a593af7244d0c1a3",
+      "bytes": 34760
+    },
+    {
       "name": "web-fetch",
       "version": "0.1.2",
       "description": "Fetches web pages and converts HTML content to clean Markdown for reading, with pagination and robots.txt support.",
