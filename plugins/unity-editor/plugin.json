@@ -1,0 +1,46 @@
+{
+  "name": "unity-editor",
+  "displayName": "Unity Editor",
+  "version": "0.1.0",
+  "description": "Reads and edits scenes, assets and scripts, captures views and runs C# code in the local Unity Editor. Requires uv and an active Stdio session in MCP for Unity 10.4.0.",
+  "icon": "icon.svg",
+  "engines": {
+    "cage": ">=0.2.0"
+  },
+  "kind": "host",
+  "permissions": [
+    "commands",
+    "files",
+    "network",
+    "screen"
+  ],
+  "categories": [
+    "developer"
+  ],
+  "contributes": {
+    "mcpServers": [
+      {
+        "id": "unity-editor",
+        "command": [
+          "uv",
+          "run",
+          "--no-project",
+          "--python",
+          "3.12",
+          "--no-build",
+          "--exclude-newer",
+          "2026-12-28T00:00:00Z",
+          "--with",
+          "mcpforunityserver==10.4.0",
+          "python",
+          "-I",
+          "-X",
+          "utf8",
+          "server.py",
+          "--transport",
+          "stdio"
+        ]
+      }
+    ]
+  }
+}

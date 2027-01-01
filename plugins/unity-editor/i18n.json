@@ -1,0 +1,62 @@
+{
+  "zh-CN": {
+    "displayName": "Unity Editor",
+    "description": "读取和修改本机 Unity 项目中的场景、资源与脚本，截取视图，在编辑器中执行 C# 代码。需安装 uv，并在项目的 MCP for Unity 10.4.0 中启动 Stdio 会话。"
+  },
+  "zh-TW": {
+    "displayName": "Unity Editor",
+    "description": "讀取和修改本機 Unity 專案中的場景、資源與指令碼，擷取檢視畫面，在編輯器中執行 C# 程式碼。需安裝 uv，並在專案的 MCP for Unity 10.4.0 中啟動 Stdio 工作階段。"
+  },
+  "ru": {
+    "displayName": "Unity Editor",
+    "description": "Читает и изменяет сцены, ресурсы и скрипты локального проекта Unity, делает снимки и выполняет код C# в редакторе. Требуются uv и активный сеанс Stdio в MCP for Unity 10.4.0."
+  },
+  "ar": {
+    "displayName": "Unity Editor",
+    "description": "يقرأ المشاهد والأصول والبرامج النصية في مشروع Unity المحلي ويعدّلها، ويلتقط صورًا للعرض وينفّذ تعليمات C# في المحرّر. يتطلب تثبيت uv وبدء جلسة Stdio في MCP for Unity 10.4.0."
+  },
+  "fa": {
+    "displayName": "Unity Editor",
+    "description": "صحنه‌ها، دارایی‌ها و اسکریپت‌های پروژهٔ محلی Unity را می‌خواند و ویرایش می‌کند، از نماها عکس می‌گیرد و کد C# را در ویرایشگر اجرا می‌کند. به uv و یک نشست فعال Stdio در MCP for Unity 10.4.0 نیاز دارد."
+  },
+  "ko": {
+    "displayName": "Unity Editor",
+    "description": "로컬 Unity 프로젝트의 씬, 에셋, 스크립트를 읽고 수정하며 뷰를 캡처하고 에디터에서 C# 코드를 실행합니다. uv를 설치하고 MCP for Unity 10.4.0에서 Stdio 세션을 시작해야 합니다."
+  },
+  "es": {
+    "displayName": "Unity Editor",
+    "description": "Lee y modifica escenas, recursos y scripts del proyecto local de Unity, captura vistas y ejecuta código C# en el editor. Requiere uv y una sesión Stdio activa en MCP for Unity 10.4.0."
+  },
+  "my": {
+    "displayName": "Unity Editor",
+    "description": "စက်တွင်းရှိ Unity ပရောဂျက်၏ မြင်ကွင်းများ၊ အရင်းအမြစ်များနှင့် စခရစ်များကို ဖတ်ပြီး ပြင်ဆင်နိုင်သည်။ မြင်ကွင်းများကို ဓာတ်ပုံရိုက်ပြီး အယ်ဒီတာတွင် C# ကုဒ်ကို လုပ်ဆောင်နိုင်သည်။ uv ကို ထည့်သွင်းပြီး MCP for Unity 10.4.0 တွင် Stdio ဆက်ရှင်ကို စတင်ရန် လိုသည်။"
+  },
+  "be": {
+    "displayName": "Unity Editor",
+    "description": "Чытае і змяняе сцэны, рэсурсы і скрыпты лакальнага праекта Unity, робіць здымкі і выконвае код C# у рэдактары. Патрэбныя uv і актыўны сеанс Stdio ў MCP for Unity 10.4.0."
+  },
+  "ps": {
+    "displayName": "Unity Editor",
+    "description": "د Unity د ځايي پروژې صحنې، سرچینې او سکرېپټونه لولي او سموي، د لیدونو انځورونه اخلي او په اېډېټر کې د C# کوډ چلوي. د uv نصبولو او په MCP for Unity 10.4.0 کې د Stdio ناستې پیلولو ته اړتیا لري."
+  },
+  "prs": {
+    "displayName": "Unity Editor",
+    "description": "صحنه‌ها، منابع و اسکریپت‌های پروژهٔ محلی Unity را می‌خواند و ویرایش می‌کند، از نماها عکس می‌گیرد و کد C# را در ویرایشگر اجرا می‌کند. به نصب uv و یک نشست فعال Stdio در MCP for Unity 10.4.0 نیاز دارد."
+  },
+  "am": {
+    "displayName": "Unity Editor",
+    "description": "በዚህ ኮምፒውተር ላይ ያለውን የUnity ፕሮጀክት ትዕይንቶች፣ ሀብቶችና ስክሪፕቶች ያነባል፣ ያስተካክላል። የዕይታ ምስሎችን ያነሳል፣ በአርታዒው ውስጥ የC# ኮድ ያስኬዳል። uv መጫንና በMCP for Unity 10.4.0 ውስጥ የStdio ክፍለ ጊዜ መጀመር ያስፈልጋል።"
+  },
+  "so": {
+    "displayName": "Unity Editor",
+    "description": "Wuxuu akhriyaa oo wax ka beddelaa muuqaallada, agabka iyo qoraallada barnaamijka ee mashruuca Unity ee kombiyuutarkan. Wuxuu sawiraa muuqaalka oo ku socodsiiyaa koodhka C# tifaftiraha. Wuxuu u baahan yahay uv iyo fadhi Stdio oo ka socda MCP for Unity 10.4.0."
+  },
+  "ti": {
+    "displayName": "Unity Editor",
+    "description": "ናይቲ ኣብዚ ኮምፒዩተር ዘሎ ፕሮጀክት Unity ትርኢታት፣ ትሕዝቶታትን ስክሪፕትታትን የንብብን የመሓይሽን። ምስሊ ይስእል፣ ኣብ መአረሚ ኮድ C# የካይድ። uv ምጽዓንን ኣብ MCP for Unity 10.4.0 ናይ Stdio ክፍለ ግዜ ምጅማርን የድሊ።"
+  },
+  "fr": {
+    "displayName": "Unity Editor",
+    "description": "Lit et modifie les scènes, les ressources et les scripts du projet Unity local, capture des vues et exécute du code C# dans l’éditeur. Nécessite uv et une session Stdio active dans MCP for Unity 10.4.0."
+  }
+}
