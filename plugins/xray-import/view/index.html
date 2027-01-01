@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Xray JSON</title>
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Xray JSON</h1>
+    <input id="file" type="file" accept=".json,application/json" hidden>
+    <button id="choose" disabled>
+      <svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M3 12v3a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3M10 13V3m-4 4 4-4 4 4"/>
+      </svg>
+      <span id="pick"></span>
+    </button>
+  </header>
+  <p id="scope"></p>
+  <p id="status" role="status"></p>
+  <section id="preview" hidden>
+    <h2 id="summary"></h2>
+    <ol id="rows"></ol>
+    <footer id="actions">
+      <button id="cancel"></button>
+      <button id="import"></button>
+    </footer>
+  </section>
+</main>
+</body>
+</html>

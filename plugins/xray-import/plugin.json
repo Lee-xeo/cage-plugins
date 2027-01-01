@@ -1,0 +1,20 @@
+{
+  "name": "xray-import",
+  "displayName": "Xray JSON Import",
+  "description": "Preview Xray or v2rayN outbounds and import compatible proxy nodes after confirmation.",
+  "icon": "icon.svg",
+  "version": "0.1.0",
+  "engines": { "cage": ">=0.2.9" },
+  "kind": "host",
+  "platforms": ["darwin", "windows", "linux"],
+  "permissions": ["files", "commands"],
+  "categories": ["network", "files"],
+  "contributes": {
+    "mcpServers": [
+      { "id": "importer", "command": ["python3", "-I", "-B", "server.py"] }
+    ],
+    "views": [
+      { "id": "importer", "title": "Xray JSON", "entry": "view/index.html", "server": "importer" }
+    ]
+  }
+}

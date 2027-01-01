@@ -1,0 +1,75 @@
+:root {
+  color-scheme: light dark;
+  font: 14px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei UI", sans-serif;
+  background: var(--paper, Canvas);
+  color: var(--ink, CanvasText);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+body, h1, h2, ol, p { margin: 0 }
+main { margin: auto; max-width: 760px; padding: clamp(24px, 6vw, 56px) clamp(18px, 4vw, 32px) }
+header, footer, button { display: flex; align-items: center; gap: 10px }
+header, footer { flex-wrap: wrap }
+header { justify-content: space-between }
+h1, h2, b { color: var(--strong); font-weight: 600 }
+h1 { font-size: 22px }
+h2 { font-size: 16px; margin-block: 24px 10px }
+button {
+  border: 1px solid var(--line, ButtonBorder);
+  border-radius: 8px;
+  padding: 7px 15px;
+  max-width: 100%;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+button:hover { background: var(--hover) }
+button:focus-visible { outline: 2px solid var(--focus, Highlight); outline-offset: 3px }
+button:disabled { cursor: wait; opacity: .62 }
+#import, main:has(#preview[hidden]) #choose {
+  border-color: transparent;
+  color: var(--button-ink, Canvas);
+  background: var(--button, CanvasText);
+}
+#import:hover, #choose:hover { filter: brightness(1.1) }
+#scope { margin-top: 14px; color: var(--muted) }
+#status:not(:empty) { margin-top: 20px }
+.error { color: var(--danger, CanvasText) }
+.done { color: var(--success, CanvasText) }
+ol { list-style: none; padding: 0; border-top: 1px solid var(--line, ButtonBorder) }
+li {
+  display: grid;
+  grid-template-columns: 3.6em 9em 1fr;
+  align-items: baseline;
+  gap: 4px 10px;
+  border-bottom: 1px solid var(--line, ButtonBorder);
+  padding-block: 13px;
+}
+li > :first-child, .skip, .skip b { color: var(--muted) }
+li b::before {
+  content: "";
+  display: inline-block;
+  width: 9px;
+  margin-right: 9px;
+  border-bottom: 2px solid;
+  vertical-align: 4px;
+}
+.ready b::before {
+  height: 5px;
+  border-left: 2px solid;
+  color: var(--success);
+  transform: rotate(-45deg);
+  vertical-align: 3px;
+}
+li > :last-child { text-align: end }
+footer { justify-content: end; padding-block: 20px 8px; position: sticky; bottom: 0; background: var(--paper, Canvas) }
+@media (max-width: 520px) {
+  button { min-height: 44px; padding: 7px 12px }
+  li { grid-template-columns: 3.5em 1fr }
+  li > :last-child { grid-column: 2; text-align: start }
+  :root[dir="rtl"] li > * { text-align: right }
+}

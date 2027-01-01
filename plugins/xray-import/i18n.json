@@ -1,0 +1,17 @@
+{
+  "zh-CN": { "displayName": "Xray JSON 导入", "description": "预览 Xray 或 v2rayN 的出站配置，确认后导入兼容的代理节点。" },
+  "zh-TW": { "displayName": "匯入 Xray JSON", "description": "預覽 Xray 或 v2rayN 的出站設定，確認後匯入相容的代理節點。" },
+  "ru": { "displayName": "Импорт Xray JSON", "description": "Просмотр исходящих подключений Xray или v2rayN и импорт совместимых прокси после подтверждения." },
+  "ar": { "displayName": "استيراد Xray JSON", "description": "عاين الاتصالات الصادرة من Xray أو v2rayN واستورد خوادم الوكيل المتوافقة بعد التأكيد." },
+  "fa": { "displayName": "ورود Xray JSON", "description": "اتصال‌های خروجی Xray یا v2rayN را ببینید و پس از تأیید، پروکسی‌های سازگار را وارد کنید." },
+  "ko": { "displayName": "Xray JSON 가져오기", "description": "Xray 또는 v2rayN의 아웃바운드 설정을 미리 보고 확인 후 호환되는 프록시 노드를 가져옵니다." },
+  "es": { "displayName": "Importar JSON de Xray", "description": "Revisa las salidas de Xray o v2rayN y confirma la importación de los nodos proxy compatibles." },
+  "my": { "displayName": "Xray JSON တင်သွင်းရန်", "description": "Xray သို့မဟုတ် v2rayN ၏ အထွက်ချိတ်ဆက်မှုများကို ကြည့်ပြီး အတည်ပြုပြီးမှ ကိုက်ညီသော ပရောက်စီများကို တင်သွင်းပါ။" },
+  "be": { "displayName": "Імпарт Xray JSON", "description": "Прагляд выходных злучэнняў Xray ці v2rayN і імпарт сумяшчальных проксі пасля пацвярджэння." },
+  "ps": { "displayName": "د Xray JSON واردول", "description": "د Xray یا v2rayN وتونکي اتصالونه وګورئ او له تایید وروسته مناسب پراکسي نوډونه وارد کړئ." },
+  "prs": { "displayName": "وارد کردن Xray JSON", "description": "اتصال‌های خروجی Xray یا v2rayN را ببینید و پس از تأیید، پراکسی‌های سازگار را وارد کنید." },
+  "am": { "displayName": "Xray JSON ማስገቢያ", "description": "የXray ወይም የv2rayN ወጪ ግንኙነቶችን ቀድመው ይመልከቱ። ካረጋገጡ በኋላ ተኳኋኝ ፕሮክሲዎችን ያስገቡ።" },
+  "so": { "displayName": "Soo geli Xray JSON", "description": "Dib u eeg xiriirrada ka baxa Xray ama v2rayN oo soo geli wakiillada iswaafaqa markaad xaqiijiso." },
+  "ti": { "displayName": "Xray JSON ኣእትው", "description": "ናይ Xray ወይ v2rayN ዝወጹ ርክባት ርአ። ምስ ኣረጋገጽካ ዝሰማምዑ ፕሮክሲታት ኣእትው።" },
+  "fr": { "displayName": "Importer un JSON Xray", "description": "Vérifiez les connexions sortantes de Xray ou v2rayN, puis confirmez l’importation des proxys compatibles." }
+}
