@@ -41,6 +41,10 @@ TOOLS = [
     tool("open_profile", "在独立应用窗口中打开已导入的环境。", "id"),
 ]
 
+# This terminal flow targets local Mac shares with identical paths on both sides.
+if sys.platform == "darwin":
+    TOOLS.append(tool("session_fork_command", "生成在 Mac 终端中分叉一份 Claude Code 会话的命令。"))
+
 
 VERSION = json.loads((HERE / "plugin.json").read_bytes())["version"]
 
@@ -102,6 +106,14 @@ class Importer:
         return native.capabilities(self.root.parent)
 
     def call(self, name, args):
+        if name == "session_fork_command" and sys.platform == "darwin":
+            import shlex
+            from session_fork import installation
+            cli, _ = native.binaries()
+            command = [sys.executable, "-I", "-B", str(HERE / "session_fork.py"), str(cli), installation(cli)]
+            if not all(part.isprintable() for part in command):
+                raise ImportFailure("无法生成单行命令，请检查安装路径。")
+            return {"command": shlex.join(command)}
         if name == 'export_status':
             if not self.export_job:
                 raise ImportFailure('未找到账号导出任务，请核对保存文件。')

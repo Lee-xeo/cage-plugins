@@ -42,6 +42,7 @@ function showExit(after, exit) {
   summary.hidden = false;
 }
 function show(id) {
+  if (id !== "forkView") el("forkCommand").textContent = "";
   el("exitSummary").hidden = true;
   el("exitNode").textContent = el("exitIP").textContent = "";
   for (const section of document.querySelectorAll("section")) section.hidden = section.id !== id;
@@ -153,7 +154,16 @@ el("export").onclick = () => run("正在读取本机账号…", async () => {
   show("exportView");
   el("exportView").onchange();
 });
-el("home").onclick = el("exportBack").onclick = () => show("pick");
+el("fork").onclick = () => run("正在生成命令…", async () => {
+  const {command} = await tool("session_fork_command");
+  show("forkView");
+  el("forkCommand").textContent = command;
+});
+el("copyFork").onclick = () => run("正在复制…", async () => {
+  await request("ui/copy", {text: el("forkCommand").textContent});
+  el("message").textContent = "命令已复制，请在 Mac 终端运行。";
+});
+el("home").onclick = el("exportBack").onclick = el("forkBack").onclick = () => show("pick");
 el("exportView").onchange = () => {
   const source = selected("source");
   const disk = source === "disk";
@@ -359,4 +369,6 @@ run("正在连接插件…", async () => {
   const result = await request("ui/initialize", {protocolVersion: 1});
   theme(result.theme);
   networkSetupAvailable = Boolean(result.capabilities?.configureNetwork);
+  const {tools} = await request("tools/list");
+  el("fork").hidden = !tools.some(item => item.name === "session_fork_command");
 });

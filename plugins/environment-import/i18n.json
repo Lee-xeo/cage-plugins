@@ -1,62 +1,62 @@
 {
   "zh-CN": {
     "displayName": "容器迁移",
-    "description": "迁移设备和账号，导出本机轻量包，或备份整盘并恢复为独立容器。"
+    "description": "迁移设备和账号，导出本机轻量包，或备份整盘并恢复为独立容器。在 macOS 上还可为共享项目中的 Claude Code 会话创建分支。"
   },
   "zh-TW": {
     "displayName": "容器遷移",
-    "description": "匯入裝置設定或帳號，選擇匯出加密輕量套件，或在關機後備份整個磁碟。"
+    "description": "匯入裝置設定或帳號，選擇匯出加密輕量套件，或在關機後備份整個磁碟。在 macOS 上也能為共享專案中的 Claude Code 工作階段建立分支。"
   },
   "ru": {
     "displayName": "Перенос контейнера",
-    "description": "Перенос настроек устройства и аккаунтов, экспорт зашифрованных пакетов и резервное копирование диска после остановки."
+    "description": "Перенос настроек устройства и аккаунтов, экспорт зашифрованных пакетов и резервное копирование диска после остановки. В macOS можно создать ответвление сеанса Claude Code в общем проекте."
   },
   "ar": {
     "displayName": "ترحيل الحاوية",
-    "description": "انقل إعدادات الجهاز أو الحسابات وصدّر حزمًا مشفّرة أو انسخ القرص احتياطيًا بعد الإيقاف."
+    "description": "انقل إعدادات الجهاز أو الحسابات وصدّر حزمًا مشفّرة أو انسخ القرص احتياطيًا بعد الإيقاف. على macOS، يمكنك إنشاء فرع من جلسة Claude Code في مشروع مشترك."
   },
   "fa": {
     "displayName": "انتقال کانتینر",
-    "description": "تنظیمات دستگاه یا حساب را وارد کنید، بستهٔ رمزگذاری‌شده بسازید یا پس از توقف از دیسک پشتیبان بگیرید."
+    "description": "تنظیمات دستگاه یا حساب را وارد کنید، بستهٔ رمزگذاری‌شده بسازید یا پس از توقف از دیسک پشتیبان بگیرید. در macOS می‌توانید از یک نشست Claude Code در پروژهٔ مشترک شاخه‌ای بسازید."
   },
   "ko": {
     "displayName": "컨테이너 이전",
-    "description": "기기 설정이나 계정을 가져오고 암호화된 패키지를 내보내거나 종료 후 디스크를 백업합니다."
+    "description": "기기 설정이나 계정을 가져오고 암호화된 패키지를 내보내거나 종료 후 디스크를 백업합니다. macOS에서는 공유 프로젝트의 Claude Code 세션을 분기할 수 있습니다."
   },
   "es": {
     "displayName": "Migración de contenedores",
-    "description": "Importa ajustes del dispositivo o cuentas, exporta paquetes cifrados o crea una copia del disco con el entorno detenido."
+    "description": "Importa ajustes del dispositivo o cuentas, exporta paquetes cifrados o crea una copia del disco con el entorno detenido. En macOS, puedes crear una rama de una sesión de Claude Code en un proyecto compartido."
   },
   "my": {
     "displayName": "ကွန်တိန်နာ ရွှေ့ပြောင်းခြင်း",
-    "description": "စက်ဆက်တင် သို့မဟုတ် အကောင့်ကို ထည့်သွင်းပြီး ကုဒ်ဝှက်ထားသော ဖိုင်အဖြစ် ထုတ်ယူပါ။ ပိတ်ပြီးနောက် ဒစ်ကို အရန်သိမ်းနိုင်သည်။"
+    "description": "စက်ဆက်တင် သို့မဟုတ် အကောင့်ကို ထည့်သွင်းပြီး ကုဒ်ဝှက်ထားသော ဖိုင်အဖြစ် ထုတ်ယူပါ။ ပိတ်ပြီးနောက် ဒစ်ကို အရန်သိမ်းနိုင်သည်။ macOS တွင် မျှဝေထားသော ပရောဂျက်ရှိ Claude Code ဆက်ရှင်တစ်ခုကို ခွဲထုတ်နိုင်သည်။"
   },
   "be": {
     "displayName": "Перанос кантэйнера",
-    "description": "Імпарт налад прылады або акаўнтаў, экспарт зашыфраваных пакетаў і рэзервовае капіраванне дыска пасля спынення."
+    "description": "Імпарт налад прылады або акаўнтаў, экспарт зашыфраваных пакетаў і рэзервовае капіраванне дыска пасля спынення. У macOS можна стварыць адгалінаванне сеанса Claude Code у супольным праекце."
   },
   "ps": {
     "displayName": "د کانټینر لېږد",
-    "description": "د وسیلې امستنې یا حسابونه وارد کړئ، کوډ شوې بستې صادرې کړئ یا له بندېدو وروسته د ډیسک شاتړ واخلئ."
+    "description": "د وسیلې امستنې یا حسابونه وارد کړئ، کوډ شوې بستې صادرې کړئ یا له بندېدو وروسته د ډیسک شاتړ واخلئ. په macOS کې په شریکه پروژه کې د Claude Code د ناستې یوه څانګه جوړولای شئ."
   },
   "prs": {
     "displayName": "انتقال کانتینر",
-    "description": "تنظیمات دستگاه یا حساب را وارد کنید، بستهٔ رمزگذاری‌شده بسازید یا پس از توقف از دیسک نسخهٔ پشتیبان بگیرید."
+    "description": "تنظیمات دستگاه یا حساب را وارد کنید، بستهٔ رمزگذاری‌شده بسازید یا پس از توقف از دیسک نسخهٔ پشتیبان بگیرید. در macOS می‌توانید از یک نشست Claude Code در پروژهٔ مشترک یک شاخه بسازید."
   },
   "am": {
     "displayName": "የኮንቴይነር ዝውውር",
-    "description": "የመሣሪያ ቅንብሮችን ወይም መለያዎችን ያስመጡ፣ የተመሰጠሩ ጥቅሎችን ይላኩ ወይም ካቆሙ በኋላ የዲስክ ምትኬ ያስቀምጡ።"
+    "description": "የመሣሪያ ቅንብሮችን ወይም መለያዎችን ያስመጡ፣ የተመሰጠሩ ጥቅሎችን ይላኩ ወይም ካቆሙ በኋላ የዲስክ ምትኬ ያስቀምጡ። በmacOS ላይ በጋራ ፕሮጀክት ውስጥ የClaude Code ክፍለ ጊዜን ቅርንጫፍ መፍጠር ይችላሉ።"
   },
   "so": {
     "displayName": "Wareejinta weelka",
-    "description": "Soo geli dejimaha qalabka ama akoonnada, dhoofi xirmooyin siraysan ama kaydi nuqulka diskiga marka la joojiyo."
+    "description": "Soo geli dejimaha qalabka ama akoonnada, dhoofi xirmooyin siraysan ama kaydi nuqulka diskiga marka la joojiyo. macOS waxaad ka abuuri kartaa laan ka mid ah fadhiga Claude Code ee mashruuc la wadaago."
   },
   "ti": {
     "displayName": "ምግዓዝ ኮንተይነር",
-    "description": "ቅጥዕታት መሳርሒ ወይ መለያታት ኣእቱ፣ ዝተመስጠረ ጥቕሊ ኣውጽእ ወይ ድሕሪ ምዕጻው ቅዳሕ ዲስክ ዓቅብ።"
+    "description": "ቅጥዕታት መሳርሒ ወይ መለያታት ኣእቱ፣ ዝተመስጠረ ጥቕሊ ኣውጽእ ወይ ድሕሪ ምዕጻው ቅዳሕ ዲስክ ዓቅብ። ኣብ macOS ኣብ ናይ ሓባር ፕሮጀክት ካብ ክፍለ ግዜ Claude Code ጨንፈር ክትፈጥር ትኽእል።"
   },
   "fr": {
     "displayName": "Migration de conteneurs",
-    "description": "Importez les paramètres de l’appareil ou les comptes, exportez un paquet chiffré ou sauvegardez le disque après l’arrêt."
+    "description": "Importez les paramètres de l’appareil ou les comptes, exportez un paquet chiffré ou sauvegardez le disque après l’arrêt. Sur macOS, créez une branche à partir d’une session Claude Code dans un projet partagé."
   }
 }

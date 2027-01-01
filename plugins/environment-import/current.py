@@ -28,11 +28,12 @@ def agent(profile, *command, body=None, deadline=None, allow_pending=False):
         raise
 
 
-def run_agent(profile, command, body, deadline, allow_pending):
+def run_agent(profile, command, body=None, deadline=None, allow_pending=False, *, cli=None):
     config = profile / "config.json"
     if config.is_symlink() or not config.is_file():
         raise ImportFailure("未找到当前环境的配置。请从本机工作台打开插件。")
-    cli, _ = native.binaries()
+    if cli is None:
+        cli, _ = native.binaries()
     args = [str(cli), "agent", *command, "--config", str(config)]
     if body is not None:
         args.extend(["--input", "-"])
@@ -321,7 +322,7 @@ def migration_status(profile, settings):
     return result
 
 
-def portable_accounts(profile):
+def portable_accounts(profile, *, code=False):
     """Read the current account panel, never the original import or routes."""
     path = profile / "claude-accounts.json"
     if not path.exists():
@@ -343,6 +344,8 @@ def portable_accounts(profile):
                                    desktopLabel=roster.get("desktop_labels", {}).get(item.get("desktop_instance_id"), ""),
                                    _browser=item.get('browser_instance_id', ''), _desktop=item.get('desktop_instance_id', ''),
                                    _code='' if item.get('code_unlinked') else ('default' if item.get('source') == 'default' else item.get('profile_id') or identifier))
+        if code:
+            records[identifier]["_status"] = item.get("status")
     return records
 
 

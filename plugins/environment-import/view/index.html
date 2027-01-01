@@ -20,6 +20,14 @@
     <p>选择 .cagepkg 文件，在本机解密后选择导入方式。</p>
     <button id="choose" class="primary" disabled>选择环境包</button>
     <button id="export" disabled>导出与整盘恢复</button>
+    <button id="fork" hidden>分叉 Claude Code 会话</button>
+  </section>
+  <section id="forkView" hidden>
+    <h2>在 Mac 与本机容器之间分叉会话</h2>
+    <p>退出源会话，记下 Claude Code 提示中 <code>--resume</code> 后的会话 ID。在 Mac 终端运行以下命令，选择方向、已共享的项目和容器账号。</p>
+    <code id="forkCommand"></code>
+    <p>确认后，目标端会用自己的配置打开副本。对话和已完成的工具结果可能包含敏感信息。</p>
+    <footer><button id="forkBack">返回</button><button id="copyFork" class="primary">复制命令</button></footer>
   </section>
   <section id="exportView" hidden>
     <h2>导出轻量包</h2>

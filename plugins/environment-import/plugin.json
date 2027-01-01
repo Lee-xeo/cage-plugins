@@ -1,9 +1,9 @@
 {
   "name": "environment-import",
   "displayName": "Container Migration",
-  "description": "Move device settings or account data, export encrypted packages, and back up or restore an offline disk.",
+  "description": "Move device settings or account data, export encrypted packages, and back up or restore an offline disk. On macOS, fork a Claude Code session in a shared project.",
   "icon": "icon.png",
-  "version": "0.9.4",
+  "version": "0.10.0",
   "engines": {
     "cage": ">=0.2.9"
   },

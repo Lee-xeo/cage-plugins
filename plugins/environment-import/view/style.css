@@ -58,7 +58,9 @@ fieldset label:has(input:checked) {border-color:var(--focus);background:var(--ho
 fieldset label:hover {background:var(--hover)}
 fieldset small {font-size:13px;font-weight:400;margin-top:2px}
 input[type="radio"] {flex:none;width:16px;height:16px;margin:3px 0 0;accent-color:var(--focus)}
-#export {margin:5px;padding:9px 20px}
+#export,#fork {margin:5px;padding:9px 20px}
+#forkCommand {display:block;background:var(--hover);padding:14px;border-radius:8px;overflow-wrap:anywhere;white-space:pre-wrap;user-select:all}
+#forkView:not([hidden]) ~ aside {display:none}
 #compatibility {margin-top:16px}
 #finishTitle:focus {outline:none}
 #accounts {max-height:190px;overflow:auto;margin-bottom:8px}
