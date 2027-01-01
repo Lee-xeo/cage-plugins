@@ -1,0 +1,62 @@
+{
+  "zh-CN": {
+    "displayName": "实时双语翻译",
+    "description": "通过常驻流式监听实时同步活跃会话，展示 Markdown 排版、思考过程、选项卡片与图内文字译文，支持本地离线、OpenAI 与 Anthropic 三种流式翻译协议。"
+  },
+  "zh-TW": {
+    "displayName": "即時雙語翻譯",
+    "description": "透過常駐串流監聽即時同步活躍會話，展示 Markdown 排版、思考過程、選項卡片與圖內文字譯文，支援本機離線、OpenAI 與 Anthropic 三種串流翻譯協定。"
+  },
+  "ru": {
+    "displayName": "Живой переводчик",
+    "description": "В реальном времени отслеживает активные сеансы и отображает перевод Markdown с сохранением кода, таблиц, размышлений, карточек выбора и текста на изображениях через локальную модель, OpenAI или Anthropic."
+  },
+  "ar": {
+    "displayName": "المترجم المباشر",
+    "description": "يتابع الجلسات النشطة فورياً ويعرض ترجمة Markdown مطابقة للتنسيق مع حفظ الأكواد والجداول والتفكير وبطاقات الخيارات ونصوص الصور عبر نموذج محلي أو OpenAI أو Anthropic."
+  },
+  "fa": {
+    "displayName": "مترجم زنده",
+    "description": "جلسات فعال را به صورت زنده پایش می‌کند و ترجمه دقیق Markdown را همراه با کد، جدول، فرآیند تفکر، کارت‌های انتخاب و متن تصاویر با مدل محلی، OpenAI یا Anthropic نمایش می‌دهد."
+  },
+  "ko": {
+    "displayName": "실시간 번역기",
+    "description": "활성 세션을 실시간으로 감지해 코드, 표, 사고 과정, 선택 카드 및 이미지 텍스트를 포함한 Markdown 번역을 로컬 모델, OpenAI 또는 Anthropic 프로토콜로 스트리밍 표시합니다."
+  },
+  "es": {
+    "displayName": "Traductor en vivo",
+    "description": "Supervisa sesiones activas en tiempo real y muestra traducciones Markdown conservando código, tablas, razonamiento, tarjetas de opciones y texto en imágenes con modelo local, OpenAI o Anthropic."
+  },
+  "my": {
+    "displayName": "တိုက်ရိုက်ဘာသာပြန်",
+    "description": "လက်ရှိအသုံးပြုနေသော ဆွေးနွေးမှုများကို အချိန်နှင့်တပြေးညီ ဖတ်ရှုပြီး ကုဒ်၊ ဇယား၊ စဉ်းစားချက်နှင့် ပုံတွင်းစာသားများပါဝင်သော Markdown ဘာသာပြန်ကို Local၊ OpenAI သို့မဟုတ် Anthropic ဖြင့် ပြသပေးသည်။"
+  },
+  "be": {
+    "displayName": "Жывы перакладчык",
+    "description": "У рэальным часе сочыць за актыўнымі сеансамі і паказвае пераклад Markdown з захаваннем кода, табліц, разважанняў, картак выбару і тэксту на выявах праз лакальную мадэль, OpenAI або Anthropic."
+  },
+  "ps": {
+    "displayName": "ژوندی ژباړن",
+    "description": "فعالې ناستې په ریښتیني وخت کې څاري او د کوډ، جدولونو، فکر کولو پروسې، انتخاب کارتونو او انځور متن په ساتلو سره د Markdown ژباړه د ځايي ماډل، OpenAI یا Anthropic له لارې ښيي."
+  },
+  "prs": {
+    "displayName": "مترجم زنده",
+    "description": "جلسات فعال را به صورت زنده تعقیب می‌کند و ترجمه دقیق Markdown را با حفظ کود، جدول، روند تفکر، کارت‌های انتخاب و متن تصاویر از طریق مدل محلی، OpenAI یا Anthropic نمایش می‌دهد."
+  },
+  "am": {
+    "displayName": "ቀጥታ ተርጓሚ",
+    "description": "ንቁ ክፍለ-ጊዜዎችን በቀጥታ ይከታተላል፤ ኮድ፣ ሰንጠረዥ፣ የሃሳብ ሂደት፣ የምርጫ ካርዶች እና የምስል ጽሑፍን ሳያበላሽ የMarkdown ትርጉም በአካባቢ ሞዴል፣ OpenAI ወይም Anthropic ያሳያል።"
+  },
+  "so": {
+    "displayName": "Turjumaan Toos ah",
+    "description": "Wuxuu si toos ah ula socdaa fadhiyada firfircoon isagoo soo bandhigaya tarjumaad Markdown oo ilaalisa koodhka, jadwalada, fikirka, kaararka doorashada iyo qoraalka sawirrada iyadoo la adeegsanayo Local, OpenAI ama Anthropic."
+  },
+  "ti": {
+    "displayName": "ቀጥታዊ ተርጓሚ",
+    "description": "ንጡፋት ክፍለ-ግዜታት ብቀጥታ ብምክትታል ኮድ፣ ሰንጠረዥ፣ መስርሕ ሓሳብ፣ ካርድታት ምርጫን ጽሑፍ ስእልን ብዘይምብልሻው ብLocal፣ OpenAI ወይ Anthropic ናይ Markdown ትርጉም የርኢ።"
+  },
+  "fr": {
+    "displayName": "Traducteur en direct",
+    "description": "Suit en temps réel les sessions actives et affiche une traduction Markdown fidèle préservant code, tableaux, raisonnement, cartes d'options et texte d'images via un modèle local, OpenAI ou Anthropic."
+  }
+}
