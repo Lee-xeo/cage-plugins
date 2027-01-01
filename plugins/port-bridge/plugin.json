@@ -1,0 +1,20 @@
+{
+  "name": "port-bridge",
+  "displayName": "Port Bridge",
+  "description": "Map TCP ports in either direction between local loopback addresses, test endpoints and remember startup preferences.",
+  "icon": "icon.svg",
+  "version": "0.1.7",
+  "engines": { "cage": ">=0.2.1" },
+  "kind": "host",
+  "platforms": ["windows", "darwin", "linux"],
+  "permissions": ["files", "commands", "network"],
+  "categories": ["network", "developer"],
+  "contributes": {
+    "mcpServers": [
+      { "id": "ports", "command": ["python3", "-I", "-B", "server.py"] }
+    ],
+    "views": [
+      { "id": "ports", "title": "端口映射", "entry": "view/index.html", "server": "ports", "icon": "icon.svg" }
+    ]
+  }
+}
