@@ -1,0 +1,20 @@
+{
+  "name": "node-locale",
+  "displayName": "Exit Locale",
+  "version": "0.1.0",
+  "description": "Save a time zone, system locale and browser language for each network exit. Confirm a preset to apply it while the environment is stopped.",
+  "icon": "icon.svg",
+  "engines": { "cage": ">=0.2.9" },
+  "kind": "host",
+  "platforms": ["darwin", "windows", "linux"],
+  "permissions": ["commands", "files", "network"],
+  "categories": ["network", "system"],
+  "contributes": {
+    "mcpServers": [
+      { "id": "presets", "command": ["python3", "-I", "-B", "server.py"] }
+    ],
+    "views": [
+      { "id": "presets", "title": "Exit Locale", "icon": "icon.svg", "entry": "view/index.html", "server": "presets" }
+    ]
+  }
+}

@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Exit Locale</title>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="strings.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body>
+<main>
+  <header>
+    <h1 data-text="title"></h1>
+    <button data-text="refresh" id="refresh" disabled></button>
+  </header>
+  <section id="current" hidden>
+    <div class="row">
+      <h2 data-text="current"></h2>
+      <span id="status"></span>
+    </div>
+    <strong id="exit" dir="auto"></strong>
+    <dl>
+      <div><dt data-text="timezone"></dt><dd dir="ltr" id="zone"></dd></div>
+      <div><dt data-text="locale"></dt><dd dir="ltr" id="language"></dd></div>
+      <div><dt data-text="browser"></dt><dd dir="ltr" id="browser"></dd></div>
+    </dl>
+    <p id="follow"></p>
+  </section>
+  <fieldset id="editor" disabled hidden>
+    <div class="row">
+      <h2 data-text="preset"></h2>
+      <span id="saved"></span>
+    </div>
+    <label><span data-text="node"></span><select id="node"></select></label>
+    <div class="fields">
+      <label><span data-text="timezone"></span><input dir="ltr" id="timezone" list="zones" placeholder="Asia/Singapore" maxlength="128" spellcheck="false" autocomplete="off"></label>
+      <label><span data-text="locale"></span><input dir="ltr" id="locale" list="locales" placeholder="en_SG.UTF-8" maxlength="128" spellcheck="false" autocomplete="off"></label>
+      <label><span data-text="browser"></span><input dir="ltr" id="browser_language" list="languages" placeholder="en-SG" maxlength="128" spellcheck="false" autocomplete="off"></label>
+    </div>
+    <datalist id="zones"></datalist>
+    <datalist id="locales"></datalist>
+    <datalist id="languages"></datalist>
+    <p id="hint"></p>
+    <footer>
+      <button data-text="remove" id="remove" hidden></button>
+      <button data-text="save" id="save"></button>
+      <button data-text="apply" id="apply"></button>
+    </footer>
+  </fieldset>
+  <p id="message" role="status">…</p>
+  <aside id="host" data-text="host"></aside>
+</main>
+</body>
+</html>

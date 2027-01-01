@@ -1,0 +1,62 @@
+{
+  "zh-CN": {
+    "displayName": "出口时区与语言",
+    "description": "为每个网络出口保存时区、系统语言和浏览器语言。停止环境后，选择预设并确认应用。"
+  },
+  "zh-TW": {
+    "displayName": "出口時區與語言",
+    "description": "為每個網路出口儲存時區、系統語言和瀏覽器語言。停止環境後，選取預設並確認套用。"
+  },
+  "ru": {
+    "displayName": "Часовой пояс и языки узла выхода",
+    "description": "Сохраните часовой пояс и языки системы и браузера для каждого узла выхода. Остановите среду, выберите профиль и подтвердите его применение."
+  },
+  "ar": {
+    "displayName": "المنطقة الزمنية واللغة لكل نقطة خروج",
+    "description": "احفظ المنطقة الزمنية ولغة النظام ولغة المتصفح لكل نقطة خروج للشبكة. بعد إيقاف البيئة، اختر إعدادًا مسبقًا وأكّد تطبيقه."
+  },
+  "fa": {
+    "displayName": "منطقهٔ زمانی و زبان هر خروجی",
+    "description": "منطقهٔ زمانی، زبان سیستم و زبان مرورگر را برای هر خروجی شبکه ذخیره کنید. پس از توقف محیط، یک پیش‌تنظیم انتخاب و اعمال آن را تأیید کنید."
+  },
+  "ko": {
+    "displayName": "출구별 시간대 및 언어",
+    "description": "각 네트워크 출구에 시간대, 시스템 언어, 브라우저 언어를 저장합니다. 환경을 중지한 후 프리셋을 선택하고 적용을 확인하세요."
+  },
+  "es": {
+    "displayName": "Zona horaria e idiomas por nodo de salida",
+    "description": "Guarda la zona horaria y los idiomas del sistema y del navegador para cada nodo de salida. Detén el entorno, elige un perfil y confirma su aplicación."
+  },
+  "my": {
+    "displayName": "ကွန်ရက်အထွက်အလိုက် အချိန်ဇုန်နှင့် ဘာသာစကား",
+    "description": "ကွန်ရက်အထွက်တစ်ခုစီအတွက် အချိန်ဇုန်၊ စနစ်နှင့် ဘရောက်ဇာ ဘာသာစကားများကို သိမ်းဆည်းပါ။ ပတ်ဝန်းကျင်ကို ရပ်ပြီးနောက် ကြိုတင်သတ်မှတ်ချက်ကို ရွေး၍ အသုံးပြုရန် အတည်ပြုပါ။"
+  },
+  "be": {
+    "displayName": "Часавы пояс і мовы для вузла выхаду",
+    "description": "Захавайце часавы пояс і мовы сістэмы і браўзера для кожнага вузла выхаду. Спыніце асяроддзе, выберыце профіль і пацвердзіце яго ўжыванне."
+  },
+  "ps": {
+    "displayName": "د هرې وتونکې لارې وخت او ژبه",
+    "description": "د شبکې د هرې وتونکې لارې لپاره د وخت سیمه، د سیسټم ژبه او د براوزر ژبه خوندي کړئ. د چاپېریال له درولو وروسته خوندي شوي امستنې وټاکئ او پلي کول یې تایید کړئ."
+  },
+  "prs": {
+    "displayName": "منطقۀ زمانی و زبان هر خروجی",
+    "description": "منطقۀ زمانی، زبان سیستم و زبان مرورگر را برای هر خروجی شبکه ذخیره کنید. پس از توقف محیط، تنظیمات ذخیره‌شده را انتخاب و تطبیق آن را تأیید کنید."
+  },
+  "am": {
+    "displayName": "የመውጫ ሰዓት ሰቅ እና ቋንቋ",
+    "description": "ለእያንዳንዱ የአውታረ መረብ መውጫ የሰዓት ሰቅ፣ የስርዓት ቋንቋ እና የአሳሽ ቋንቋ ያስቀምጡ። አካባቢውን ካቆሙ በኋላ የተቀመጠውን ቅንብር ይምረጡና መተግበሩን ያረጋግጡ።"
+  },
+  "so": {
+    "displayName": "Aagga waqtiga iyo luqadaha marin kasta",
+    "description": "U kaydi aagga waqtiga iyo luqadaha nidaamka iyo biraawsarka marin kasta oo shabakadda laga baxo. Jooji deegaanka, dooro dejinta kaydsan oo xaqiiji adeegsigeeda."
+  },
+  "ti": {
+    "displayName": "ዞባ ሰዓትን ቋንቋን ንነፍሲ ወከፍ መውጽኢ",
+    "description": "ንነፍሲ ወከፍ መውጽኢ መርበብ ዞባ ሰዓት፣ ቋንቋ ስርዓትን ቋንቋ መርበብ መዳህሰሲን ዓቅብ። ነቲ ከባቢ ምስ ኣቋረጽካ ነቲ ዝተዓቀበ ቅጥዒ ምረጽ እሞ ኣተገባብራኡ ኣረጋግጽ።"
+  },
+  "fr": {
+    "displayName": "Fuseau horaire et langues par nœud de sortie",
+    "description": "Enregistrez le fuseau horaire et les langues du système et du navigateur pour chaque nœud de sortie. Arrêtez l’environnement, choisissez un profil et confirmez son application."
+  }
+}

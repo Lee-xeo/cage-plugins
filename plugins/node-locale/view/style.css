@@ -1,0 +1,54 @@
+:root {
+  font: 14px/1.55 system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+  background: var(--paper, Canvas);
+  color: var(--ink, CanvasText);
+}
+* { box-sizing: border-box }
+body, h1, h2, p, dl, dd, fieldset { margin: 0 }
+main { max-width: 780px; margin: auto; padding: clamp(22px, 7vh, 66px) clamp(16px, 5vw, 36px); overflow-wrap: anywhere }
+header, .row, footer { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 10px }
+h1, h2, strong { color: var(--strong); font-weight: 600 }
+h1 { font-size: 22px }
+h2 { font-size: 16px }
+section { background: var(--chrome); margin: 22px 0 28px; padding: 18px 20px; border-radius: 12px }
+section strong { display: block; margin-top: 8px; font-weight: 500 }
+dl, .fields { display: grid; grid-template-columns: 1.3fr 1fr 1fr; gap: 16px; margin-top: 16px }
+dt, p, .row span, aside { color: var(--muted); font-size: 13px }
+dd { margin-top: 2px }
+fieldset { border: 0; padding: 0; min-width: 0 }
+fieldset > label { margin-top: 16px }
+label { display: block; min-width: 0; font-weight: 500 }
+button, select, input {
+  font: inherit; color: inherit; background: var(--input); min-height: 38px;
+  border: 1px solid var(--line); border-radius: 8px; padding: 7px 12px;
+}
+input, select { display: block; width: 100%; min-width: 0; margin-top: 6px; font-weight: 400 }
+input::placeholder { color: var(--muted) }
+button { font-weight: 500; max-width: 100%; cursor: pointer }
+button:hover:enabled { background: var(--hover) }
+button:disabled { color: var(--muted); cursor: default; background: var(--chrome) }
+button.primary:enabled { color: var(--button-ink); background: var(--button); border-color: transparent }
+button.primary:hover:enabled { filter: brightness(1.2) }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px }
+p { margin-top: 12px }
+footer { margin-top: 18px; justify-content: flex-end }
+#remove { margin-inline-end: auto; border-color: transparent; color: var(--danger); padding-inline: 3px }
+#message { font-size: 14px; color: var(--strong) }
+#message.error { color: var(--danger) }
+#message.success { color: var(--success) }
+aside { border-top: 1px solid var(--line); padding-top: 16px; margin-top: 22px }
+[hidden], p:empty { display: none }
+@media (max-width: 590px) {
+  main { padding-block: 16px }
+  aside { margin-top: 14px; padding-top: 10px }
+  section { padding: 14px 16px; margin: 16px 0 20px }
+  dl { grid-template-columns: 1fr; gap: 5px; margin-top: 12px }
+  dl div { display: flex; justify-content: space-between; gap: 12px; align-items: baseline }
+  dt { min-width: 0 }
+  dd { margin: 0; text-align: right }
+  [dir="rtl"] dd { text-align: left }
+  .fields { grid-template-columns: 1fr; gap: 12px; margin-top: 12px }
+  input, select, button { min-height: 44px }
+  footer { gap: 6px }
+  footer button { flex: 1 1 auto }
+}
