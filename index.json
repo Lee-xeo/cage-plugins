@@ -1187,6 +1187,116 @@
       "bytes": 185826
     },
     {
+      "name": "dbx-app",
+      "version": "0.1.1",
+      "description": "Open DBX in its own window from the sidebar to browse tables, run SQL and inspect query results.",
+      "permissions": [],
+      "author": {
+        "name": "PingXD"
+      },
+      "i18n": {
+        "zh-CN": {
+          "displayName": "DBX",
+          "description": "从侧边栏打开独立的 DBX 窗口，浏览数据表、执行 SQL 并查看查询结果。"
+        },
+        "zh-TW": {
+          "displayName": "DBX",
+          "description": "從側邊欄開啟獨立的 DBX 視窗，瀏覽資料表、執行 SQL 並查看查詢結果。"
+        },
+        "ru": {
+          "displayName": "DBX",
+          "description": "Откройте DBX с боковой панели в отдельном окне, чтобы просматривать таблицы, выполнять SQL-запросы и изучать результаты."
+        },
+        "ar": {
+          "displayName": "DBX",
+          "description": "افتح DBX من الشريط الجانبي في نافذة مستقلة لتصفح الجداول وتنفيذ استعلامات SQL وعرض النتائج."
+        },
+        "fa": {
+          "displayName": "DBX",
+          "description": "از نوار کناری، DBX را در پنجره‌ای جداگانه باز کنید تا جدول‌ها را مرور کنید، پرس‌وجوهای SQL را اجرا کنید و نتایج را ببینید."
+        },
+        "ko": {
+          "displayName": "DBX",
+          "description": "사이드바에서 DBX를 별도 창으로 열어 테이블을 탐색하고 SQL 쿼리를 실행한 뒤 결과를 확인하세요."
+        },
+        "es": {
+          "displayName": "DBX",
+          "description": "Abre DBX en una ventana independiente desde la barra lateral para explorar tablas, ejecutar consultas SQL y ver los resultados."
+        },
+        "my": {
+          "displayName": "DBX",
+          "description": "ဘေးဘားမှ DBX ကို သီးခြားဝင်းဒိုးတစ်ခုတွင် ဖွင့်ပြီး ဇယားများကို ကြည့်ရှုပါ၊ SQL မေးမြန်းချက်များကို လုပ်ဆောင်ပြီး ရလဒ်များကို စစ်ဆေးပါ။"
+        },
+        "be": {
+          "displayName": "DBX",
+          "description": "Адкрыйце DBX з бакавой панэлі ў асобным акне, каб праглядаць табліцы, выконваць SQL-запыты і вывучаць вынікі."
+        },
+        "ps": {
+          "displayName": "DBX",
+          "description": "د اړخ پټې څخه DBX په جلا کړکۍ کې پرانیزئ، جدولونه وګورئ، د SQL پوښتنې اجرا کړئ او پایلې یې وڅېړئ."
+        },
+        "prs": {
+          "displayName": "DBX",
+          "description": "از نوار کناری DBX را در پنجرۀ جداگانه باز کنید تا جدول‌ها را ببینید، پرس‌وجوهای SQL را اجرا کنید و نتایج را بررسی کنید."
+        },
+        "am": {
+          "displayName": "DBX",
+          "description": "ሰንጠረዦችን ለማሰስ፣ የSQL ጥያቄዎችን ለማስኬድ እና ውጤቶቹን ለማየት DBXን ከጎን አሞሌው በተለየ መስኮት ይክፈቱ።"
+        },
+        "so": {
+          "displayName": "DBX",
+          "description": "Ka fur DBX daaqad gaar ah adigoo adeegsanaya barta dhinaca si aad u baarto jadwallada, u fuliso weydiimaha SQL oo aad u aragto natiijooyinka."
+        },
+        "ti": {
+          "displayName": "DBX",
+          "description": "ሰሌዳታት ንምድህሳስ፣ ሕቶታት SQL ንምፍጻምን ውጽኢቶም ንምርኣይን DBX ካብ ናይ ጎድኒ መስርዕ ኣብ ፍሉይ መስኮት ክፈት።"
+        },
+        "fr": {
+          "displayName": "DBX",
+          "description": "Ouvrez DBX dans une fenêtre distincte depuis la barre latérale pour parcourir les tables, exécuter des requêtes SQL et consulter les résultats."
+        }
+      },
+      "displayName": "DBX",
+      "categories": [
+        "developer"
+      ],
+      "kind": "guest",
+      "engines": {
+        "cage": ">=0.2.1"
+      },
+      "contributes": {
+        "desktopApps": [
+          {
+            "id": "dbx",
+            "title": "DBX",
+            "icon": "icon.svg",
+            "source": {
+              "type": "deb",
+              "resolve": [
+                "resolve.py"
+              ],
+              "hosts": [
+                "github.com"
+              ]
+            },
+            "command": [
+              "/usr/bin/dbx"
+            ]
+          }
+        ]
+      },
+      "source": {
+        "project": "t8y2/dbx",
+        "version": "latest stable",
+        "license": "Apache-2.0",
+        "url": "https://github.com/t8y2/dbx"
+      },
+      "icon": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/plugins/dbx-app/icon.svg",
+      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/dbx-app-0.1.1.tar.gz",
+      "sha256": "626060a7dc92e1f2cfffb5be1470fad4a6a97c4747bb6636a388d2e434e63fea",
+      "bytes": 10228
+    },
+    {
       "name": "desktop-control",
       "version": "0.3.2",
       "description": "Sees the screen and uses the mouse and keyboard of this computer.",

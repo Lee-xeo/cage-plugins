@@ -1,0 +1,26 @@
+{
+  "name": "dbx-app",
+  "displayName": "DBX",
+  "version": "0.1.1",
+  "description": "Open DBX in its own window from the sidebar to browse tables, run SQL and inspect query results.",
+  "icon": "icon.svg",
+  "engines": { "cage": ">=0.2.1" },
+  "kind": "guest",
+  "permissions": [],
+  "categories": ["developer"],
+  "contributes": {
+    "desktopApps": [
+      {
+        "id": "dbx",
+        "title": "DBX",
+        "icon": "icon.svg",
+        "source": {
+          "type": "deb",
+          "resolve": ["resolve.py"],
+          "hosts": ["github.com"]
+        },
+        "command": ["/usr/bin/dbx"]
+      }
+    ]
+  }
+}
