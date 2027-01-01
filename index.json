@@ -2,6 +2,161 @@
   "version": 1,
   "plugins": [
     {
+      "name": "agent-bridge",
+      "version": "0.1.0",
+      "description": "Local mailbox MCP bridge and sidebar panel for safe collaboration between Claude, Codex, and Antigravity with built-in anti-loop, cooldown, and optional local Orca wakeup.",
+      "permissions": [
+        "files",
+        "commands"
+      ],
+      "author": {
+        "name": "kui123456789"
+      },
+      "i18n": {
+        "zh-CN": {
+          "displayName": "三方协作信箱桥",
+          "description": "面向 Claude、Codex 与 Antigravity 的本地 SQLite 协作信箱 MCP 桥与侧栏面板，内置自动轮次上限、冷却保护与人工放行机制。"
+        },
+        "zh-TW": {
+          "displayName": "三方協作信箱橋",
+          "description": "面向 Claude、Codex 與 Antigravity 的本機 SQLite 協作信箱 MCP 橋與側欄面板，內建自動輪次上限、冷卻保護與人工放行機制。"
+        },
+        "ru": {
+          "displayName": "Мост почтового ящика агентов",
+          "description": "Локальный MCP-мост и боковая панель на базе SQLite для безопасного взаимодействия Claude, Codex и Antigravity с ограничением числа автоматических раундов и паузой охлаждения."
+        },
+        "ar": {
+          "displayName": "جسر صندوق بريد الوكلاء",
+          "description": "جسر MCP محلي ولوحة جانبية تعتمد على SQLite للتعاون الآمن بين Claude وCodex وAntigravity مع حد للدورات التلقائية وفترة تهدئة واستئناف يدوي."
+        },
+        "fa": {
+          "displayName": "پل صندوق پیام عامل‌ها",
+          "description": "پل محلی MCP و پنل کناری مبتنی بر SQLite برای همکاری ایمن میان Claude، Codex و Antigravity با محدودیت دورهای خودکار، فاصله انتظار و ادامه دستی."
+        },
+        "ko": {
+          "displayName": "에이전트 메일박스 브리지",
+          "description": "자동 턴 제한, 쿨다운 보호, 수동 재개 기능을 갖춘 Claude, Codex, Antigravity 간 로컬 SQLite 협업 메일박스 MCP 브리지 및 사이드바 패널입니다."
+        },
+        "es": {
+          "displayName": "Puente de buzón de agentes",
+          "description": "Puente MCP local y panel lateral sobre SQLite para la colaboración segura entre Claude, Codex y Antigravity con límite de turnos automáticos, enfriamiento y reanudación manual."
+        },
+        "my": {
+          "displayName": "Agent Mailbox Bridge",
+          "description": "အလိုအလျောက် အလှည့်ကန့်သတ်ချက်၊ စောင့်ဆိုင်းချိန်ကာကွယ်မှုနှင့် လူကိုယ်တိုင်ပြန်ဖွင့်နိုင်သော စနစ်ပါဝင်သည့် Claude၊ Codex နှင့် Antigravity တို့အတွက် ဒေသတွင်း SQLite ပူးပေါင်းဆောင်ရွက်မှု MCP ပေါင်းကူးနှင့် ဘေးဘက်ပန်နယ်။"
+        },
+        "be": {
+          "displayName": "Мост паштовай скрыні агентаў",
+          "description": "Лакальны MCP-мост і бакавая панэль на SQLite для бяспечнага ўзаемадзеяння Claude, Codex і Antigravity з абмежаваннем аўтаматычных раўндаў і паўзай астуджэння."
+        },
+        "ps": {
+          "displayName": "د اجنټانو د پیغام صندوق پل",
+          "description": "د Claude، Codex او Antigravity ترمنځ د خوندي همکارۍ لپاره پر SQLite ولاړ محلي MCP پل او اړخیزه پینل، چې د اتومات پړاوونو حد، دمه او لاسي دوام لري."
+        },
+        "prs": {
+          "displayName": "پل صندوق پیام عامل‌ها",
+          "description": "پل محلی MCP و پنل کناری مبتنی بر SQLite برای همکاری امن میان Claude، Codex و Antigravity با محدودیت دورهای خودکار، وقفه انتظار و ادامه دستی."
+        },
+        "am": {
+          "displayName": "የኤጀንት መልእክት ሳጥን ድልድይ",
+          "description": "በClaude፣ Codex እና Antigravity መካከል ደህንነቱ የተጠበቀ ትብብር ለማድረግ የራስ-ሰር ዙር ገደብ፣ የማረፊያ ጊዜ እና በእጅ ማስቀጠል ያለው አካባቢያዊ SQLite MCP ድልድይ እና የጎን ፓነል።"
+        },
+        "so": {
+          "displayName": "Buundada Sanduuqa Wakiillada",
+          "description": "Buundo MCP oo maxalli ah iyo shaashad dhinac ah oo ku dhisan SQLite oo loogu talagalay iskaashiga ammaan ah ee Claude, Codex, iyo Antigravity iyadoo leh xadka wareegyada tooska ah iyo dib u bilaabid gacanta ah."
+        },
+        "ti": {
+          "displayName": "ድልድል ሳጹን መልእኽቲ ኤጀንታት",
+          "description": "ኣብ መንጎ Claude፣ Codex ከምኡውን Antigravity ውሑስ ምትሕብባር ንምግባር ናይ ርእሰ-መስርሕ ዙር ገደብን ናይ ምዕራፍ ግዜን ዘለዎ ከባብያዊ SQLite MCP ድልድልን ናይ ጎኒ ፓነልን።"
+        },
+        "fr": {
+          "displayName": "Passerelle de messagerie d'agents",
+          "description": "Passerelle MCP locale et panneau latéral basés sur SQLite pour une collaboration sûre entre Claude, Codex et Antigravity avec limite de tours automatiques, temps de pause et reprise manuelle."
+        }
+      },
+      "displayName": "Agent Mailbox Bridge",
+      "platforms": [
+        "windows",
+        "darwin",
+        "linux"
+      ],
+      "categories": [
+        "developer",
+        "productivity"
+      ],
+      "kind": "host",
+      "engines": {
+        "cage": ">=0.2.0"
+      },
+      "contributes": {
+        "mcpServers": [
+          {
+            "id": "mailbox",
+            "command": [
+              "python3",
+              "-X",
+              "utf8",
+              "server.py"
+            ]
+          }
+        ],
+        "views": [
+          {
+            "id": "panel",
+            "title": "Agent Bridge",
+            "icon": "icon.svg",
+            "entry": "view/index.html",
+            "server": "mailbox"
+          }
+        ],
+        "settings": [
+          {
+            "id": "max-auto-turns",
+            "title": "Max Automatic Turns Per Thread",
+            "description": "Pause automatic agent-to-agent messages in a thread after this many turns until you resume it (1-20).",
+            "type": "string",
+            "env": "AGENT_MAILBOX_MAX_AUTO_TURNS",
+            "default": "6"
+          },
+          {
+            "id": "claude-cooldown",
+            "title": "Claude Cooldown Seconds",
+            "description": "Minimum interval in seconds between automatic messages involving Claude (0-600).",
+            "type": "string",
+            "env": "AGENT_MAILBOX_CLAUDE_COOLDOWN_SEC",
+            "default": "15"
+          },
+          {
+            "id": "orca-codex-target",
+            "title": "Orca Codex Target (Optional)",
+            "description": "Optional local Orca target to wake when messaging Codex: 'auto' (active Orca workspace), 'worktree:<name>', 'orca_session_id:<id>', 'bot:<name>', 'run:<id>', or 'dispatch:<id>'. Leave empty to disable.",
+            "type": "string",
+            "env": "AGENT_MAILBOX_ORCA_CODEX_TARGET",
+            "default": ""
+          },
+          {
+            "id": "orca-antigravity-target",
+            "title": "Orca Antigravity Target (Optional)",
+            "description": "Optional local Orca target to wake when messaging Antigravity: 'auto' (active Orca workspace), 'worktree:<name>', 'orca_session_id:<id>', 'bot:<name>', 'run:<id>', or 'dispatch:<id>'. Leave empty to disable.",
+            "type": "string",
+            "env": "AGENT_MAILBOX_ORCA_ANTIGRAVITY_TARGET",
+            "default": ""
+          }
+        ]
+      },
+      "runtime": "python3",
+      "source": {
+        "project": "kui123456789/agent-mailbox-bridge",
+        "version": "0.1.0",
+        "license": "MIT",
+        "url": "https://github.com/kui123456789/agent-mailbox-bridge"
+      },
+      "icon": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/plugins/agent-bridge/icon.svg",
+      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/agent-bridge-0.1.0.tar.gz",
+      "sha256": "19923dcb2f2c26e72ced8934efc23fc96cd37a94ef9678720e536c64414f0158",
+      "bytes": 31214
+    },
+    {
       "name": "agent-mesh",
       "version": "1.0.1",
       "description": "Background multi-AI orchestration hub. Bind custom reasoning APIs, local Codex projects, multi-instance desktop assistants, and optional Antigravity projects per workspace for parallel collaboration with paginated history.",
