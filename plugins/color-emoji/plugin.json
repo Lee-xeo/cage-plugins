@@ -1,0 +1,19 @@
+{
+  "name": "color-emoji",
+  "displayName": "Color Emoji",
+  "version": "0.1.0",
+  "description": "Use Noto Color Emoji for common emoji while keeping DejaVu for text and code. Restore the original settings before disabling or uninstalling.",
+  "icon": "icon.svg",
+  "engines": { "cage": ">=0.2.9" },
+  "kind": "guest",
+  "permissions": ["files", "commands"],
+  "categories": ["system"],
+  "contributes": {
+    "mcpServers": [
+      { "id": "emoji", "command": ["python3", "-I", "-B", "server.py"] }
+    ],
+    "views": [
+      { "id": "emoji", "title": "Color Emoji", "icon": "icon.svg", "entry": "view/index.html", "server": "emoji" }
+    ]
+  }
+}

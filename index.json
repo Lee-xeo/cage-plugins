@@ -1086,6 +1086,115 @@
       "bytes": 14604
     },
     {
+      "name": "color-emoji",
+      "version": "0.1.0",
+      "description": "Use Noto Color Emoji for common emoji while keeping DejaVu for text and code. Restore the original settings before disabling or uninstalling.",
+      "permissions": [
+        "files",
+        "commands"
+      ],
+      "author": {
+        "name": "FallaxAura-New"
+      },
+      "i18n": {
+        "zh-CN": {
+          "displayName": "彩色表情",
+          "description": "通过 DejaVu 的本地副本，让常见表情改用 Noto Color Emoji。正文和代码排版保持原样，系统字体原件不变。应用和还原都需要当前环境的管理员权限（sudo -n），会影响环境内所有桌面和浏览器账号。停用或卸载不会自动还原。如需恢复原字体，请先在这里还原。"
+        },
+        "zh-TW": {
+          "displayName": "彩色表情符號",
+          "description": "透過 DejaVu 的本機副本，讓常用表情符號改用 Noto Color Emoji。內文和程式碼的排版不變，保留系統字型原檔。套用和還原都需要目前環境的管理員權限（sudo -n），會影響環境內所有桌面和瀏覽器帳號。停用或解除安裝不會自動還原。如需恢復原字型，請先在這裡還原。"
+        },
+        "ru": {
+          "displayName": "Цветные эмодзи",
+          "description": "Локальные копии DejaVu позволяют показывать популярные эмодзи шрифтом Noto Color Emoji. Вёрстка текста и кода и исходные шрифты не меняются. Для применения и восстановления нужны права администратора (sudo -n). Изменения затронут все учётные записи рабочего стола и браузера в этой среде. Перед отключением или удалением восстановите настройки здесь. Автоматического восстановления нет."
+        },
+        "ar": {
+          "displayName": "رموز تعبيرية ملوّنة",
+          "description": "تعرض نسخ محلية من خطوط DejaVu الرموز التعبيرية الشائعة باستخدام Noto Color Emoji مع الحفاظ على تنسيق النص والشفرة وملفات الخطوط الأصلية. يتطلب التطبيق والاستعادة صلاحيات المسؤول (sudo -n) ويؤثران في جميع حسابات سطح المكتب والمتصفح في هذه البيئة. استعد الخطوط هنا قبل التعطيل أو إلغاء التثبيت. لن تتم الاستعادة تلقائيًا."
+        },
+        "fa": {
+          "displayName": "ایموجی‌های رنگی",
+          "description": "با نسخه‌های محلی DejaVu، ایموجی‌های رایج با Noto Color Emoji نمایش داده می‌شوند. چیدمان متن و کد و فایل‌های اصلی قلم‌ها تغییری نمی‌کنند. اعمال و بازگردانی به دسترسی مدیر (sudo -n) نیاز دارند و بر همهٔ حساب‌های دسکتاپ و مرورگر در این محیط اثر می‌گذارند. پیش از غیرفعال کردن یا حذف، تنظیمات را از اینجا بازگردانید. بازگردانی خودکار نیست."
+        },
+        "ko": {
+          "displayName": "컬러 이모지",
+          "description": "DejaVu의 로컬 복사본을 사용해 자주 쓰는 이모지를 Noto Color Emoji로 표시합니다. 본문과 코드의 배치, 원본 글꼴 파일은 그대로 유지됩니다. 적용과 복원에는 관리자 권한(sudo -n)이 필요하며 이 환경의 모든 데스크톱 및 브라우저 계정에 영향을 줍니다. 비활성화하거나 제거해도 자동으로 복원되지 않습니다. 필요한 경우 먼저 여기에서 복원하세요."
+        },
+        "es": {
+          "displayName": "Emojis a color",
+          "description": "Las copias locales de DejaVu permiten mostrar los emojis habituales con Noto Color Emoji. Se conservan el diseño del texto y el código y los archivos de fuentes originales. Aplicar y restaurar requiere permisos de administrador (sudo -n) y afecta a todas las cuentas de escritorio y navegador de este entorno. Restaura los ajustes aquí antes de desactivar o desinstalar el complemento. No se restauran automáticamente."
+        },
+        "my": {
+          "displayName": "ရောင်စုံ အီမိုဂျီ",
+          "description": "DejaVu ဖောင့်မိတ္တူများဖြင့် အသုံးများသော အီမိုဂျီများကို Noto Color Emoji ဖြင့် ပြပေးသည်။ စာသား၊ ကုဒ် အပြင်အဆင်နှင့် မူရင်းဖောင့်ဖိုင်များ မပြောင်းပါ။ အသုံးပြုရန်နှင့် ပြန်ထားရန် စီမံခန့်ခွဲသူခွင့်ပြုချက် (sudo -n) လိုသည်။ ဤပတ်ဝန်းကျင်ရှိ ဒက်စ်တော့နှင့် ဘရောက်ဇာအကောင့်အားလုံးတွင် သက်ရောက်သည်။ ပိတ်ခြင်း သို့မဟုတ် ဖယ်ရှားခြင်းဖြင့် အလိုအလျောက် ပြန်မထားပါ။ လိုအပ်ပါက ဤနေရာတွင် အရင်ပြန်ထားပါ။"
+        },
+        "be": {
+          "displayName": "Каляровыя эмодзі",
+          "description": "Лакальныя копіі DejaVu дазваляюць паказваць папулярныя эмодзі шрыфтам Noto Color Emoji. Вёрстка тэксту і кода і зыходныя файлы шрыфтоў не змяняюцца. Для ўжывання і аднаўлення патрэбныя правы адміністратара (sudo -n). Змены закрануць усе ўліковыя запісы працоўнага стала і браўзера ў гэтым асяроддзі. Аднавіце налады тут перад выключэннем або выдаленнем. Аўтаматычнага аднаўлення няма."
+        },
+        "ps": {
+          "displayName": "رنګین ایموجي",
+          "description": "د DejaVu ځايي کاپۍ عام ایموجي د Noto Color Emoji په وسیله ښيي. د متن او کوډ بڼه او د فونټ اصلي فایلونه نه بدلېږي. پلي کول او بېرته راګرځول د مدیر اجازې (sudo -n) ته اړتیا لري او په دې چاپېریال کې د ډېسکټاپ او لټونګر پر ټولو حسابونو اغېز کوي. له غیرفعالولو یا لرې کولو مخکې دلته اصلي امستنې بېرته راوګرځوئ. دا کار په خپله نه کېږي."
+        },
+        "prs": {
+          "displayName": "ایموجی‌های رنگی",
+          "description": "کاپی‌های محلی DejaVu ایموجی‌های رایج را با Noto Color Emoji نمایش می‌دهند. ترتیب متن و کود و فایل‌های اصلی فونت‌ها تغییر نمی‌کنند. تطبیق و بازگردانی به صلاحیت مدیر (sudo -n) نیاز دارد و بر تمام حساب‌های دسکتاپ و مرورگر در این محیط اثر می‌گذارد. پیش از غیرفعال ساختن یا حذف، تنظیمات را از همین‌جا بازگردانید. بازگردانی خودکار نیست."
+        },
+        "am": {
+          "displayName": "ባለቀለም ኢሞጂዎች",
+          "description": "የDejaVu አካባቢያዊ ቅጂዎች የተለመዱ ኢሞጂዎችን በNoto Color Emoji ያሳያሉ። የጽሑፍና የኮድ አቀማመጥ እንዲሁም ዋናዎቹ የቅርጸ ቁምፊ ፋይሎች አይቀየሩም። ለመተግበርም ሆነ ወደ ነበረበት ለመመለስ የአስተዳዳሪ ፈቃድ (sudo -n) ያስፈልጋል። ለውጡ በዚህ አካባቢ ያሉ ሁሉንም የዴስክቶፕና የአሳሽ መለያዎች ይመለከታል። ማሰናከል ወይም ማራገፍ ቅንብሩን በራሱ አይመልስም። መጀመሪያ እዚህ ይመልሱት።"
+        },
+        "so": {
+          "displayName": "Emoji midab leh",
+          "description": "Nuqullo maxalli ah oo DejaVu ah ayaa emoji-ga caamka ah ku muujiya Noto Color Emoji. Qaabka qoraalka, koodhka iyo faylasha farta asalka ah isma beddelaan. Hirgelinta iyo soo celintu waxay u baahan yihiin oggolaanshaha maamulaha (sudo -n) waxayna saameeyaan dhammaan akoonnada miiska iyo biraawsarka ee deegaankan. Halkan ku soo celi dejintii hore ka hor intaadan damin ama ka saarin. Si toos ah looma soo celinayo."
+        },
+        "ti": {
+          "displayName": "ሕብራዊ ኢሞጂ",
+          "description": "ብናይ ከባቢ DejaVu ቅዳሓት፣ ልሙዳት ኢሞጂ ብNoto Color Emoji ይረኣዩ። ኣቀማምጣ ጽሑፍን ኮድን ከምኡ ድማ መበቆላዊ ፋይላት ፊደል ኣይቅየሩን። ንምትግባርን ንምምላስን ፍቓድ ኣመሓዳሪ (sudo -n) የድሊ። እቲ ለውጢ ንኹሎም ኣብዚ ከባቢ ዘለዉ ሕሳባት ዴስክቶፕን መርበብ መዳህሰስን ይጸሉ። ቅድሚ ምጥፋእ ወይ ምእላይ ኣብዚ መበቆላዊ ቅጥዕታት ምለስ። ብርእሱ ኣይምለስን።"
+        },
+        "fr": {
+          "displayName": "Émojis en couleur",
+          "description": "Des copies locales de DejaVu permettent d’afficher les émojis courants avec Noto Color Emoji. La mise en page du texte et du code ainsi que les polices d’origine sont préservées. Appliquer ou restaurer ce réglage nécessite les droits d’administration (sudo -n) et affecte tous les comptes du bureau et des navigateurs de cet environnement. Restaurez les réglages ici avant de désactiver ou de désinstaller l’extension. La restauration n’est pas automatique."
+        }
+      },
+      "displayName": "Color Emoji",
+      "categories": [
+        "system"
+      ],
+      "kind": "guest",
+      "engines": {
+        "cage": ">=0.2.9"
+      },
+      "contributes": {
+        "mcpServers": [
+          {
+            "id": "emoji",
+            "command": [
+              "python3",
+              "-I",
+              "-B",
+              "server.py"
+            ]
+          }
+        ],
+        "views": [
+          {
+            "id": "emoji",
+            "title": "Color Emoji",
+            "icon": "icon.svg",
+            "entry": "view/index.html",
+            "server": "emoji"
+          }
+        ]
+      },
+      "runtime": "python3",
+      "icon": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/plugins/color-emoji/icon.svg",
+      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/color-emoji-0.1.0.tar.gz",
+      "sha256": "ecb0b342c5f55a942061825eaeb224492dd250f7d82d86ec4cab2b5676a0d2e0",
+      "bytes": 22821
+    },
+    {
       "name": "computer-use",
       "version": "0.2.7",
       "description": "Sees and works the apps of this computer in the background, asking the user before each app, without changing the app in front.",
