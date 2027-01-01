@@ -1,0 +1,73 @@
+{
+  "name": "gpu-compute",
+  "displayName": "GPU Compute",
+  "version": "0.3.0",
+  "description": "Runs Python training, test, and GPU-accelerated WebGL2/OpenGL rendering jobs inside an offline GPU container in the open project after you approve, and returns sanitized logs and results.",
+  "icon": "icon.svg",
+  "engines": { "cage": ">=0.2.0" },
+  "kind": "host",
+  "platforms": ["linux", "windows"],
+  "permissions": ["commands", "files"],
+  "categories": ["developer", "system"],
+  "contributes": {
+    "mcpServers": [
+      { "id": "gpu", "command": ["python3", "-I", "-B", "server.py", "${PROJECT_DIR}"] }
+    ],
+    "settings": [
+      {
+        "id": "workspace-dir",
+        "title": "Workspace directory",
+        "description": "Optional host folder path mounted as /workspace inside the GPU container (for example D:\\MV or /home/user/project). Leave empty to use the active project folder.",
+        "type": "string",
+        "env": "GPU_COMPUTE_WORKSPACE"
+      },
+      {
+        "id": "image",
+        "title": "Container image",
+        "description": "Docker image with Python, CUDA/PyTorch, and optional Mesa D3D12 + Chromium for offline GPU compute and WebGL2 rendering.",
+        "type": "string",
+        "env": "GPU_COMPUTE_IMAGE",
+        "default": "gpu-compute-sandbox:latest"
+      },
+      {
+        "id": "cpus",
+        "title": "CPU limit",
+        "description": "Maximum CPU cores allocated to each GPU job container (for example 4).",
+        "type": "string",
+        "env": "GPU_COMPUTE_CPUS",
+        "default": "4"
+      },
+      {
+        "id": "memory",
+        "title": "Memory limit",
+        "description": "Maximum RAM allocated to each GPU job container (for example 12g).",
+        "type": "string",
+        "env": "GPU_COMPUTE_MEMORY",
+        "default": "12g"
+      },
+      {
+        "id": "shm-size",
+        "title": "Shared memory size",
+        "description": "Size of /dev/shm inside each GPU job container for DataLoader workers (for example 2g).",
+        "type": "string",
+        "env": "GPU_COMPUTE_SHM_SIZE",
+        "default": "2g"
+      },
+      {
+        "id": "vram-fraction",
+        "title": "VRAM quota fraction",
+        "description": "Optional per-process PyTorch CUDA VRAM cap between 0.05 and 1.0 (for example 0.5 limits each process to 50% of VRAM). Leave empty for no extra cap.",
+        "type": "string",
+        "env": "GPU_COMPUTE_VRAM_FRACTION"
+      },
+      {
+        "id": "pids-limit",
+        "title": "Process limit",
+        "description": "Maximum number of processes inside each GPU job container (for example 256).",
+        "type": "string",
+        "env": "GPU_COMPUTE_PIDS_LIMIT",
+        "default": "256"
+      }
+    ]
+  }
+}
