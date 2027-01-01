@@ -1,0 +1,26 @@
+{
+  "name": "blender-lab",
+  "displayName": "Blender Lab MCP",
+  "version": "0.1.0",
+  "description": "Reads the active scene and runs Python in Blender with your account's permissions. Requires Python 3, Blender 5.1+ and Blender Lab's MCP extension.",
+  "icon": "icon.svg",
+  "engines": { "cage": ">=0.2.0" },
+  "kind": "host",
+  "permissions": ["commands", "files", "network"],
+  "categories": ["productivity", "desktop"],
+  "contributes": {
+    "mcpServers": [
+      { "id": "blender-lab", "command": ["python3", "-I", "-S", "server.py"] }
+    ],
+    "settings": [
+      {
+        "id": "port",
+        "title": "Blender Lab MCP port",
+        "description": "Use the port shown in Blender Lab's MCP extension on 127.0.0.1. Each extension needs a different port.",
+        "type": "string",
+        "env": "BLENDER_LAB_PORT",
+        "default": "9876"
+      }
+    ]
+  }
+}

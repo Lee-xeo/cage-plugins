@@ -1,0 +1,62 @@
+{
+  "zh-CN": {
+    "displayName": "Blender Lab MCP",
+    "description": "读取当前场景摘要，或以你的账户权限在 Blender 中执行 Python。需要 Python 3、Blender 5.1 或更高版本和 Blender Lab 发布的 MCP 扩展。"
+  },
+  "zh-TW": {
+    "displayName": "Blender Lab MCP",
+    "description": "讀取目前場景的摘要，或以你的帳戶權限在 Blender 中執行 Python。需要 Python 3、Blender 5.1 或更新版本，以及 Blender Lab 發布的 MCP 擴充功能。"
+  },
+  "ru": {
+    "displayName": "Blender Lab MCP",
+    "description": "Показывает сводку по активной сцене и выполняет код Python в Blender с правами вашей учётной записи. Требуются Python 3, Blender 5.1 или новее и расширение MCP от Blender Lab."
+  },
+  "ar": {
+    "displayName": "Blender Lab MCP",
+    "description": "يعرض ملخص المشهد النشط ويشغّل شيفرة Python في Blender بصلاحيات حسابك. يتطلب Python 3 وBlender 5.1 أو أحدث وإضافة MCP من Blender Lab."
+  },
+  "fa": {
+    "displayName": "Blender Lab MCP",
+    "description": "خلاصهٔ صحنهٔ فعال را نمایش می‌دهد و کد Python را در Blender با مجوزهای حساب شما اجرا می‌کند. به Python 3، نسخهٔ 5.1 یا جدیدتر Blender و افزونهٔ MCP از Blender Lab نیاز دارد."
+  },
+  "ko": {
+    "displayName": "Blender Lab MCP",
+    "description": "현재 장면의 요약을 읽고 사용자 계정 권한으로 Blender에서 Python 코드를 실행합니다. Python 3, Blender 5.1 이상, Blender Lab의 MCP 확장 기능이 필요합니다."
+  },
+  "es": {
+    "displayName": "Blender Lab MCP",
+    "description": "Muestra un resumen de la escena activa y ejecuta código Python en Blender con los permisos de tu cuenta. Requiere Python 3, Blender 5.1 o posterior y la extensión MCP de Blender Lab."
+  },
+  "my": {
+    "displayName": "Blender Lab MCP",
+    "description": "လက်ရှိမြင်ကွင်း၏ အနှစ်ချုပ်ကို ဖတ်ပြီး သင့်အကောင့်၏ လုပ်ပိုင်ခွင့်များဖြင့် Blender တွင် Python ကုဒ်ကို လုပ်ဆောင်သည်။ Python 3၊ Blender 5.1 နှင့်အထက်၊ Blender Lab ၏ MCP တိုးချဲ့ပရိုဂရမ် လိုအပ်သည်။"
+  },
+  "be": {
+    "displayName": "Blender Lab MCP",
+    "description": "Паказвае зводку пра актыўную сцэну і выконвае код Python у Blender з правамі вашага ўліковага запісу. Патрэбныя Python 3, Blender 5.1 або навейшая версія і пашырэнне MCP ад Blender Lab."
+  },
+  "ps": {
+    "displayName": "Blender Lab MCP",
+    "description": "د روانې صحنې لنډیز ښيي او په Blender کې ستاسو د حساب په اجازو د Python کوډ چلوي. Python 3، د Blender 5.1 یا نوې نسخه او د Blender Lab د MCP پراختیا ته اړتیا لري."
+  },
+  "prs": {
+    "displayName": "Blender Lab MCP",
+    "description": "خلاصۀ صحنۀ فعال را نمایش می‌دهد و کود Python را در Blender با صلاحیت‌های حساب شما اجرا می‌کند. به Python 3، نسخۀ 5.1 یا جدیدتر Blender و افزونۀ MCP از Blender Lab نیاز دارد."
+  },
+  "am": {
+    "displayName": "Blender Lab MCP",
+    "description": "የአሁኑን ትዕይንት ማጠቃለያ ያሳያል። በመለያዎ ፈቃዶች የPython ኮድን በBlender ውስጥ ያስኬዳል። Python 3፣ Blender 5.1 ወይም ከዚያ በኋላ የወጣ ስሪት እና የBlender Lab MCP ቅጥያ ያስፈልጋሉ።"
+  },
+  "so": {
+    "displayName": "Blender Lab MCP",
+    "description": "Waxay muujisaa soo koobidda muuqaalka hadda furan, waxayna Blender ku socodsiisaa koodhka Python iyadoo adeegsanaysa oggolaanshaha akoonkaaga. Waxay u baahan tahay Python 3, Blender 5.1 ama ka cusub iyo kordhinta MCP ee Blender Lab."
+  },
+  "ti": {
+    "displayName": "Blender Lab MCP",
+    "description": "ጽማቝ ናይቲ ሕጂ ክፉት ዘሎ ትርኢት የርኢ። ብፍቓዳት መለያኹም ኮድ Python ኣብ Blender የካይድ። Python 3፣ Blender 5.1 ወይ ዝሓደሰ ስሪትን መስፍሒ MCP ናይ Blender Labን የድሊ።"
+  },
+  "fr": {
+    "displayName": "Blender Lab MCP",
+    "description": "Affiche un résumé de la scène active et exécute du code Python dans Blender avec les droits de votre compte. Nécessite Python 3, Blender 5.1 ou une version ultérieure et l’extension MCP de Blender Lab."
+  }
+}

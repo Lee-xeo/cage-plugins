@@ -1,0 +1,31 @@
+[
+  {
+    "name": "blender_lab_scene_summary",
+    "description": "Read the active Blender scene's name, frame, object count and the names and types of up to 50 objects through Blender Lab MCP.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "annotations": { "readOnlyHint": true },
+    "_meta": { "ui": { "visibility": ["model"] } }
+  },
+  {
+    "name": "blender_lab_execute_python",
+    "description": "Run the supplied Python in the open Blender instance through Blender Lab MCP. It can change the scene, access files and the network, or run commands with the user's permissions. Review the full code first. Never repeat a call with an unknown outcome.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "description": "Complete Python source. Import bpy and assign a JSON-serializable dictionary to result. Keep the full JSON arguments within 4000 UTF-8 bytes.",
+          "minLength": 1,
+          "maxLength": 4000
+        }
+      },
+      "required": ["code"],
+      "additionalProperties": false
+    },
+    "_meta": { "ui": { "visibility": ["model"] } }
+  }
+]
