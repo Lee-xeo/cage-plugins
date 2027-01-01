@@ -1,0 +1,45 @@
+{
+  "name": "terminal-files",
+  "displayName": "Terminal Files",
+  "version": "0.1.1",
+  "description": "Browse folders beside your terminal, copy paths as Bash arguments, and organize files in a table or floating window.",
+  "icon": "icon.svg",
+  "engines": {
+    "cage": ">=0.2.1"
+  },
+  "kind": "guest",
+  "permissions": [],
+  "categories": [
+    "files",
+    "developer"
+  ],
+  "contributes": {
+    "mcpServers": [
+      {
+        "id": "files",
+        "command": [
+          "python3",
+          "-I",
+          "server.py"
+        ]
+      }
+    ],
+    "views": [
+      {
+        "id": "files",
+        "title": "Terminal Files",
+        "entry": "view/index.html",
+        "server": "files"
+      },
+      {
+        "id": "quick-paths",
+        "title": "Quick Paths",
+        "entry": "view/index.html",
+        "server": "files",
+        "presentation": "floating",
+        "width": 610,
+        "height": 415
+      }
+    ]
+  }
+}
