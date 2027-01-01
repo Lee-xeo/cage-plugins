@@ -1,0 +1,19 @@
+{
+  "name": "easytier",
+  "displayName": "EasyTier",
+  "version": "0.1.0",
+  "description": "Connect to one TCP service on your EasyTier network through a local address. Requires EasyTier Core 2.7.2.",
+  "icon": "icon.svg",
+  "engines": { "cage": ">=0.2.9" },
+  "kind": "guest",
+  "permissions": ["commands", "network"],
+  "categories": ["network"],
+  "contributes": {
+    "mcpServers": [
+      { "id": "easytier", "command": ["python3", "-I", "-B", "server.py"] }
+    ],
+    "views": [
+      { "id": "easytier", "title": "EasyTier", "icon": "icon.svg", "entry": "view/index.html", "server": "easytier" }
+    ]
+  }
+}

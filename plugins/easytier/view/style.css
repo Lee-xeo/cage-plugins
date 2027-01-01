@@ -1,0 +1,57 @@
+:root {
+  color-scheme: light dark;
+  font: 14px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  background: var(--paper, Canvas);
+  color: var(--ink, CanvasText);
+  --divider: 1px solid var(--line, ButtonBorder);
+}
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+body, h1, h2, p { margin: 0 }
+main { max-width: 704px; margin: auto; padding: clamp(22px, 6vh, 64px) clamp(18px, 4vw, 34px) }
+header, footer, .row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px }
+header { padding-bottom: 18px; border-bottom: var(--divider) }
+h1, h2 { font-weight: 600; color: var(--strong, CanvasText) }
+h1 { font-size: 23px; letter-spacing: -.025em }
+h2 { font-size: 16px; margin-bottom: 16px }
+#status, p, .destination { color: var(--muted, GrayText) }
+#status { display: inline-flex; gap: 8px; align-items: center; font-size: 13px }
+#status::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor }
+#status[data-state="ready"] { color: var(--success, LinkText) }
+section { padding: 26px 0 }
+section + section { border-top: var(--divider) }
+.fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px 22px }
+label { display: grid; gap: 6px; min-width: 0; font-weight: 500 }
+input, button {
+  font: inherit; border: 1px solid color-mix(in srgb, var(--ink, CanvasText) 22%, transparent);
+  color: inherit; padding: 9px 12px; border-radius: 8px; background: var(--input, Canvas);
+}
+input { min-width: 0; width: 100%; font-weight: 400 }
+input::placeholder { color: var(--muted, GrayText); opacity: .87 }
+button { padding-inline: 17px; cursor: pointer; font-weight: 550 }
+button:hover { background: var(--hover, ButtonFace) }
+button.primary { background: var(--button, CanvasText); color: var(--button-ink, Canvas); border-color: transparent }
+button.primary:hover { opacity: .88 }
+button:disabled { opacity: .6; cursor: wait }
+:focus-visible { outline: 2px solid var(--focus, Highlight); outline-offset: 3px }
+footer { border-top: var(--divider); padding-top: 20px }
+footer p { font-size: 13px; flex: 1 1 210px }
+code { font: 14px/1.6 ui-monospace, "SFMono-Regular", Consolas, monospace; color: var(--strong, CanvasText); overflow-wrap: anywhere }
+#address { user-select: all; font-size: clamp(19px, 4vw, 26px); font-weight: 550 }
+#mapping { padding-bottom: 26px; margin-bottom: 20px; border-bottom: var(--divider) }
+.destination { margin-bottom: 24px }
+#install { padding-bottom: 0 }
+#install code { display: block; padding: 13px 16px; border-radius: 8px; background: var(--chrome, ButtonFace); margin: 14px 0 18px }
+#error { color: var(--danger, LinkText); margin-top: 14px; overflow-wrap: anywhere }
+#error:empty { display: none }
+#error code { display: block; margin-top: 6px; user-select: all }
+#setup { display: flex; align-items: center; flex-wrap: wrap; gap: 12px }
+#error:not(:empty) + #setup { margin-top: 16px }
+@media (max-width: 580px) {
+  section { padding: 20px 0 }
+  .fields { grid-template-columns: minmax(0, 1fr); gap: 14px }
+  .target { grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr) }
+  input { font-size: 16px }
+  button { min-height: 44px }
+  footer { padding-top: 16px }
+}

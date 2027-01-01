@@ -1,0 +1,62 @@
+{
+  "zh-CN": {
+    "displayName": "EasyTier",
+    "description": "通过本地地址访问 EasyTier 私网中指定设备的一项 TCP 服务。需自行安装 EasyTier Core 2.7.2。"
+  },
+  "zh-TW": {
+    "displayName": "EasyTier",
+    "description": "透過本機位址存取 EasyTier 私有網路中指定裝置的一項 TCP 服務。需自行安裝 EasyTier Core 2.7.2。"
+  },
+  "ru": {
+    "displayName": "EasyTier",
+    "description": "Подключайтесь к одной TCP-службе в своей сети EasyTier через локальный адрес. Требуется EasyTier Core 2.7.2."
+  },
+  "ar": {
+    "displayName": "EasyTier",
+    "description": "اتصل بخدمة TCP واحدة على شبكة EasyTier الخاصة بك عبر عنوان محلي. يتطلب ذلك تثبيت EasyTier Core 2.7.2."
+  },
+  "fa": {
+    "displayName": "EasyTier",
+    "description": "از طریق یک نشانی محلی به یک سرویس TCP در شبکهٔ خصوصی EasyTier خود متصل شوید. به نصب EasyTier Core 2.7.2 نیاز است."
+  },
+  "ko": {
+    "displayName": "EasyTier",
+    "description": "로컬 주소로 EasyTier 사설 네트워크의 TCP 서비스 하나에 연결합니다. EasyTier Core 2.7.2를 직접 설치해야 합니다."
+  },
+  "es": {
+    "displayName": "EasyTier",
+    "description": "Accede a un servicio TCP de tu red privada EasyTier mediante una dirección local. Requiere EasyTier Core 2.7.2."
+  },
+  "my": {
+    "displayName": "EasyTier",
+    "description": "သင့် EasyTier ကိုယ်ပိုင်ကွန်ရက်ရှိ TCP ဝန်ဆောင်မှုတစ်ခုကို စက်တွင်းလိပ်စာမှတစ်ဆင့် ချိတ်ဆက်ပါ။ EasyTier Core 2.7.2 ကို ထည့်သွင်းထားရန် လိုသည်။"
+  },
+  "be": {
+    "displayName": "EasyTier",
+    "description": "Падключайцеся да адной службы TCP у прыватнай сетцы EasyTier праз лакальны адрас. Патрабуецца EasyTier Core 2.7.2."
+  },
+  "ps": {
+    "displayName": "EasyTier",
+    "description": "د ځايي پتې له لارې په خپله شخصي EasyTier شبکه کې له یوه TCP خدمت سره وصل شئ. د EasyTier Core 2.7.2 نصب اړین دی."
+  },
+  "prs": {
+    "displayName": "EasyTier",
+    "description": "از طریق یک آدرس محلی به یک سرویس TCP در شبکهٔ خصوصی EasyTier خود وصل شوید. نصب EasyTier Core 2.7.2 ضروری است."
+  },
+  "am": {
+    "displayName": "EasyTier",
+    "description": "በአካባቢያዊ አድራሻ በኩል በግል EasyTier አውታረ መረብዎ ላይ ካለ አንድ የTCP አገልግሎት ጋር ይገናኙ። EasyTier Core 2.7.2 መጫን ያስፈልጋል።"
+  },
+  "so": {
+    "displayName": "EasyTier",
+    "description": "Cinwaan maxalli ah kula xiriir hal adeeg oo TCP ah oo ku jira shabakaddaada gaarka ah ee EasyTier. Waxaa loo baahan yahay EasyTier Core 2.7.2."
+  },
+  "ti": {
+    "displayName": "EasyTier",
+    "description": "ብናይ ከባቢ ኣድራሻ ኣብ ናይ ብሕትኻ EasyTier መርበብ ምስ ዘሎ ሓደ ኣገልግሎት TCP ተራኸብ። EasyTier Core 2.7.2 ምትካል የድሊ።"
+  },
+  "fr": {
+    "displayName": "EasyTier",
+    "description": "Accédez à un service TCP de votre réseau privé EasyTier via une adresse locale. Nécessite EasyTier Core 2.7.2."
+  }
+}

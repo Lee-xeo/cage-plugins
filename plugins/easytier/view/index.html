@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>EasyTier</title>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="app.js"></script>
+</head>
+<body>
+<main>
+  <header>
+    <h1>EasyTier</h1>
+    <span id="status" role="status">…</span>
+  </header>
+
+  <section id="install" hidden>
+    <h2 data-text="install"></h2>
+    <p data-text="instructions"></p>
+    <code>~/.local/bin/easytier-core</code>
+  </section>
+
+  <div id="settings" hidden>
+    <section>
+      <h2 data-text="private"></h2>
+      <div class="fields">
+        <label><span data-text="network"></span>
+          <input id="network" required maxlength="128" autocomplete="off" spellcheck="false">
+        </label>
+        <label><span data-text="secret"></span>
+          <input id="secret" required type="password" maxlength="512" autocomplete="off">
+        </label>
+        <label><span data-text="peerLabel"></span>
+          <input id="peer" required placeholder="tcp://edge.example.org:11010" autocomplete="off" spellcheck="false" autocapitalize="off">
+        </label>
+        <label><span data-text="local"></span>
+          <input id="local_ip" required placeholder="10.126.126.2" autocomplete="off" spellcheck="false">
+        </label>
+      </div>
+    </section>
+    <section>
+      <h2 data-text="service"></h2>
+      <div class="fields target">
+        <label><span data-text="remote"></span>
+          <input id="target_ip" required placeholder="10.126.126.1" autocomplete="off" spellcheck="false">
+        </label>
+        <label><span data-text="portLabel"></span>
+          <input id="target_port" required placeholder="8080" inputmode="numeric" pattern="[1-9][0-9]{0,4}" maxlength="5" autocomplete="off">
+        </label>
+      </div>
+    </section>
+    <footer>
+      <p data-text="notice"></p>
+      <button class="primary" id="connect" data-text="connect"></button>
+    </footer>
+  </div>
+
+  <section id="session" hidden>
+    <div id="mapping" hidden>
+      <h2 data-text="localAddress"></h2>
+      <div class="row">
+        <code id="address"></code>
+        <button id="copy" class="primary" data-text="copy"></button>
+      </div>
+    </div>
+    <div class="row destination">
+      <span data-text="service"></span>
+      <code id="target"></code>
+    </div>
+    <footer>
+      <p id="detail"></p>
+      <button id="disconnect"></button>
+    </footer>
+  </section>
+
+  <p id="error" role="alert"></p>
+  <div id="setup" hidden>
+    <button id="release" data-text="release"></button>
+    <button id="retry" class="primary">Check again</button>
+  </div>
+</main>
+</body>
+</html>
