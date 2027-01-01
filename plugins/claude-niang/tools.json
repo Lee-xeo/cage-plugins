@@ -1,0 +1,45 @@
+{
+  "tools": [
+    {
+      "name": "pet_state",
+      "description": "Reports whether the desktop character is on screen, which image it uses, whether its speech bubble is open, and whether it is following music.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "pet_say",
+      "description": "Makes the desktop character show a line of text in its speech bubble for a few seconds.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120,
+            "description": "the line to show, at most 120 characters"
+          }
+        },
+        "required": ["text"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "pet_music",
+      "description": "Turns the character's beat-following motion on or off for the audio playing on this computer.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "true to follow the beat of what plays, false to stand still"
+          }
+        },
+        "required": ["enabled"],
+        "additionalProperties": false
+      }
+    }
+  ]
+}
