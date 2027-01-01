@@ -1,0 +1,20 @@
+{
+  "name": "exit-check",
+  "displayName": "Exit IP Check",
+  "version": "0.1.0",
+  "description": "On the current workbench host (remote over SSH), check for rotating public IPv4 addresses in the default environment before saving a static rule. That host needs the full CLI and a running proxy.",
+  "icon": "icon.svg",
+  "engines": { "cage": ">=0.2.9" },
+  "kind": "host",
+  "platforms": ["darwin", "windows", "linux"],
+  "permissions": ["commands", "network"],
+  "categories": ["network"],
+  "contributes": {
+    "mcpServers": [
+      { "id": "check", "command": ["python3", "-I", "-B", "server.py"] }
+    ],
+    "views": [
+      { "id": "check", "title": "Exit IP Check", "icon": "icon.svg", "entry": "view/index.html", "server": "check" }
+    ]
+  }
+}

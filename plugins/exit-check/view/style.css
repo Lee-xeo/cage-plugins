@@ -1,0 +1,79 @@
+:root {
+  color-scheme: light dark;
+  --paper: Canvas;
+  --ink: CanvasText;
+  --strong: CanvasText;
+  --muted: GrayText;
+  --line: ButtonBorder;
+  --hover: ButtonFace;
+  --button: CanvasText;
+  --button-ink: Canvas;
+  --input: Field;
+  --focus: Highlight;
+  --danger: CanvasText;
+  --success: CanvasText;
+  background: var(--paper);
+  color: var(--ink);
+  font: 14px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+* { box-sizing: border-box }
+[hidden], :is(p,ol,h2):empty { display: none !important }
+body, h1, h2, p, ol { margin: 0 }
+main { max-width: 728px; padding: clamp(22px,6vh,56px) 24px; margin: auto }
+header { padding-bottom: 18px }
+section { padding: 22px 0; border-top: 1px solid var(--line) }
+.row, li { display: flex; align-items: center; flex-wrap: wrap; gap: 10px }
+.row { justify-content: space-between }
+h1, h2 { color: var(--strong); font-weight: 600; line-height: 1.4 }
+h1 { font-size: 23px }
+h2 { font-size: 16px }
+small, p { font-size: 14px; color: var(--muted); font-weight: 400 }
+p + .row { margin-block-start: 6px }
+.row + p { margin-block-start: 9px }
+button, #address {
+  padding: 7px 14px;
+  font: inherit;
+  color: inherit;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  min-height: 36px;
+  max-width: 100%;
+}
+button { cursor: pointer; font-weight: 500 }
+button:enabled:hover { background: var(--hover) }
+button:disabled { cursor: wait; color: var(--muted) }
+.primary { background: var(--button); color: var(--button-ink); border-color: transparent }
+.primary:enabled:hover { background: var(--button); filter: brightness(1.2) }
+.primary:disabled { background: var(--hover) }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px }
+#refresh { display: flex; align-items: center; gap: 6px; border-color: transparent; padding-inline: 8px }
+#local { margin-block-start: 8px }
+code, #address { font: 14px/1.45 "SF Mono", Menlo, Consolas, monospace; direction: ltr; unicode-bidi: isolate }
+#endpoint, #count { color: var(--muted) }
+#count { margin-inline-start: 10px }
+#editor { margin-block-start: 16px }
+#editor .row { margin-block-start: 8px }
+#address { flex: 1; min-width: 150px; background: var(--input) }
+#lookup { display: flex; align-items: baseline; gap: 8px; margin-block-start: 12px; cursor: pointer }
+#dns { margin: 0; accent-color: var(--button) }
+#records { margin-block-start: 6px }
+#records code { display: block; margin-block-end: 3px; color: var(--ink) }
+ol { padding: 0; margin-block-start: 14px; list-style: none; counter-reset: sample }
+li { min-height: 39px; border-bottom: 1px solid var(--line); counter-increment: sample }
+li::before { content: counter(sample, decimal-leading-zero); color: var(--muted); margin-inline-end: 8px }
+li small { margin-inline-start: auto }
+#summary { margin-top: 18px }
+#save { margin-top: 14px }
+#notice { color: var(--ink) }
+#notice + p { margin-top: 8px }
+#error, .error { color: var(--danger) }
+@media (max-width: 520px) {
+  main { padding: 20px 18px }
+  button, #address { min-height: 44px }
+  #address { flex-basis: 100% }
+  li { padding-block: 6px }
+  section { padding-block: 18px }
+}

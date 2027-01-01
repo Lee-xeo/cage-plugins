@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Exit IP Check</title>
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <main>
+    <header class="row">
+      <h1 data-text="title"></h1>
+      <button id="refresh" disabled>
+        <svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M20 10a8.3 8.3 0 1 0-.5 6M20 4v6h-6"/>
+        </svg>
+        <span data-text="refresh"></span>
+      </button>
+    </header>
+    <div id="content" hidden>
+      <section>
+        <p data-text="target"></p>
+        <div class="row">
+          <h2><bdi id="node"></bdi></h2>
+          <span><span id="mode"></span> <code id="ip"></code></span>
+        </div>
+        <div id="local" hidden>
+          <div class="row">
+            <code id="endpoint"></code>
+            <button id="edit" aria-expanded="false" aria-controls="editor" data-text="edit"></button>
+          </div>
+          <div id="editor" hidden>
+            <label for="address" data-text="address"></label>
+            <div class="row">
+              <input id="address" dir="ltr" autocomplete="off" spellcheck="false" inputmode="decimal" maxlength="15">
+              <button id="cancel" data-text="cancel"></button>
+              <button id="apply" class="primary" data-text="apply"></button>
+            </div>
+            <p id="invalid" class="error" role="alert" data-text="invalid" hidden></p>
+          </div>
+          <label id="lookup" hidden><input type="checkbox" id="dns"><span data-text="dns"></span></label>
+          <p id="records"><code id="addresses"></code> <span id="clue"></span></p>
+        </div>
+      </section>
+      <section>
+        <div class="row">
+          <h2 dir="ltr">HTTPS · IPv4 <small id="count"></small></h2>
+          <button class="primary" id="check" data-text="check"></button>
+          <button id="stop" data-text="stop" hidden></button>
+        </div>
+        <p data-text="warning"></p>
+        <ol id="samples"></ol>
+        <h2 id="summary" role="status"></h2>
+        <button id="save" class="primary" data-text="save" hidden></button>
+      </section>
+    </div>
+    <p id="notice" role="status"></p>
+    <p id="error" role="alert"></p>
+  </main>
+</body>
+</html>

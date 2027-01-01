@@ -1,0 +1,62 @@
+{
+  "zh-CN": {
+    "displayName": "出口检查",
+    "description": "在当前工作台主机（SSH 连接时为远端）的默认环境中，检查公网 IPv4 是否轮换，再决定是否保存静态出口规则。主机需有完整版 CLI 和运行中的代理。"
+  },
+  "zh-TW": {
+    "displayName": "出口檢查",
+    "description": "在目前工作台主機（SSH 連線時為遠端）的預設環境中，檢查公用 IPv4 是否變動，再決定是否儲存靜態出口規則。主機需有完整版 CLI 和執行中的代理伺服器。"
+  },
+  "ru": {
+    "displayName": "Проверка выходного IP",
+    "description": "На хосте текущей рабочей области (по SSH — на удалённом) проверьте смену публичного IPv4 в среде по умолчанию перед сохранением статического правила. На хосте нужны полная версия CLI и работающий прокси."
+  },
+  "ar": {
+    "displayName": "فحص عنوان الخروج",
+    "description": "على مضيف مساحة العمل الحالية (المضيف البعيد عبر SSH)، تحقّق من تغيّر عنوان IPv4 العام في البيئة الافتراضية قبل حفظ قاعدة خروج ثابتة. يحتاج المضيف إلى الإصدار الكامل من CLI ووكيل قيد التشغيل."
+  },
+  "fa": {
+    "displayName": "بررسی نشانی خروجی",
+    "description": "روی میزبان فضای کار فعلی (میزبان راه دور در اتصال SSH)، پیش از ذخیرهٔ قانون خروجی ثابت، تغییر نشانی عمومی IPv4 را در محیط پیش‌فرض بررسی کنید. میزبان به نسخهٔ کامل CLI و پراکسی فعال نیاز دارد."
+  },
+  "ko": {
+    "displayName": "출구 IP 확인",
+    "description": "현재 작업 공간 호스트(SSH 연결 시 원격 호스트)의 기본 환경에서 고정 출구 규칙을 저장하기 전에 공인 IPv4가 바뀌는지 확인합니다. 해당 호스트에 정식 CLI와 실행 중인 프록시가 필요합니다."
+  },
+  "es": {
+    "displayName": "Comprobar IP de salida",
+    "description": "En el equipo del área de trabajo actual (el remoto con SSH), comprueba si cambia la IPv4 pública del entorno predeterminado antes de guardar una regla estática. El equipo necesita la CLI completa y un proxy activo."
+  },
+  "my": {
+    "displayName": "အထွက် IP စစ်ဆေးရန်",
+    "description": "လက်ရှိအလုပ်ခွင် host (SSH ဖြင့် ချိတ်ဆက်လျှင် အဝေးရှိ host) ၏ ပုံမှန်ပတ်ဝန်းကျင်တွင် အထွက် IP အသေသတ်မှတ်ချက်ကို မသိမ်းမီ အများသုံး IPv4 ပြောင်းလဲမှုကို စစ်ဆေးပါ။ ထို host တွင် CLI အပြည့်နှင့် အလုပ်လုပ်နေသော ပရောက်စီ လိုအပ်သည်။"
+  },
+  "be": {
+    "displayName": "Праверка выходнага IP",
+    "description": "На хосце бягучай працоўнай вобласці (праз SSH — на аддаленым) праверце змену публічнага IPv4 у асяроддзі па змаўчанні перад захаваннем статычнага правіла. На хосце патрэбны поўны CLI і актыўны проксі."
+  },
+  "ps": {
+    "displayName": "د وتلو IP کتل",
+    "description": "د اوسني کاري ځای د کوربه (د SSH له لارې د لرې کوربه) په اصلي چاپېریال کې د ثابتې قاعدې تر خوندي کولو مخکې د عامه IPv4 بدلون وګورئ. کوربه بشپړ CLI او فعال پراکسي ته اړتیا لري."
+  },
+  "prs": {
+    "displayName": "بررسی آدرس خروجی",
+    "description": "در میزبان فضای کاری فعلی (میزبان راه دور در اتصال SSH)، پیش از ذخیرۀ قاعدۀ خروجی ثابت، تغییر آدرس عمومی IPv4 را در محیط پیش‌فرض بررسی کنید. میزبان به نسخۀ کامل CLI و پراکسی فعال نیاز دارد."
+  },
+  "am": {
+    "displayName": "የመውጫ IP ማረጋገጫ",
+    "description": "በአሁኑ የሥራ ቦታ አገልጋይ (በSSH ሲገናኙ በርቀት አገልጋዩ) ነባሪ አካባቢ ቋሚ የመውጫ ደንብ ከማስቀመጥዎ በፊት ይፋዊ IPv4 ይቀያየር እንደሆነ ያረጋግጡ። አገልጋዩ ሙሉ CLI እና ንቁ ፕሮክሲ ይፈልጋል።"
+  },
+  "so": {
+    "displayName": "Hubinta IP-ga bixitaanka",
+    "description": "Deegaanka caadiga ah ee martigeliyaha goobta shaqada ee hadda (kan fog marka SSH la adeegsado), ka hubi in IPv4-ga guud is beddelo ka hor kaydinta xeerka bixitaanka joogtada ah. Martigeliyuhu wuxuu u baahan yahay CLI buuxa iyo wakiil shaqaynaya."
+  },
+  "ti": {
+    "displayName": "መርመራ መውጽኢ IP",
+    "description": "ኣብ ነባሪ ከባቢ ናይቲ ህሉው ናይ ስራሕ ቦታ ሰርቨር (ብSSH ኣብቲ ርሑቕ ሰርቨር) ቀዋሚ ሕጊ መውጽኢ ቅድሚ ምዕቃብካ ህዝባዊ IPv4 ይቀያየር እንተ ኾይኑ መርምር። እቲ ሰርቨር ምሉእ CLI ከምኡውን ዝሰርሕ ፕሮክሲ የድልዮ።"
+  },
+  "fr": {
+    "displayName": "Vérifier l’IP de sortie",
+    "description": "Sur l’hôte de l’espace de travail actuel (distant en SSH), vérifiez si l’IPv4 publique de l’environnement par défaut change avant d’enregistrer une règle statique. L’hôte doit disposer de la CLI complète et d’un proxy actif."
+  }
+}
