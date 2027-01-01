@@ -1,0 +1,35 @@
+{
+  "name": "file-directory",
+  "displayName": "File Directory",
+  "version": "0.1.0",
+  "description": "Browse folders in the environment and copy any path as is or as a safely quoted Bash argument.",
+  "icon": "icon.svg",
+  "engines": { "cage": ">=0.2.1" },
+  "kind": "guest",
+  "permissions": [],
+  "categories": ["files", "developer"],
+  "contributes": {
+    "mcpServers": [
+      { "id": "directory", "command": ["python3", "server.py"] }
+    ],
+    "views": [
+      {
+        "id": "page",
+        "title": "File Directory",
+        "icon": "icon.svg",
+        "entry": "view/index.html",
+        "server": "directory"
+      },
+      {
+        "id": "panel",
+        "title": "File Directory Panel",
+        "icon": "icon.svg",
+        "entry": "view/index.html",
+        "server": "directory",
+        "presentation": "floating",
+        "width": 380,
+        "height": 480
+      }
+    ]
+  }
+}

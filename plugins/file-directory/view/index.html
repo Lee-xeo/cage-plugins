@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en" data-scheme="light" data-presentation="page">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>File Directory</title>
+<link rel="stylesheet" href="style.css">
+<script src="strings.js" defer></script>
+<script src="core.js" defer></script>
+<script src="app.js" defer></script>
+</head>
+<body>
+<main class="app">
+  <header class="top">
+    <h1 class="title" data-text="title">File Directory</h1>
+    <div class="bar">
+      <button type="button" class="icon-btn" id="up" data-icon="up" data-label="up" data-keys="Alt+↑"></button>
+      <button type="button" class="icon-btn" id="home" data-icon="home" data-label="home" data-keys="Alt+Home"></button>
+      <nav class="crumbs" id="crumbs" data-aria="breadcrumbs"></nav>
+      <div class="path-form" id="path-form" hidden>
+        <input class="field mono" id="path-input" type="text" spellcheck="false" autocomplete="off" autocapitalize="off"
+               data-aria="pathLabel" data-placeholder="pathHint" aria-describedby="path-error">
+        <button type="button" class="btn" id="path-go" data-text="go">Go</button>
+      </div>
+      <button type="button" class="icon-btn" id="edit" data-icon="edit" data-label="editPath" data-keys="Mod+L" aria-pressed="false"></button>
+      <button type="button" class="icon-btn" id="refresh" data-icon="refresh" data-label="refresh" data-keys="Mod+R"></button>
+    </div>
+    <p class="path-error" id="path-error" role="alert" hidden></p>
+    <div class="bar">
+      <div class="filter">
+        <span class="filter-icon" data-icon="search" aria-hidden="true"></span>
+        <input class="field" id="filter" type="text" spellcheck="false" autocomplete="off" data-aria="filter" data-placeholder="filter">
+        <button type="button" class="filter-clear" id="filter-clear" data-icon="close" data-label="clearFilter" hidden></button>
+      </div>
+      <button type="button" class="toggle" id="folders-first" data-icon="folder" data-label="foldersFirst" aria-pressed="true">
+        <span class="toggle-text" data-text="foldersFirst">Folders first</span>
+      </button>
+      <button type="button" class="toggle" id="show-hidden" data-icon="eye" data-label="showHidden" aria-pressed="false">
+        <span class="toggle-text" data-text="showHidden">Show hidden files</span>
+      </button>
+    </div>
+  </header>
+
+  <section class="body" id="body">
+    <div class="progress" aria-hidden="true"></div>
+    <div class="columns-head">
+      <button type="button" class="sort" id="sort"><span data-text="name">Name</span><span class="sort-arrow" id="sort-arrow" aria-hidden="true">↑</span></button>
+      <span class="col-size" data-text="size">Size</span>
+      <span class="col-modified" data-text="modified">Modified</span>
+    </div>
+    <div class="list" id="list" role="listbox" tabindex="0" aria-multiselectable="true" data-aria="entries"></div>
+    <div class="notice" id="notice" hidden>
+      <p class="notice-title" id="notice-title"></p>
+      <p class="notice-text" id="notice-text"></p>
+      <button type="button" class="btn" id="notice-action"></button>
+    </div>
+    <div class="meta">
+      <span class="meta-text" id="count"></span>
+      <span class="pager" id="pager" hidden>
+        <button type="button" class="icon-btn small" id="previous" data-icon="left" data-label="previousPage"></button>
+        <span id="range"></span>
+        <button type="button" class="icon-btn small" id="next" data-icon="right" data-label="nextPage"></button>
+      </span>
+    </div>
+  </section>
+
+  <footer class="actions">
+    <div class="target">
+      <div class="target-row" id="target">
+        <span class="target-label" id="target-label"></span>
+        <span class="target-path mono" id="target-path"><span class="target-folder" id="target-folder"></span><bdi class="target-name" id="target-name"></bdi></span>
+        <button type="button" class="link-btn" id="clear-selection" data-text="clearSelection" hidden>Clear selection</button>
+      </div>
+      <p class="feedback" id="feedback" role="status" aria-live="polite"></p>
+    </div>
+    <div class="buttons">
+      <button type="button" class="btn" id="copy-path" data-text="copyPath" data-label="copyPath" data-keys="Mod+C" disabled>Copy path</button>
+      <button type="button" class="btn primary" id="copy-argument" data-text="copyArgument" data-label="copyArgument" data-keys="Mod+Shift+C" disabled>Copy as terminal argument</button>
+    </div>
+  </footer>
+</main>
+</body>
+</html>
