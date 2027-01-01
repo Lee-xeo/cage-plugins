@@ -1,0 +1,62 @@
+{
+  "zh-CN": {
+    "displayName": "项目对话",
+    "description": "在已打开的项目里新建或继续 Claude Code 对话。命令在当前工作台主机上执行，记录按文件夹和账号卡片分开保存。通过 SSH 连接时，命令执行和记录保存都在远程主机上。"
+  },
+  "zh-TW": {
+    "displayName": "專案對話",
+    "description": "在已開啟的專案中新增或繼續 Claude Code 對話。目前的工作台主機會執行指令，並依資料夾與帳號卡片分開儲存記錄。透過 SSH 連線時，指令執行和記錄儲存都在遠端主機上。"
+  },
+  "ru": {
+    "displayName": "Чаты проекта",
+    "description": "Начинайте и продолжайте чаты с Claude Code в открытом проекте. Хост текущей рабочей области выполняет команды и хранит историю отдельно для каждой папки и карточки учётной записи. При подключении по SSH это удалённый хост."
+  },
+  "ar": {
+    "displayName": "محادثات المشروع",
+    "description": "ابدأ محادثة مع Claude Code في المشروع المفتوح أو استأنفها. ينفّذ مضيف مساحة العمل الحالية الأوامر ويحفظ السجل بشكل منفصل لكل مجلد وبطاقة حساب. عند الاتصال عبر SSH، تُنفّذ الأوامر ويُحفظ السجل على المضيف البعيد."
+  },
+  "fa": {
+    "displayName": "گفت‌وگوهای پروژه",
+    "description": "در پروژهٔ باز با Claude Code گفت‌وگو کنید یا گفت‌وگوی قبلی را ادامه دهید. میزبان فضای کار فعلی فرمان‌ها را اجرا می‌کند و تاریخچه را به‌تفکیک پوشه و کارت حساب نگه می‌دارد. در اتصال SSH هر دو کار روی میزبان راه دور انجام می‌شود."
+  },
+  "ko": {
+    "displayName": "프로젝트 대화",
+    "description": "열려 있는 프로젝트에서 Claude Code와 새 대화를 시작하거나 이전 대화를 이어 가세요. 현재 작업 공간의 호스트에서 명령을 실행하고 기록을 폴더와 계정 카드별로 저장합니다. SSH로 연결하면 두 작업 모두 원격 호스트에서 이루어집니다."
+  },
+  "es": {
+    "displayName": "Chats del proyecto",
+    "description": "Inicia o retoma conversaciones con Claude Code en el proyecto abierto. El equipo anfitrión del área de trabajo actual ejecuta los comandos y guarda el historial por carpeta y tarjeta de cuenta. Con SSH, ambas tareas se realizan en el equipo remoto."
+  },
+  "my": {
+    "displayName": "ပရောဂျက် စကားဝိုင်းများ",
+    "description": "ဖွင့်ထားသော ပရောဂျက်တွင် Claude Code နှင့် စကားဝိုင်းအသစ် စတင်ပါ သို့မဟုတ် ယခင်စကားဝိုင်းကို ဆက်ပါ။ လက်ရှိအလုပ်ခွင်၏ host တွင် အမိန့်များကို လုပ်ဆောင်ပြီး မှတ်တမ်းကို ဖိုင်တွဲနှင့် အကောင့်ကတ်အလိုက် သီးခြားသိမ်းသည်။ SSH ဖြင့် ချိတ်ဆက်ပါက နှစ်မျိုးလုံးကို အဝေးရှိ host တွင် လုပ်ဆောင်သည်။"
+  },
+  "be": {
+    "displayName": "Чаты праекта",
+    "description": "Пачынайце і працягвайце чаты з Claude Code у адкрытым праекце. Хост бягучай працоўнай вобласці выконвае каманды і захоўвае гісторыю асобна для кожнай папкі і карткі ўліковага запісу. Пры злучэнні праз SSH гэта аддалены хост."
+  },
+  "ps": {
+    "displayName": "د پروژې خبرې اترې",
+    "description": "په پرانیستې پروژه کې له Claude Code سره نوې خبرې پیل کړئ یا پخوانیو خبرو ته دوام ورکړئ. د اوسني کاري ځای کوربه کمانډونه اجرا کوي او تاریخچه د هرې پوښۍ او هر حساب کارت لپاره جلا ساتي. د SSH له لارې د نښلېدو پر مهال دواړه کارونه په لرې کوربه کې کېږي."
+  },
+  "prs": {
+    "displayName": "گفتگوهای پروژه",
+    "description": "در پروژهٔ باز با Claude Code گفتگوی تازه آغاز کنید یا گفتگوی قبلی را ادامه دهید. میزبان فضای کاری فعلی فرمان‌ها را اجرا و تاریخچه را برای هر پوشه و کارت حساب جداگانه ذخیره می‌کند. در اتصال SSH هر دو کار در میزبان راه دور انجام می‌شود."
+  },
+  "am": {
+    "displayName": "የፕሮጀክት ውይይቶች",
+    "description": "በተከፈተው ፕሮጀክት ውስጥ ከClaude Code ጋር አዲስ ውይይት ይጀምሩ ወይም የቀድሞውን ይቀጥሉ። የአሁኑ የሥራ ቦታ አገልጋይ ትዕዛዞችን ያስኬዳል። ታሪኩንም ለእያንዳንዱ አቃፊ እና የመለያ ካርድ ለየብቻ ያስቀምጣል። በSSH ሲገናኙ ሁለቱም ተግባራት በርቀት አገልጋዩ ላይ ይከናወናሉ።"
+  },
+  "so": {
+    "displayName": "Wada sheekaysiga mashruuca",
+    "description": "Ka bilow ama ka sii wad wada sheekaysiga Claude Code mashruuca furan. Host-ka goobta shaqada ee hadda ayaa fuliya amarrada, taariikhdana u kala kaydiya gal kasta iyo kaarka akoon kasta. Marka aad ku xiran tahay SSH, labadaba waxaa lagu qabtaa host-ka fog."
+  },
+  "ti": {
+    "displayName": "ዝርርባት ፕሮጀክት",
+    "description": "ኣብቲ ክፉት ፕሮጀክት ምስ Claude Code ሓድሽ ዝርርብ ጀምር ወይ ናይ ቅድም ቀጽል። ሰርቨር ናይቲ ህሉው ናይ ስራሕ ቦታ ትእዛዛት ይፍጽም፣ ታሪኽ ዝርርብ ድማ ንነፍሲ ወከፍ ማህደርን ካርድ ሕሳብን በበይኑ ይዕቅብ። ብSSH ክትራኸብ ከለኻ ክልቲኡ ኣብ ርሑቕ ሰርቨር ይፍጸም።"
+  },
+  "fr": {
+    "displayName": "Conversations du projet",
+    "description": "Lancez ou reprenez une conversation avec Claude Code dans le projet ouvert. L’hôte de l’espace de travail actuel exécute les commandes et conserve un historique par dossier et par fiche de compte. En SSH, il s’agit de l’hôte distant."
+  }
+}

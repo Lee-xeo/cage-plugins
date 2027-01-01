@@ -1,0 +1,65 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Project Chat recovery test</title>
+<!-- Serve the repository on loopback and open /scripts/test_project_chat_view.html. -->
+<pre id="result">Running…</pre>
+<script type="module">
+  // The real view, with only its parent workbench replaced.
+  const frame = document.createElement("iframe");
+  const page = selector => frame.contentDocument?.querySelector(selector);
+  const snapshot = {
+    project: "/projects/one", context: "test", accounts: [{ id: "one", name: "One" }],
+    account: "one", chat: "", chats: [], turns: [], running: 0, busy: false,
+  };
+  let refusal, stale = false, sends = 0;
+  window.addEventListener("message", event => {
+    const { id, method, params } = event.data;
+    if (event.source !== frame.contentWindow) return;
+    const response = { jsonrpc: "2.0", id };
+    if (method === "ui/initialize") {
+      response.result = { theme: { scheme: "light", tokens: {} }, locale: "en" };
+    } else if (params.arguments.action === "send") {
+      sends++;
+      response.error = { code: refusal };
+    } else if (params.arguments.action === "open" && stale) {
+      stale = false;
+      response.result = { isError: true, structuredContent: { error: "stale" } };
+    } else response.result = { structuredContent: snapshot };
+    event.source.postMessage(response, "*");
+  });
+  document.body.append(frame);
+  frame.src = "../plugins/project-chat/view/index.html";
+  async function waitFor(check, failure) {
+    const deadline = performance.now() + 5000;
+    while (!check()) {
+      if (performance.now() > deadline) throw Error(failure);
+      await new Promise(resolve => setTimeout(resolve, 25));
+    }
+  }
+  const ready = () => page("#prompt:enabled");
+  const report = document.querySelector("#result");
+  try {
+    await waitFor(ready, "View did not open");
+    for (const code of [-32002, -32003, -32004, -32005]) {
+      const before = sends;
+      refusal = code;
+      const input = ready();
+      input.value = "Original draft";
+      input.dispatchEvent(new Event("input"));
+      page("#send").click();
+      const uncertain = code === -32004 || code === -32005;
+      const status = uncertain ? "Delivery is uncertain" : "Message not sent";
+      await waitFor(() => page("#notice").textContent.startsWith(status), code + " expected " + status);
+      // The manual refresh still reaches the previous project service once.
+      stale = true;
+      page("#refresh").click();
+      await waitFor(ready, "Refresh got stuck after a stale reply");
+      if (sends !== before + 1) throw Error("Resent a write after " + code);
+      if (ready().value !== (uncertain ? "" : "Original draft")) throw Error("Wrong draft after " + code);
+    }
+    report.textContent = "PASS";
+  } catch (error) {
+    report.textContent = "FAIL " + error.message;
+    throw error;
+  }
+</script>

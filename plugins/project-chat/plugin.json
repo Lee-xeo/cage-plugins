@@ -1,0 +1,20 @@
+{
+  "name": "project-chat",
+  "displayName": "Project Chat",
+  "description": "Start or resume Claude Code chats in the open project. The current workbench host runs commands and keeps a separate history for each folder and account card. Over SSH, both happen on the remote host.",
+  "version": "0.1.1",
+  "icon": "icon.svg",
+  "engines": { "cage": ">=0.3.0" },
+  "kind": "host",
+  "platforms": ["darwin", "windows", "linux"],
+  "permissions": ["commands", "files", "network"],
+  "categories": ["developer", "productivity"],
+  "contributes": {
+    "mcpServers": [
+      { "id": "chat", "command": ["python3", "-I", "-B", "-X", "utf8", "server.py", "${PROJECT_DIR}"] }
+    ],
+    "views": [
+      { "id": "chat", "title": "Project Chat", "entry": "view/index.html", "server": "chat" }
+    ]
+  }
+}
