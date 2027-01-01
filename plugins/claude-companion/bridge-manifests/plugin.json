@@ -1,0 +1,7 @@
+{
+  "name": "cage-xiaoke-bridge",
+  "version": "0.3.6",
+  "description": "记录本地 Code 主回复的结果和用量，为 Cage 当前桌面的会话提供完成提醒。",
+  "author": { "name": "Cage 小克" },
+  "types": "./types/index.d.ts"
+}
