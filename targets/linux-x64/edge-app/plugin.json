@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "description": "Open Microsoft Edge in an x64 environment from the sidebar, with its own tabs, address bar and profile.",
   "icon": "icon.png",
-  "engines": { "cage": ">=0.2.10" },
+  "engines": { "cage": ">=0.3.0" },
   "kind": "guest",
   "permissions": [],
   "categories": ["network"],

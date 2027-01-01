@@ -3418,7 +3418,7 @@
       ],
       "kind": "guest",
       "engines": {
-        "cage": ">=0.2.10"
+        "cage": ">=0.3.0"
       },
       "contributes": {
         "desktopApps": [
@@ -3447,8 +3447,8 @@
       "target": "linux-x64",
       "icon": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/targets/linux-x64/edge-app/icon.png",
       "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/edge-app-0.1.0-linux-x64.tar.gz",
-      "sha256": "e3428155e99ea9757c12db5600aa721d91d3bf00e9e9fb237b8cb0c827d9ae53",
-      "bytes": 12482
+      "sha256": "f6bf7bffe04d9c7db327c7c5897b6b889054f5d0821dac164e805fdb980e8498",
+      "bytes": 12479
     },
     {
       "name": "clock",
