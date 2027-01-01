@@ -1,0 +1,17 @@
+{
+  "zh-CN": {"displayName":"杀戮尖塔","description":"通过 MCPTheSpire 读取游戏状态、出牌和操作游戏菜单。"},
+  "zh-TW": {"displayName":"殺戮尖塔","description":"透過 MCPTheSpire 讀取遊戲狀態、出牌及操作遊戲選單。"},
+  "ru": {"displayName":"Slay the Spire","description":"Читайте состояние игры, разыгрывайте карты и управляйте меню через MCPTheSpire."},
+  "ar": {"displayName":"Slay the Spire","description":"اقرأ حالة اللعبة والعب البطاقات وتنقّل في قوائم اللعبة عبر MCPTheSpire."},
+  "fa": {"displayName":"Slay the Spire","description":"با MCPTheSpire وضعیت بازی را بخوانید، کارت بازی کنید و در منوهای بازی جابه‌جا شوید."},
+  "ko": {"displayName":"Slay the Spire","description":"MCPTheSpire를 통해 게임 상태를 읽고, 카드를 사용하고, 게임 메뉴를 조작합니다."},
+  "es": {"displayName":"Slay the Spire","description":"Consulta el estado de la partida, juega cartas y navega por los menús con MCPTheSpire."},
+  "my": {"displayName":"Slay the Spire","description":"MCPTheSpire ဖြင့် ဂိမ်းအခြေအနေကို ဖတ်ရှုနိုင်ပြီး ကတ်များကစားကာ ဂိမ်းမီနူးများကို အသုံးပြုနိုင်သည်။"},
+  "be": {"displayName":"Slay the Spire","description":"Чытайце стан гульні, разыгрывайце карты і кіруйце меню праз MCPTheSpire."},
+  "ps": {"displayName":"Slay the Spire","description":"د MCPTheSpire له لارې د لوبې حالت وګورئ، کارتونه ولوبوئ او د لوبې مېنو وکاروئ."},
+  "prs": {"displayName":"Slay the Spire","description":"با MCPTheSpire وضعیت بازی را بخوانید، کارت بازی کنید و از منوهای بازی استفاده کنید."},
+  "am": {"displayName":"Slay the Spire","description":"በMCPTheSpire የጨዋታውን ሁኔታ ይመልከቱ፣ ካርዶችን ይጫወቱ እና የጨዋታውን ምናሌዎች ይጠቀሙ።"},
+  "so": {"displayName":"Slay the Spire","description":"Akhri xaaladda ciyaarta, ciyaar kaararka oo isticmaal liisaska ciyaarta adigoo adeegsanaya MCPTheSpire."},
+  "ti": {"displayName":"Slay the Spire","description":"ብMCPTheSpire ኩነታት ጸወታ ኣንብብ፣ ካርድታት ተጻወት፣ መምረጺታት ጸወታ ድማ ተጠቐም።"},
+  "fr": {"displayName":"Slay the Spire","description":"Consultez l’état de la partie, jouez des cartes et parcourez les menus via MCPTheSpire."}
+}
