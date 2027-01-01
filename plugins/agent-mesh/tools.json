@@ -1,0 +1,610 @@
+{
+  "tools": [
+    {
+      "name": "mesh_health",
+      "description": "Check Agent Mesh engine status, active workspace directory, Codex and optional Antigravity connectivity, pending relay inbox count, and counts of configured projects and models.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "_meta": {
+        "ui": {
+          "visibility": [
+            "model",
+            "app"
+          ]
+        }
+      }
+    },
+    {
+      "name": "mesh_list_projects",
+      "description": "List all configured collaboration projects and every AI collaborator attached to each project (API models, Codex, desktop assistant instances, and Antigravity).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "_meta": {
+        "ui": {
+          "visibility": [
+            "model",
+            "app"
+          ]
+        }
+      }
+    },
+    {
+      "name": "mesh_discover_projects",
+      "description": "Discover local workspace projects, Codex projects and models, available desktop assistant profiles, and optional Antigravity projects for the panel UI.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "refresh": {
+            "type": "boolean",
+            "description": "Set true to rescan all sources bypassing cache."
+          }
+        },
+        "additionalProperties": false
+      },
+      "_meta": {
+        "ui": {
+          "visibility": [
+            "app"
+          ]
+        }
+      }
+    },
+    {
+      "name": "mesh_save_project",
+      "description": "Create or update a collaboration project with a primary controller profile and one or more selected AI collaborators.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "key",
+          "collaborators"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Unique project key."
+          },
+          "display_name": {
+            "type": "string",
+            "description": "Friendly display name."
+          },
+          "workspace_path": {
+            "type": "string",
+            "description": "Workspace folder path."
+          },
+          "controller": {
+            "type": "object",
+            "description": "Optional primary controller metadata."
+          },
+          "collaborators": {
+            "type": "array",
+            "description": "List of collaborator entries (openai_compat, codex, antigravity, or desktop assistant profile).",
+            "items": {
+              "type": "object"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "_meta": {
+        "ui": {
+          "visibility": [
+            "app"
+          ]
+        }
+      }
+    },
+    {
+      "name": "mesh_bind_project",
+      "description": "Quickly bind a project key to an Antigravity project UUID.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "key",
+          "project_id"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Short project identifier."
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Target Antigravity project UUID."
+          },
+          "display_name": {
+            "type": "string",
+            "description": "Optional friendly project name."
+          },
+          "workspace_path": {
+            "type": "string",
+            "description": "Optional workspace folder path."
+          },
+          "default_model": {
+            "type": "string",
+            "description": "Optional default model tier or ID."
+          }
+        },
+        "additionalProperties": false
+      },
+      "_meta": {
+        "ui": {
+          "visibility": [
+            "app"
+          ]
+        }
+      }
+    },
+    {
+      "name": "mesh_unbind_project",
+      "description": "Remove a saved collaboration project by its key.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "key"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Project key to remove."
+          }
+        },
+        "additionalProperties": false
+      },
+      "_meta": {
+        "ui": {
+          "visibility": [
+            "app"
+          ]
+        }
+      }
+    },
+    {
+      "name": "mesh_list_models",
+      "description": "List saved reusable API model configurations (without exposing secret keys).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "_meta": {
+        "ui": {
+          "visibility": [
+            "model",
+            "app"
+          ]
+        }
+      }
+    },
+    {
+      "name": "mesh_save_model",
+      "description": "Create or update a reusable API model configuration with HTTPS or local loopback base URL, model ID, thinking level, and optional API key.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "api_base",
+          "model_id"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Optional unique model key."
+          },
+          "name": {
+            "type": "string",
+            "description": "Friendly model display name."
+          },
+          "api_base": {
+            "type": "string",
+            "description": "API base URL (https:// or http://127.0.0.1 / localhost)."
+          },
+          "model_id": {
+            "type": "string",
+            "description": "Model identifier sent to the API."
+          },
+          "api_key": {
+            "type": "string",
+            "description": "Optional API key (leave empty when editing to keep existing key)."
+          },
+          "thinking_level": {
+            "type": "string",
+            "enum": [
+              "",
+              "minimal",
+              "low",
+              "medium",
+              "high",
+              "xhigh"
+            ],
+            "description": "Reasoning or thinking effort level."
+          },
+          "system_prompt": {
+            "type": "string",
+            "description": "Optional default system instructions."
+          }
+        },
+        "additionalProperties": false
+      },
+      "_meta": {
+        "ui": {
+          "visibility": [
+            "app"
+          ]
+        }
+      }
+    },
+    {
+      "name": "mesh_test_model",
+      "description": "Probe an OpenAI-compatible model endpoint connectivity and response latency for the panel UI.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Optional saved model key to load stored URL, model ID, or API key."
+          },
+          "api_base": {
+            "type": "string",
+            "description": "API base URL (https:// or local loopback)."
+          },
+          "model_id": {
+            "type": "string",
+            "description": "Model identifier to probe."
+          },
+          "api_key": {
+            "type": "string",
+            "description": "Optional API key override (never persisted)."
+          },
+          "thinking_level": {
+            "type": "string",
+            "enum": [
+              "",
+              "minimal",
+              "low",
+              "medium",
+              "high",
+              "xhigh"
+            ],
+            "description": "Optional reasoning effort level."
+          }
+        },
+        "additionalProperties": false
+      },
+      "_meta": {
+        "ui": {
+          "visibility": [
+            "app"
+          ]
+        }
+      }
+    },
+    {
+      "name": "mesh_delete_model",
+      "description": "Delete a saved API model configuration by key.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "key"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Model key to remove."
+          }
+        },
+        "additionalProperties": false
+      },
+      "_meta": {
+        "ui": {
+          "visibility": [
+            "app"
+          ]
+        }
+      }
+    },
+    {
+      "name": "mesh_create_conversation",
+      "description": "Start a new background task conversation with a collaborator attached to a project without touching the mouse or window focus. Use 'target' to choose a specific collaborator when a project has multiple AI members.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "prompt": {
+            "type": "string",
+            "description": "Concise task prompt (use prompt_file for prompts longer than 3000 bytes)."
+          },
+          "prompt_file": {
+            "type": "string",
+            "description": "Relative path inside the active workspace folder to a UTF-8 file containing a longer prompt (max 512 KiB)."
+          },
+          "title": {
+            "type": "string",
+            "description": "Short task conversation title."
+          },
+          "project": {
+            "type": "string",
+            "description": "Optional project key. Omit to auto-match the active project directory."
+          },
+          "target": {
+            "type": "string",
+            "description": "Optional collaborator selector when a project has multiple collaborators (e.g. 'codex', model name/key, 'antigravity', or '#2')."
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Optional explicit Antigravity project UUID override."
+          },
+          "model": {
+            "type": "string",
+            "description": "Optional model override."
+          },
+          "profile": {
+            "type": "string",
+            "description": "Optional profile name."
+          }
+        },
+        "additionalProperties": false
+      },
+      "_meta": {
+        "ui": {
+          "visibility": [
+            "model",
+            "app"
+          ]
+        }
+      }
+    },
+    {
+      "name": "mesh_send_message",
+      "description": "Send a follow-up message to an existing conversation ID. Call mesh_wait_reply with after_step set to previous_step_index to wait for the new reply.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "conversation_id"
+        ],
+        "properties": {
+          "conversation_id": {
+            "type": "string",
+            "description": "Target conversation UUID."
+          },
+          "message": {
+            "type": "string",
+            "description": "Follow-up message text (use message_file for messages longer than 3000 bytes)."
+          },
+          "message_file": {
+            "type": "string",
+            "description": "Relative path inside the active workspace folder to a UTF-8 file containing a longer message (max 512 KiB)."
+          },
+          "title": {
+            "type": "string",
+            "description": "Optional short message title."
+          },
+          "append": {
+            "type": "boolean",
+            "description": "Append chunk to a staged draft message before sending."
+          },
+          "finalize": {
+            "type": "boolean",
+            "description": "Set false to stage draft chunks without dispatching yet (default true)."
+          }
+        },
+        "additionalProperties": false
+      },
+      "_meta": {
+        "ui": {
+          "visibility": [
+            "model",
+            "app"
+          ]
+        }
+      }
+    },
+    {
+      "name": "mesh_wait_reply",
+      "description": "Wait for the latest reply on a conversation. Returns when the turn completes, pauses for approval or relay, is cancelled, or reaches timeout_seconds.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "conversation_id"
+        ],
+        "properties": {
+          "conversation_id": {
+            "type": "string",
+            "description": "Target conversation UUID."
+          },
+          "timeout_seconds": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 120,
+            "description": "Max seconds to wait before returning current progress (default 25)."
+          },
+          "after_step": {
+            "type": "integer",
+            "description": "Optional step index from previous_step_index to wait for a newer turn."
+          },
+          "include_reasoning": {
+            "type": "boolean",
+            "description": "Include latest reasoning summary when available."
+          }
+        },
+        "additionalProperties": false
+      },
+      "_meta": {
+        "ui": {
+          "visibility": [
+            "model",
+            "app"
+          ]
+        }
+      }
+    },
+    {
+      "name": "mesh_cancel_conversation",
+      "description": "Cancel a currently running background conversation task and terminate its active worker process or request.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "conversation_id"
+        ],
+        "properties": {
+          "conversation_id": {
+            "type": "string",
+            "description": "Target conversation UUID to cancel."
+          }
+        },
+        "additionalProperties": false
+      },
+      "_meta": {
+        "ui": {
+          "visibility": [
+            "model",
+            "app"
+          ]
+        }
+      }
+    },
+    {
+      "name": "mesh_get_history",
+      "description": "Read full recent turns, reasoning, execution status, and latest reply of a conversation.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "conversation_id"
+        ],
+        "properties": {
+          "conversation_id": {
+            "type": "string",
+            "description": "Target conversation UUID."
+          },
+          "last_n": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "description": "Number of recent turns to return (default 30)."
+          }
+        },
+        "additionalProperties": false
+      },
+      "_meta": {
+        "ui": {
+          "visibility": [
+            "model",
+            "app"
+          ]
+        }
+      }
+    },
+    {
+      "name": "mesh_list_conversations",
+      "description": "List collaboration conversations with optional project, date (YYYY-MM-DD), collaborator, search query, and pagination (default 10 per page).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "Optional project key filter."
+          },
+          "date": {
+            "type": "string",
+            "description": "Optional date filter in YYYY-MM-DD format."
+          },
+          "collaborator": {
+            "type": "string",
+            "description": "Optional collaborator ID, type, or model filter."
+          },
+          "q": {
+            "type": "string",
+            "description": "Optional keyword search across titles and previews."
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Page number starting at 1."
+          },
+          "page_size": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "description": "Items per page (default 10)."
+          }
+        },
+        "additionalProperties": false
+      },
+      "_meta": {
+        "ui": {
+          "visibility": [
+            "model",
+            "app"
+          ]
+        }
+      }
+    },
+    {
+      "name": "mesh_check_inbox",
+      "description": "Check pending collaboration invitations waiting for a desktop assistant profile to pick up and reply.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account": {
+            "type": "string",
+            "description": "Optional instance number or label filter (e.g. '#2')."
+          }
+        },
+        "additionalProperties": false
+      },
+      "_meta": {
+        "ui": {
+          "visibility": [
+            "model",
+            "app"
+          ]
+        }
+      }
+    },
+    {
+      "name": "mesh_reply_inbox",
+      "description": "Submit a reply to a pending collaboration invitation conversation so the requesting assistant receives the answer.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "conversation_id",
+          "reply"
+        ],
+        "properties": {
+          "conversation_id": {
+            "type": "string",
+            "description": "Pending invitation conversation UUID."
+          },
+          "reply": {
+            "type": "string",
+            "description": "Reply content to send back."
+          },
+          "responder": {
+            "type": "string",
+            "description": "Optional responder label."
+          },
+          "append": {
+            "type": "boolean",
+            "description": "Append chunk to a staged draft reply before finalizing."
+          },
+          "finalize": {
+            "type": "boolean",
+            "description": "Set false to stage draft chunks without finalizing yet (default true)."
+          }
+        },
+        "additionalProperties": false
+      },
+      "_meta": {
+        "ui": {
+          "visibility": [
+            "model",
+            "app"
+          ]
+        }
+      }
+    }
+  ]
+}

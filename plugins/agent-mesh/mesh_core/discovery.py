@@ -58,7 +58,7 @@ def ag_bridge_request(
     method: str,
     path: str,
     body: dict[str, Any] | None = None,
-    timeout: int = 30,
+    timeout: float = 30,
 ) -> dict[str, Any] | None:
     """Call optional Antigravity Sidecar bridge on localhost. Returns None if unavailable."""
     token = load_ag_bridge_token()
@@ -85,7 +85,7 @@ def ag_bridge_request(
 
 
 def probe_antigravity_bridge() -> dict[str, Any]:
-    res = ag_bridge_request("GET", "/health", timeout=2)
+    res = ag_bridge_request("GET", "/health", timeout=0.5)
     if res and res.get("ok"):
         return {
             "available": bool(res.get("agentapi_available", True)),
@@ -125,6 +125,30 @@ def _resolve_workbench_data_dir() -> Path | None:
     return None
 
 
+def get_active_workspace_dir(cli_override: str = "") -> str:
+    """Resolve active workspace dynamically without locking the plugin to ${PROJECT_DIR}."""
+    env_ws = os.environ.get("AGENT_MESH_ACTIVE_PROJECT_DIR", "").strip()
+    if env_ws and env_ws != "${PROJECT_DIR}":
+        return env_ws
+    cli_ws = str(cli_override or "").strip()
+    if cli_ws and cli_ws != "${PROJECT_DIR}":
+        return cli_ws
+    data_dir = _resolve_workbench_data_dir()
+    if data_dir:
+        cfg_file = data_dir / "config.json"
+        try:
+            if cfg_file.exists():
+                cfg = load_json_file(cfg_file)
+                prefs = cfg.get("preferences")
+                if isinstance(prefs, dict):
+                    ws = str(prefs.get("workspace") or "").strip()
+                    if ws:
+                        return ws
+        except OSError:
+            pass
+    return ""
+
+
 def list_local_workspace_projects() -> list[dict[str, Any]]:
     data_dir = _resolve_workbench_data_dir()
     if not data_dir:
@@ -137,35 +161,45 @@ def list_local_workspace_projects() -> list[dict[str, Any]]:
         return []
     data = load_json_file(pfile)
     seen: set[str] = set()
+    covered: set[str] = set()
     items: list[dict[str, Any]] = []
 
-    groups = data.get("groups") or []
-    if groups:
-        for grp in groups:
-            if not isinstance(grp, dict):
-                continue
-            ws = str(grp.get("workspace") or "").strip()
-            if not ws:
-                continue
-            norm = normalize_path(ws)
-            if norm in seen:
-                continue
-            seen.add(norm)
-            name = str(grp.get("name") or Path(ws.rstrip("/\\")).name or ws)
-            items.append({"name": name, "path": ws, "folders": grp.get("folders") or [ws]})
-        return items
+    raw_paths = [p.strip() for p in (data.get("paths") or []) if isinstance(p, str) and p.strip()]
+    raw_path_norms = {normalize_path(p) for p in raw_paths}
 
-    for p in data.get("paths") or []:
-        if not isinstance(p, str) or not p.strip():
+    groups = data.get("groups") or []
+    for grp in groups:
+        if not isinstance(grp, dict):
             continue
-        ws = p.strip()
+        ws = str(grp.get("workspace") or "").strip()
+        if not ws:
+            continue
+        norm = normalize_path(ws)
+        if raw_path_norms and norm not in raw_path_norms:
+            try:
+                if not Path(ws).exists():
+                    continue
+            except OSError:
+                continue
+        if norm in seen:
+            continue
+        seen.add(norm)
+        folders = [str(f).strip() for f in (grp.get("folders") or [ws]) if isinstance(f, str) and str(f).strip()]
+        if not folders:
+            folders = [ws]
+        for f in folders:
+            covered.add(normalize_path(f))
+        name = str(grp.get("name") or Path(ws.rstrip("/\\")).name or ws)
+        items.append({"name": name, "path": ws, "folders": folders})
+
+    for ws in raw_paths:
+        norm = normalize_path(ws)
+        if norm in seen or norm in covered:
+            continue
         try:
             if not Path(ws).exists():
                 continue
         except OSError:
-            continue
-        norm = normalize_path(ws)
-        if norm in seen:
             continue
         seen.add(norm)
         name = Path(ws.rstrip("/\\")).name or ws
@@ -200,6 +234,18 @@ def resolve_claude_config_root() -> Path | None:
     return None
 
 
+def _extract_quota_pct(quota_obj: Any, window_key: str) -> float | None:
+    if not isinstance(quota_obj, dict):
+        return None
+    win = quota_obj.get(window_key)
+    if not isinstance(win, dict):
+        return None
+    pct = win.get("used_percentage")
+    if isinstance(pct, (int, float)) and not isinstance(pct, bool):
+        return round(float(pct), 1)
+    return None
+
+
 def list_local_desktop_instances() -> list[dict[str, Any]]:
     """
     Discover local multi-instance desktop assistant profiles for UI selection.
@@ -228,6 +274,7 @@ def list_local_desktop_instances() -> list[dict[str, Any]]:
         cli_status = str(acc.get("status") or "unknown")
         desktop_status = str(acc.get("desktop_status") or "unknown")
         code_unlinked = bool(acc.get("code_unlinked", False))
+        enabled = acc.get("enabled", True) is not False
         raw_plan = str(acc.get("plan") or "").strip()
         is_free = raw_plan.lower() == "free"
         desktop_ready = desktop_status == "ready"
@@ -239,23 +286,29 @@ def list_local_desktop_instances() -> list[dict[str, Any]]:
         # Never fabricate "Free" when only Desktop is signed in and plan is unknown.
         has_code_access = not is_free
         plan_label = raw_plan.capitalize() if raw_plan else ""
+        quota = acc.get("quota")
         out.append(
             {
                 "id": acc_id,
                 "number": num,
                 "email": email,
+                "enabled": enabled,
+                "source": str(acc.get("source") or "").strip(),
                 "desktop_status": desktop_status,
                 "desktop_ready": desktop_ready,
                 "cli_status": cli_status,
                 "code_cli_ready": code_cli_ready,
-                "cli_ready": bool(code_cli_ready and direct_cli),
+                "cli_ready": bool(enabled and code_cli_ready and direct_cli),
                 "has_code_access": has_code_access,
                 "is_free": is_free,
                 "plan": raw_plan,
                 "plan_label": plan_label,
+                "usage_status": str(acc.get("usage_status") or "").strip(),
+                "five_hour_used": _extract_quota_pct(quota, "five_hour"),
+                "seven_day_used": _extract_quota_pct(quota, "seven_day"),
             }
         )
-    out.sort(key=lambda x: (x["number"] is None, x["number"] or 999, x["email"]))
+    out.sort(key=lambda x: (not x["enabled"], x["number"] is None, x["number"] or 999, x["email"]))
     return out
 
 
@@ -352,7 +405,9 @@ def resolve_codex_cli() -> str | None:
             [
                 Path("/opt/homebrew/bin/codex"),
                 Path("/usr/local/bin/codex"),
+                Path("/Applications/Codex.app/Contents/Resources/codex-cli/bin/codex"),
                 Path("/Applications/Codex.app/Contents/Resources/codex"),
+                Path("/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex"),
                 home / ".local" / "bin" / "codex",
                 home / ".volta" / "bin" / "codex",
             ]

@@ -12,7 +12,7 @@ from typing import Any
 
 from ..discovery import ag_bridge_request, ag_bridge_url
 from ..security import assert_within_dir, validate_conversation_id
-from ..storage import CONVS_FILE, StateLock, load_json_file, save_json_file, utc_now
+from ..storage import CONVS_FILE, StateLock, bump_state_generation, load_json_file, save_json_file, utc_now
 from .base import ProviderAdapter, ProviderMeta
 
 USER_REQ_RE = re.compile(r"<USER_REQUEST>\s*(.*?)\s*</USER_REQUEST>", re.DOTALL)
@@ -291,6 +291,7 @@ class AntigravityAdapter(ProviderAdapter):
                     "last_brief_path": res.get("brief_path"),
                 }
                 save_json_file(CONVS_FILE, convs)
+            bump_state_generation()
         return {
             "ok": bool(res.get("ok")),
             "provider": "antigravity",
@@ -338,6 +339,7 @@ class AntigravityAdapter(ProviderAdapter):
             cur["last_brief_path"] = res.get("brief_path")
             convs[cid] = cur
             save_json_file(CONVS_FILE, convs)
+        bump_state_generation()
         return {
             "ok": bool(res.get("ok")),
             "provider": "antigravity",

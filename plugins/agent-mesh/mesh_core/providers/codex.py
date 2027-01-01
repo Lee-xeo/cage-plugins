@@ -20,37 +20,23 @@ from typing import Any
 from ..discovery import resolve_codex_cli
 from ..security import validate_conversation_id
 from ..storage import (
-    CONVS_FILE,
     TASK_REGISTRY,
     VERSION,
     ActiveTaskHandle,
-    StateLock,
-    load_json_file,
-    save_json_file,
-    utc_now,
 )
 from .base import (
     ProviderAdapter,
     ProviderMeta,
-    append_user_turn,
     finalize_turn,
-    read_local_session_summary,
+    loopback_no_proxy_env,
+    prepare_turn_sync,
+    subprocess_creation_flags,
+    terminate_process_tree,
+    update_streaming_reply,
 )
 
 DEFAULT_CODEX_SANDBOX = "read-only"
 ALLOWED_CODEX_SANDBOXES = ("read-only", "workspace-write")
-
-
-def _terminate_proc(proc: subprocess.Popen[Any]) -> None:
-    try:
-        if proc.poll() is None:
-            proc.terminate()
-            try:
-                proc.wait(timeout=3)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-    except Exception:
-        pass
 
 
 def _run_codex_via_app_server(
@@ -63,14 +49,16 @@ def _run_codex_via_app_server(
     sandbox_mode: str,
     handle: ActiveTaskHandle,
     timeout: int = 300,
+    conversation_id: str = "",
 ) -> tuple[bool, str, str, str, str | None]:
     """
     Run a turn via official `codex app-server --stdio` JSON-RPC 2.0 protocol.
-    Uses a dedicated daemon stdout reader thread + Queue so timeout & cancellation
-    never block on `proc.stdout.readline()`.
+    Handles out-of-order events across ack/completion boundaries, server-initiated
+    approval requests, non-fatal willRetry notices, streaming progress, and cancellation.
     Returns: (supported, thread_id, reply_text, reasoning_text, error_msg)
     """
-    creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    creationflags = subprocess_creation_flags()
+    child_env = loopback_no_proxy_env()
     try:
         proc = subprocess.Popen(
             [codex_bin, "app-server", "--stdio"],
@@ -80,6 +68,7 @@ def _run_codex_via_app_server(
             text=True,
             encoding="utf-8",
             errors="replace",
+            env=child_env,
             shell=False,
             creationflags=creationflags,
         )
@@ -87,7 +76,7 @@ def _run_codex_via_app_server(
         return False, codex_thread_id, "", "", str(exc)
 
     assert proc.stdin and proc.stdout and proc.stderr
-    handle.add_cancel_hook(lambda: _terminate_proc(proc))
+    handle.add_cancel_hook(lambda: terminate_process_tree(proc))
 
     stderr_chunks: list[str] = []
     line_q: queue.Queue[str | None] = queue.Queue()
@@ -116,12 +105,43 @@ def _run_codex_via_app_server(
         proc.stdin.write(json.dumps(obj, ensure_ascii=False) + "\n")  # type: ignore[union-attr]
         proc.stdin.flush()  # type: ignore[union-attr]
 
+    def _reply_server_request(msg: dict[str, Any]) -> None:
+        req_id = msg.get("id")
+        method = str(msg.get("method") or "")
+        try:
+            if "approval" in method.lower() or "request" in method.lower():
+                _send({"jsonrpc": "2.0", "id": req_id, "result": {"decision": "decline"}})
+            else:
+                _send({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32601, "message": "Method not supported"}})
+        except Exception:
+            pass
+
+    def _is_terminal_event(ev: dict[str, Any]) -> bool:
+        m = ev.get("method")
+        if m in ("turn/completed", "turn/failed"):
+            return True
+        if m == "error":
+            p = ev.get("params") or {}
+            if isinstance(p, dict) and p.get("willRetry") is True:
+                return False
+            return True
+        return False
+
+    live_deltas: list[str] = []
+    last_stream_emit = time.monotonic()
+
     def _recv_until(
         target_id: int | None = None,
-        stop_methods: tuple[str, ...] = (),
+        stop_on_terminal: bool = False,
         wait_sec: float = 30.0,
+        pre_events: list[dict[str, Any]] | None = None,
     ) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
+        nonlocal last_stream_emit
         collected: list[dict[str, Any]] = []
+        if stop_on_terminal and pre_events:
+            for ev in pre_events:
+                if _is_terminal_event(ev):
+                    return ev, collected
         deadline = time.monotonic() + wait_sec
         while True:
             if handle.cancel_event.is_set():
@@ -142,10 +162,23 @@ def _run_codex_via_app_server(
                 msg = json.loads(s)
             except json.JSONDecodeError:
                 continue
+            if not isinstance(msg, dict):
+                continue
+            if msg.get("id") is not None and isinstance(msg.get("method"), str):
+                _reply_server_request(msg)
+                continue
             collected.append(msg)
+            if conversation_id and msg.get("method") == "item/agentMessage/delta":
+                delta = (msg.get("params") or {}).get("delta")
+                if isinstance(delta, str) and delta:
+                    live_deltas.append(delta)
+                    now_m = time.monotonic()
+                    if now_m - last_stream_emit >= 0.45:
+                        last_stream_emit = now_m
+                        update_streaming_reply(conversation_id, "".join(live_deltas))
             if target_id is not None and msg.get("id") == target_id:
                 return msg, collected
-            if msg.get("method") in stop_methods:
+            if stop_on_terminal and _is_terminal_event(msg):
                 return msg, collected
         return None, collected
 
@@ -220,15 +253,17 @@ def _run_codex_via_app_server(
             return True, new_tid, "", "", f"Codex turn/start failed: {err}"
 
         done_msg, ev_post = _recv_until(
-            stop_methods=("turn/completed", "turn/failed", "error"),
+            stop_on_terminal=True,
             wait_sec=float(timeout),
+            pre_events=ev_pre,
         )
         if handle.cancel_event.is_set():
             return True, new_tid, "", "", None
 
         all_events = ev_pre + ev_post
         delta_chunks: list[str] = []
-        completed_reply = ""
+        completed_final = ""
+        completed_last = ""
         reasoning_parts: list[str] = []
 
         for ev in all_events:
@@ -242,7 +277,11 @@ def _run_codex_via_app_server(
                 item = params.get("item") or {}
                 itype = item.get("type")
                 if itype in ("agentMessage", "agent_message") and isinstance(item.get("text"), str):
-                    completed_reply = item["text"].strip()
+                    txt_val = item["text"].strip()
+                    if txt_val:
+                        completed_last = txt_val
+                        if item.get("phase") == "final_answer":
+                            completed_final = txt_val
                 elif itype == "reasoning":
                     rtxt = item.get("text") or item.get("summary") or ""
                     if isinstance(rtxt, list):
@@ -250,7 +289,7 @@ def _run_codex_via_app_server(
                     if isinstance(rtxt, str) and rtxt.strip():
                         reasoning_parts.append(rtxt.strip())
 
-        reply_text = completed_reply or "".join(delta_chunks).strip()
+        reply_text = completed_final or completed_last or "".join(delta_chunks).strip()
         if not done_msg:
             return True, new_tid, reply_text, "\n\n".join(reasoning_parts).strip(), f"Codex turn timed out after {timeout}s"
 
@@ -273,11 +312,12 @@ def _run_codex_via_app_server(
 
         return True, new_tid, reply_text, "\n\n".join(reasoning_parts).strip(), None
     finally:
-        _terminate_proc(proc)
+        terminate_process_tree(proc)
 
 
 def _run_codex_turn(
     conversation_id: str,
+    handle: ActiveTaskHandle,
     workspace_path: str,
     user_message: str,
     codex_thread_id: str = "",
@@ -285,10 +325,7 @@ def _run_codex_turn(
     thinking_level: str = "",
     sandbox_mode: str = DEFAULT_CODEX_SANDBOX,
 ) -> None:
-    handle = TASK_REGISTRY.register(conversation_id)
     try:
-        append_user_turn(conversation_id, user_message, initial_status="running")
-
         codex_bin = resolve_codex_cli()
         reply_text = ""
         reasoning_parts: list[str] = []
@@ -309,6 +346,7 @@ def _run_codex_turn(
                 sandbox_mode=valid_sandbox,
                 handle=handle,
                 timeout=300,
+                conversation_id=conversation_id,
             )
             if handle.cancel_event.is_set():
                 return
@@ -321,23 +359,41 @@ def _run_codex_turn(
             else:
                 with tempfile.TemporaryDirectory(prefix="agent_mesh_codex_") as tmpdir:
                     out_file = Path(tmpdir) / "last_message.txt"
+                    valid_cwd = workspace_path if (workspace_path and Path(workspace_path).is_dir()) else None
                     if codex_thread_id:
-                        cmd = [codex_bin, "exec", "resume", codex_thread_id, "--json", "--skip-git-repo-check"]
+                        # Note: `codex exec resume` takes `-c sandbox_mode=...` and process cwd (not -s/-C).
+                        cmd = [
+                            codex_bin,
+                            "exec",
+                            "resume",
+                            "--json",
+                            "--skip-git-repo-check",
+                            "-c",
+                            f'sandbox_mode="{valid_sandbox}"',
+                        ]
+                        if model.strip():
+                            cmd.extend(["-m", model.strip()])
+                        effort = thinking_level.strip().lower()
+                        if effort in ("minimal", "low", "medium", "high", "xhigh"):
+                            cmd.extend(["-c", f'model_reasoning_effort="{effort}"'])
+                        cmd.extend(["-o", str(out_file), codex_thread_id, "-"])
                     else:
                         cmd = [codex_bin, "exec", "--json", "--skip-git-repo-check", "-s", valid_sandbox]
-                        if workspace_path and Path(workspace_path).exists():
-                            cmd.extend(["-C", workspace_path])
-                    if model.strip():
-                        cmd.extend(["-m", model.strip()])
-                    effort = thinking_level.strip().lower()
-                    if effort in ("minimal", "low", "medium", "high", "xhigh"):
-                        cmd.extend(["-c", f'model_reasoning_effort="{effort}"'])
-                    cmd.extend(["-o", str(out_file), "-"])
+                        if valid_cwd:
+                            cmd.extend(["-C", valid_cwd])
+                        if model.strip():
+                            cmd.extend(["-m", model.strip()])
+                        effort = thinking_level.strip().lower()
+                        if effort in ("minimal", "low", "medium", "high", "xhigh"):
+                            cmd.extend(["-c", f'model_reasoning_effort="{effort}"'])
+                        cmd.extend(["-o", str(out_file), "-"])
 
-                    creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+                    creationflags = subprocess_creation_flags()
+                    child_env = loopback_no_proxy_env()
                     stdout_data = ""
                     stderr_data = ""
                     rc: int | None = None
+                    proc: subprocess.Popen[Any] | None = None
                     try:
                         proc = subprocess.Popen(
                             cmd,
@@ -347,14 +403,17 @@ def _run_codex_turn(
                             text=True,
                             encoding="utf-8",
                             errors="replace",
+                            cwd=valid_cwd,
+                            env=child_env,
                             shell=False,
                             creationflags=creationflags,
                         )
-                        handle.add_cancel_hook(lambda: _terminate_proc(proc))
+                        handle.add_cancel_hook(lambda p=proc: terminate_process_tree(p))
                         stdout_data, stderr_data = proc.communicate(input=user_message, timeout=300)
                         rc = proc.returncode
                     except subprocess.TimeoutExpired:
-                        _terminate_proc(proc)
+                        if proc is not None:
+                            terminate_process_tree(proc)
                         error_msg = "Codex execution timed out after 300s"
                     except Exception as exc:
                         error_msg = f"Failed to start Codex CLI: {exc}"
@@ -487,34 +546,31 @@ class CodexAdapter(ProviderAdapter):
         raw_sb = str(collab.get("sandbox_mode") or DEFAULT_CODEX_SANDBOX).strip()
         sandbox_mode = raw_sb if raw_sb in ALLOWED_CODEX_SANDBOXES else DEFAULT_CODEX_SANDBOX
         conv_id = str(uuid.uuid4())
-        now = utc_now()
-        with StateLock():
-            convs = load_json_file(CONVS_FILE)
-            convs[conv_id] = {
-                "conversation_id": conv_id,
-                "provider": "codex",
-                "project_key": proj["key"],
-                "collaborator_id": collab["id"],
-                "collaborator_label": f"Codex · {collab.get('label') or proj['display_name']}",
-                "project_id": str(collab.get("project_id") or ""),
-                "workspace_path": ws_path,
-                "title": title or f"{proj['display_name']} · Codex",
-                "model": chosen_model,
-                "thinking_level": thinking,
-                "sandbox_mode": sandbox_mode,
-                "created_at": now,
-                "updated_at": now,
-                "status": "running",
-                "fully_idle": False,
-                "step_count": 1,
-                "latest_reply_preview": "",
-                "last_prompt": prompt[:500],
-            }
-            save_json_file(CONVS_FILE, convs)
+        conv_defaults = {
+            "conversation_id": conv_id,
+            "provider": "codex",
+            "project_key": proj["key"],
+            "collaborator_id": collab["id"],
+            "collaborator_label": f"Codex · {collab.get('label') or proj['display_name']}",
+            "project_id": str(collab.get("project_id") or ""),
+            "workspace_path": ws_path,
+            "title": title or f"{proj['display_name']} · Codex",
+            "model": chosen_model,
+            "thinking_level": thinking,
+            "sandbox_mode": sandbox_mode,
+        }
+        handle, _, _ = prepare_turn_sync(
+            conv_id,
+            prompt,
+            initial_status="running",
+            register_task=True,
+            extra_conv_fields=conv_defaults,
+            conv_defaults=conv_defaults,
+        )
 
         threading.Thread(
             target=_run_codex_turn,
-            args=(conv_id, ws_path, prompt, "", chosen_model, thinking, sandbox_mode),
+            args=(conv_id, handle, ws_path, prompt, "", chosen_model, thinking, sandbox_mode),
             daemon=True,
         ).start()
         return {
@@ -547,19 +603,16 @@ class CodexAdapter(ProviderAdapter):
         raw_sb = str(rec.get("sandbox_mode") or DEFAULT_CODEX_SANDBOX).strip()
         sandbox_mode = raw_sb if raw_sb in ALLOWED_CODEX_SANDBOXES else DEFAULT_CODEX_SANDBOX
         codex_tid = str(rec.get("codex_thread_id") or "").strip()
-        pre_step = read_local_session_summary(cid, last_n=1).get("last_step_index", -1)
-        with StateLock():
-            convs = load_json_file(CONVS_FILE)
-            cur = convs.get(cid, rec)
-            cur["updated_at"] = utc_now()
-            cur["status"] = "running"
-            cur["fully_idle"] = False
-            cur["last_prompt"] = message[:500]
-            convs[cid] = cur
-            save_json_file(CONVS_FILE, convs)
+        handle, _, pre_step = prepare_turn_sync(
+            cid,
+            message,
+            initial_status="running",
+            register_task=True,
+            conv_defaults=rec,
+        )
         threading.Thread(
             target=_run_codex_turn,
-            args=(cid, ws_path, message, codex_tid, chosen_model, thinking, sandbox_mode),
+            args=(cid, handle, ws_path, message, codex_tid, chosen_model, thinking, sandbox_mode),
             daemon=True,
         ).start()
         return {

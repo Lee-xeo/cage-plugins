@@ -1,7 +1,8 @@
-import { applyDomI18n, getLang, setLocale, t } from "./i18n.js";
+import { applyDomI18n, isZhLocale, setLocale, t } from "./i18n.js";
 import {
   bindModalCallbacks,
   cancelCurrentTask,
+  closeDispatchModal,
   closeInboxModal,
   closeModelsModal,
   closeProjectModal,
@@ -11,6 +12,7 @@ import {
   loadInboxList,
   loadSessionsPage,
   onWorkspaceChanged,
+  openDispatchModal,
   openInboxModal,
   openModelsModal,
   openProjectModal,
@@ -20,17 +22,22 @@ import {
   resetModelForm,
   saveModel,
   saveProject,
+  sendDetailFollowup,
+  sendParallelDispatch,
   showAddAgentStep,
   showProjectMainStep,
   showSessionsListView,
+  stopSessionsPolling,
   syncCodexSandboxWarn,
   syncControllerState,
+  testModelConnection,
+  toggleSelectAllDispatch,
   updateApiSelectionSummary,
   updateClaudeInstanceModeNote,
   updateInboxBadge,
 } from "./modals.js";
 import { renderCollaboratorChip } from "./providers.js";
-import { applyTheme, callTool, confirmAction, notify, rpc } from "./rpc.js";
+import { applyTheme, callTool, confirmAction, notify, onVisibilityChange, rpc } from "./rpc.js";
 import { el, normPath, runSafe, state, withBusy } from "./state.js";
 
 function renderProjectList(totalConvs) {
@@ -38,7 +45,7 @@ function renderProjectList(totalConvs) {
   listBox.textContent = "";
 
   const keys = Object.keys(state.savedProjects);
-  const isZh = getLang() === "zh";
+  const isZh = isZhLocale();
   document.getElementById("summary-line").textContent = isZh
     ? "共 " + keys.length + " 个协作项目 · " + Object.keys(state.savedModels).length + " 个模型 · " + state.discoveredInstances.length + " 个桌面实例 · " + (totalConvs || 0) + " 条会话"
     : keys.length + " projects · " + Object.keys(state.savedModels).length + " models · " + state.discoveredInstances.length + " profiles · " + (totalConvs || 0) + " sessions";
@@ -96,6 +103,11 @@ function renderProjectList(totalConvs) {
     row.appendChild(main);
 
     const actions = el("div", { className: "row-actions" });
+
+    const dispBtn = el("button", { className: "primary sm", type: "button" }, t("btn_dispatch"));
+    dispBtn.disabled = collabs.length === 0;
+    dispBtn.addEventListener("click", () => openDispatchModal(key, p.display_name || key, collabs));
+    actions.appendChild(dispBtn);
 
     const sessBtn = el("button", { className: "sm", type: "button" }, t("btn_sessions"));
     sessBtn.addEventListener("click", () => openSessionsModal(key, p.display_name || key, collabs));
@@ -279,6 +291,9 @@ async function init() {
   const cancelTaskBtn = document.getElementById("cancel-task-btn");
   cancelTaskBtn.addEventListener("click", () => cancelCurrentTask(cancelTaskBtn));
 
+  const sendFollowupBtn = document.getElementById("send-followup-btn");
+  sendFollowupBtn.addEventListener("click", () => sendDetailFollowup(sendFollowupBtn));
+
   document.getElementById("copy-reply-btn").addEventListener("click", () =>
     runSafe(async () => {
       if (!state.currentDetailReply) return;
@@ -294,6 +309,8 @@ async function init() {
   document.getElementById("close-models-btn").addEventListener("click", closeModelsModal);
   document.getElementById("cancel-models-btn").addEventListener("click", closeModelsModal);
   document.getElementById("new-model-btn").addEventListener("click", resetModelForm);
+  const testModelBtn = document.getElementById("test-model-btn");
+  testModelBtn.addEventListener("click", () => testModelConnection(testModelBtn));
   const saveModelBtn = document.getElementById("save-model-btn");
   saveModelBtn.addEventListener("click", () => saveModel(saveModelBtn));
   document.getElementById("models-backdrop").addEventListener("click", (e) => {
@@ -309,10 +326,33 @@ async function init() {
     if (e.target.id === "inbox-backdrop") closeInboxModal();
   });
 
+  // Dispatch Modal
+  document.getElementById("close-dispatch-btn").addEventListener("click", closeDispatchModal);
+  document.getElementById("cancel-dispatch-btn").addEventListener("click", closeDispatchModal);
+  document.getElementById("dispatch-select-all-btn").addEventListener("click", toggleSelectAllDispatch);
+  const sendDispatchBtn = document.getElementById("send-dispatch-btn");
+  sendDispatchBtn.addEventListener("click", () => sendParallelDispatch(sendDispatchBtn));
+  document.getElementById("dispatch-backdrop").addEventListener("click", (e) => {
+    if (e.target.id === "dispatch-backdrop") closeDispatchModal();
+  });
+
+  onVisibilityChange((visible) => {
+    if (!visible) {
+      stopSessionsPolling();
+      return;
+    }
+    refreshAll(false);
+    if (!document.getElementById("inbox-backdrop").classList.contains("hidden")) {
+      loadInboxList();
+    }
+  });
+
   // Escape key closes topmost modal or steps back inside Project Modal
   document.addEventListener("keydown", (e) => {
     if (e.key !== "Escape") return;
-    if (!document.getElementById("project-backdrop").classList.contains("hidden")) {
+    if (!document.getElementById("dispatch-backdrop").classList.contains("hidden")) {
+      closeDispatchModal();
+    } else if (!document.getElementById("project-backdrop").classList.contains("hidden")) {
       if (state.projectStep === "add_agent") showProjectMainStep();
       else closeProjectModal();
     } else if (!document.getElementById("sessions-backdrop").classList.contains("hidden")) {

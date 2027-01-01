@@ -7,6 +7,8 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
+import os
+import subprocess
 from typing import Any
 
 from ..security import validate_conversation_id
@@ -14,14 +16,85 @@ from ..storage import (
     CONVS_FILE,
     TASK_REGISTRY,
     TURN_EVENT,
+    ActiveTaskHandle,
     StateLock,
     api_session_path,
+    bump_state_generation,
     load_api_session,
     load_json_file,
     save_api_session,
     save_json_file,
     utc_now,
 )
+
+
+def subprocess_creation_flags() -> int:
+    """Return Windows flags to hide console windows and isolate process trees for cancellation."""
+    if os.name != "nt":
+        return 0
+    return getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+
+
+def terminate_process_tree(proc: subprocess.Popen[Any]) -> None:
+    """Terminate a child subprocess and its descendant tree (critical for .cmd wrappers on Windows)."""
+    try:
+        if proc.poll() is not None:
+            return
+        if os.name == "nt":
+            try:
+                subprocess.run(
+                    ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=5,
+                    shell=False,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                )
+            except Exception:
+                pass
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+    except Exception:
+        pass
+
+
+def loopback_no_proxy_env(base_env: dict[str, str] | None = None) -> dict[str, str]:
+    """Ensure local loopback hosts bypass HTTP(S) proxies in GUI-spawned child processes."""
+    env = dict(base_env if base_env is not None else os.environ)
+    existing = ""
+    for k, v in list(env.items()):
+        if k.lower() == "no_proxy" and v:
+            existing = f"{existing},{v}" if existing else v
+            if os.name == "nt" and k != "NO_PROXY":
+                env.pop(k, None)
+    tokens: list[str] = []
+    seen: set[str] = set()
+    wildcard = False
+    for part in existing.split(","):
+        tok = part.strip()
+        if not tok:
+            continue
+        if tok == "*":
+            wildcard = True
+        low = tok.lower()
+        if low not in seen:
+            seen.add(low)
+            tokens.append(tok)
+    if not wildcard:
+        for host in ("127.0.0.1", "localhost", "::1"):
+            if host not in seen:
+                seen.add(host)
+                tokens.append(host)
+    joined = ",".join(tokens)
+    env["NO_PROXY"] = joined
+    if os.name != "nt":
+        env["no_proxy"] = joined
+    return env
 
 
 @dataclass(frozen=True)
@@ -38,13 +111,19 @@ def append_user_turn(
     user_message: str,
     initial_status: str = "running",
     extra_session_fields: dict[str, Any] | None = None,
-) -> tuple[list[dict[str, Any]], int]:
-    """Atomically append a user turn to the local session and update conversation cache."""
+    extra_conv_fields: dict[str, Any] | None = None,
+    conv_defaults: dict[str, Any] | None = None,
+) -> tuple[list[dict[str, Any]], int, int]:
+    """
+    Atomically append a user turn to the local session and update conversation cache.
+    Returns (turns, new_step_count, pre_step_index).
+    """
     cid = validate_conversation_id(conversation_id)
     now = utc_now()
     with StateLock():
         sess = load_api_session(cid)
         turns = list(sess.get("turns") or [])
+        pre_step = len(turns) - 1
         turns.append(
             {
                 "role": "user",
@@ -56,20 +135,78 @@ def append_user_turn(
         sess["turns"] = turns
         sess["status"] = initial_status
         sess["error"] = None
+        sess.pop("streaming_reply", None)
+        sess.pop("streaming_reasoning", None)
+        sess.pop("draft_message", None)
         if extra_session_fields:
             sess.update(extra_session_fields)
         save_api_session(cid, sess)
 
         convs = load_json_file(CONVS_FILE)
-        rec = convs.get(cid, {"conversation_id": cid, "created_at": now})
+        base_rec = dict(conv_defaults or {})
+        base_rec.setdefault("conversation_id", cid)
+        base_rec.setdefault("created_at", now)
+        rec = convs.get(cid, base_rec)
         rec["updated_at"] = now
         rec["status"] = initial_status
         rec["fully_idle"] = False
         rec["step_count"] = len(turns)
         rec["last_prompt"] = user_message[:500]
+        rec.pop("error", None)
+        if extra_conv_fields:
+            rec.update(extra_conv_fields)
         convs[cid] = rec
         save_json_file(CONVS_FILE, convs)
-    return turns, len(turns)
+    bump_state_generation()
+    return turns, len(turns), pre_step
+
+
+def prepare_turn_sync(
+    conversation_id: str,
+    user_message: str,
+    initial_status: str = "running",
+    register_task: bool = True,
+    extra_session_fields: dict[str, Any] | None = None,
+    extra_conv_fields: dict[str, Any] | None = None,
+    conv_defaults: dict[str, Any] | None = None,
+) -> tuple[ActiveTaskHandle | None, list[dict[str, Any]], int]:
+    """
+    Synchronously register task handle and commit the new user turn before spawning
+    any worker thread, eliminating after_step / immediate-cancel race windows.
+    """
+    handle = TASK_REGISTRY.register(conversation_id) if register_task else None
+    try:
+        turns, _, pre_step = append_user_turn(
+            conversation_id,
+            user_message,
+            initial_status=initial_status,
+            extra_session_fields=extra_session_fields,
+            extra_conv_fields=extra_conv_fields,
+            conv_defaults=conv_defaults,
+        )
+        return handle, turns, pre_step
+    except BaseException:
+        if handle is not None:
+            TASK_REGISTRY.unregister(conversation_id, handle)
+        raise
+
+
+def update_streaming_reply(
+    conversation_id: str,
+    partial_reply: str,
+    partial_reasoning: str = "",
+) -> None:
+    """Persist live streaming preview while running without emitting premature turns."""
+    cid = validate_conversation_id(conversation_id)
+    with StateLock():
+        sess = load_api_session(cid)
+        if sess.get("status") != "running":
+            return
+        sess["streaming_reply"] = partial_reply
+        if partial_reasoning:
+            sess["streaming_reasoning"] = partial_reasoning
+        save_api_session(cid, sess)
+    bump_state_generation()
 
 
 def finalize_turn(
@@ -95,6 +232,8 @@ def finalize_turn(
         if sess.get("status") == "cancelled" and not cancelled:
             return
         turns = list(sess.get("turns") or [])
+        sess.pop("streaming_reply", None)
+        sess.pop("streaming_reasoning", None)
         if cancelled:
             final_status = "cancelled"
             sess["status"] = "cancelled"
@@ -121,6 +260,7 @@ def finalize_turn(
                     "step_index": len(turns),
                     "created_at": now,
                     "content": content,
+                    "is_error": True,
                 }
             )
             preview = content[:300]
@@ -160,8 +300,7 @@ def finalize_turn(
         convs[cid] = rec
         save_json_file(CONVS_FILE, convs)
 
-    with TURN_EVENT:
-        TURN_EVENT.notify_all()
+    bump_state_generation()
 
 
 def read_local_session_summary(conversation_id: str, last_n: int = 20) -> dict[str, Any]:
@@ -175,6 +314,8 @@ def read_local_session_summary(conversation_id: str, last_n: int = 20) -> dict[s
             "last_step_index": -1,
             "inferred_state": "starting",
             "latest_reply": None,
+            "latest_reasoning": "",
+            "streaming_reply": None,
             "waiting_approval": False,
             "turns": [],
             "recent_steps": [],
@@ -182,6 +323,7 @@ def read_local_session_summary(conversation_id: str, last_n: int = 20) -> dict[s
     data = load_api_session(cid)
     turns = data.get("turns") or []
     latest_reply: str | None = None
+    latest_reasoning = ""
     latest_reply_step = -1
     latest_user_step = -1
     latest_reply_at = None
@@ -192,9 +334,14 @@ def read_local_session_summary(conversation_id: str, last_n: int = 20) -> dict[s
             latest_user_at = t.get("created_at")
         elif t.get("role") == "assistant":
             latest_reply = t.get("content")
+            latest_reasoning = str(t.get("reasoning_content") or "")
             latest_reply_step = idx
             latest_reply_at = t.get("created_at")
     status = data.get("status") or ("completed" if latest_reply_step > latest_user_step else "running")
+    streaming_reply = str(data.get("streaming_reply") or "") if status == "running" else ""
+    streaming_reasoning = str(data.get("streaming_reasoning") or "") if status == "running" else ""
+    if streaming_reasoning and status == "running":
+        latest_reasoning = streaming_reasoning
     return {
         "exists": True,
         "path": str(p),
@@ -205,6 +352,9 @@ def read_local_session_summary(conversation_id: str, last_n: int = 20) -> dict[s
         "latest_user_at": latest_user_at,
         "latest_reply_at": latest_reply_at,
         "latest_reply": latest_reply,
+        "latest_reasoning": latest_reasoning,
+        "streaming_reply": streaming_reply or None,
+        "streaming_reasoning": streaming_reasoning or None,
         "waiting_approval": status == "waiting_relay",
         "inferred_state": status,
         "error": data.get("error"),

@@ -3,7 +3,7 @@
   "plugins": [
     {
       "name": "agent-mesh",
-      "version": "1.0.1",
+      "version": "1.1.0",
       "description": "Background multi-AI orchestration hub. Bind custom reasoning APIs, local Codex projects, multi-instance desktop assistants, and optional Antigravity projects per workspace for parallel collaboration with paginated history.",
       "permissions": [
         "files",
@@ -97,9 +97,7 @@
               "python3",
               "-X",
               "utf8",
-              "server.py",
-              "--project-dir",
-              "${PROJECT_DIR}"
+              "server.py"
             ]
           }
         ],
@@ -115,9 +113,9 @@
       },
       "runtime": "python3",
       "icon": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/plugins/agent-mesh/icon.svg",
-      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/agent-mesh-1.0.1.tar.gz",
-      "sha256": "637dde0fed441b22eeac480b8a7fa91a1dc8040fc7a446f20acebb1ad42b5be8",
-      "bytes": 62711
+      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/agent-mesh-1.1.0.tar.gz",
+      "sha256": "89c36998577ffdb1bd292c4ae8c9a98d8a4c6acf3bd6d3a491dabb97d35a63b7",
+      "bytes": 85173
     },
     {
       "name": "antigravity-app",
